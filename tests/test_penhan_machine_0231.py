@@ -447,7 +447,8 @@ def test_the_workflow_reads_penhan_from_a_draft_release():
     step = text.split("- name: PENHAN 2026.5 (paquete privado)")[1].split("- name: Construir")[0]
     assert "penhan-v$version" in step and "$GITHUB_REPOSITORY/releases" in step
     assert ".draft" in step and 'if [ "$borrador" != "true" ]' in step  # publicada: se para
-    assert "application/octet-stream" in step
+    assert "application/octet-stream" in step and "curl -fsSL" in step  # (gh api no saca binarios)
+    assert "| tr -d '\\r')" in step  # el python de Windows acaba la línea en \r\n
     assert 'gh release download "${ETIQUETA:-v$version}" --repo "$REPO"' in step  # REPO_PENHAN sigue valiendo
     assert "ARGUS_SIN_PENHAN" in step
     lock = json.loads((root / "packaging" / "penhan.lock").read_text(encoding="utf-8"))

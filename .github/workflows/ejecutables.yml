@@ -184,7 +184,8 @@ jobs:
           SIN_PENHAN: ${{ vars.ARGUS_SIN_PENHAN }}
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then sistema=windows; else sistema=linux; fi
-          read -r version fichero < <(python -c "import json; d = json.load(open('packaging/penhan.lock')); print(d['version'], d['packages']['$sistema']['file'])")
+          # 0.23.1: sin el \r que el python de Windows pone al final de la línea (el nombre del fichero no coincidía)
+          read -r version fichero < <(python -c "import json; d = json.load(open('packaging/penhan.lock')); print(d['version'], d['packages']['$sistema']['file'])" | tr -d '\r')
           mkdir -p "$RUNNER_TEMP/penhan"
           if [ -n "$REPO" ]; then
             gh release download "${ETIQUETA:-v$version}" --repo "$REPO" --pattern "$fichero" --dir "$RUNNER_TEMP/penhan"
@@ -213,8 +214,10 @@ jobs:
               echo "::error::La publicación en borrador $etiqueta no tiene $fichero."
               exit 1
             fi
-            gh api -H "Accept: application/octet-stream" "repos/$GITHUB_REPOSITORY/releases/assets/$id" \
-              > "$RUNNER_TEMP/penhan/$fichero"
+            # con curl: «gh api» no escribe un fichero binario en la salida («terminal escape sequences»); curl no
+            # reenvía el token al seguir la redirección al almacén de GitHub
+            curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/octet-stream" \
+              -o "$RUNNER_TEMP/penhan/$fichero" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/assets/$id"
           fi
           echo "PENHAN_ARG=--penhan=$RUNNER_TEMP/penhan/$fichero" >> "$GITHUB_ENV"
       - name: Construir, comprobar y empaquetar

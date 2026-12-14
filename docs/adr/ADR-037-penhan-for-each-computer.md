@@ -113,3 +113,9 @@ This Claude session could not create the draft release either (GitHub refuses cr
 creates it on github.com (Releases > Draft a new release, tag `penhan-v2026.5`, the two packages of
 `MejoraPenhan\instaladores`: `penhan-2026.5-windows-x64-portable.zip` and `penhan-2026.5-linux-x86_64.run`,
 then **Save draft**, never “Publish”); the workflow builds the packages when the tag `v0.23.1` is pushed. Test: `tests/test_penhan_machine_0231.py::test_the_workflow_reads_penhan_from_a_draft_release`.
+
+First run (run 49316445689) failed in that step on both systems, fixed the same day: on Windows the line printed by
+`python` ends in `\r`, so the file name never matched an asset (now `| tr -d '\r'`; the 0.23.0 path with
+`REPO_PENHAN` had the same fault), and the runner's `gh api` refuses to write a binary to standard output
+(“terminal escape sequences”), so the asset is downloaded with `curl` (which does not forward the token on the
+redirect to GitHub's storage). Both were reproduced and checked locally against the real draft (SHA-256 equal).
