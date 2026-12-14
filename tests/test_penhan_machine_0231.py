@@ -435,3 +435,20 @@ def test_the_check_of_the_installation_says_which_cards_penhan_has_code_for(tmp_
     finally:
         monkeypatch.delenv(bd.BUNDLE_ENV)
         bd.find_bundle(refresh=True)
+
+
+def test_the_workflow_reads_penhan_from_a_draft_release():
+    """0.23.1 (ADR-037 §4): sin REPO_PENHAN ni TOKEN_PENHAN, el flujo coge los paquetes de PENHAN de la publicación en
+    borrador «penhan-v2026.5» del propio repositorio, con su propio permiso, y se para si ya no es un borrador."""
+    root = Path(__file__).resolve().parents[1]
+    text = (root / "packaging" / "github" / "ejecutables.yml").read_text(encoding="utf-8")
+    assert text == (root / ".github" / "workflows" / "ejecutables.yml").read_text(encoding="utf-8")
+    assert "secrets.TOKEN_PENHAN || github.token" in text
+    step = text.split("- name: PENHAN 2026.5 (paquete privado)")[1].split("- name: Construir")[0]
+    assert "penhan-v$version" in step and "$GITHUB_REPOSITORY/releases" in step
+    assert ".draft" in step and 'if [ "$borrador" != "true" ]' in step  # publicada: se para
+    assert "application/octet-stream" in step
+    assert 'gh release download "${ETIQUETA:-v$version}" --repo "$REPO"' in step  # REPO_PENHAN sigue valiendo
+    assert "ARGUS_SIN_PENHAN" in step
+    lock = json.loads((root / "packaging" / "penhan.lock").read_text(encoding="utf-8"))
+    assert lock["version"] == "2026.5"

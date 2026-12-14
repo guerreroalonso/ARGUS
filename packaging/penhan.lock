@@ -1,5 +1,5 @@
 {
-  "comment": "PENHAN 2026.5 (Rafael's improved penhan) inside the ARGUS packages (0.23.0, ADR-036). packaging/construir.py --penhan PACKAGE accepts only these packages (SHA-256). The packages are not in this repository (PENELOPE is not distributed with the source of ARGUS): the GitHub workflow downloads them from REPO_PENHAN.",
+  "comment": "PENHAN 2026.5 (Rafael's improved penhan) inside the ARGUS packages (0.23.0, ADR-036). packaging/construir.py --penhan PACKAGE accepts only these packages (SHA-256). The packages are not in this repository (PENELOPE is not distributed with the source of ARGUS): the GitHub workflow downloads them from REPO_PENHAN or, without it (0.23.1, ADR-037), from the draft release penhan-v2026.5 of this repository.",
   "version": "2026.5",
   "packages": {
     "windows": {

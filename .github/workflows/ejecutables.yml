@@ -19,8 +19,13 @@
 #     token que pueda leerlo): en su publicación PENHAN_ETIQUETA (por defecto «v» y la versión de
 #     packaging/penhan.lock, «v2026.5») están los paquetes de PENHAN que dice packaging/penhan.lock (el .zip portable
 #     de Windows y el .run de Linux). construir.py los mete en los paquetes de ARGUS si su SHA-256 es el del lock.
-#     PENELOPE no va nunca en este repositorio, que es público. Sin REPO_PENHAN el flujo se para, salvo que la
-#     variable ARGUS_SIN_PENHAN valga «si» (paquetes sin PENHAN).
+#     PENELOPE no va nunca en el código de este repositorio, que es público.
+#     0.23.1: sin REPO_PENHAN, el flujo coge los paquetes de la publicación EN BORRADOR «penhan-v2026.5» de este mismo
+#     repositorio, con su propio permiso (github.token): un borrador solo lo ven quienes pueden escribir en el
+#     repositorio, así que no hace falta otro repositorio ni un token (Rafael pidió que lo preparase Claude, y crear
+#     un repositorio o meter un token en GitHub es algo que tiene que hacer él). Si esa publicación deja de ser un
+#     borrador (PENELOPE estaría a la vista de todos), el flujo se para. Si no está, también, salvo que la variable
+#     ARGUS_SIN_PENHAN valga «si» (paquetes sin PENHAN).
 #   * opcional, variable REPO_DESCARGAS (p. ej. «guerreroalonso/ARGUS-descargas») y secreto TOKEN_DESCARGAS (un token
 #     con permiso de escritura en ese repositorio): los paquetes se publican también allí, sin el código.
 name: Ejecutables
@@ -172,24 +177,45 @@ jobs:
           uv pip install "${tools[@]}"
       - name: PENHAN 2026.5 (paquete privado)
         env:
-          GH_TOKEN: ${{ secrets.TOKEN_PENHAN }}
+          # 0.23.1: sin TOKEN_PENHAN, el permiso del propio flujo (basta para leer los borradores de este repositorio)
+          GH_TOKEN: ${{ secrets.TOKEN_PENHAN || github.token }}
           REPO: ${{ vars.REPO_PENHAN }}
           ETIQUETA: ${{ vars.PENHAN_ETIQUETA }}
           SIN_PENHAN: ${{ vars.ARGUS_SIN_PENHAN }}
         run: |
-          if [ -z "$REPO" ]; then
-            if [ "$SIN_PENHAN" = "si" ]; then
-              echo "ARGUS_SIN_PENHAN=si: el paquete va sin PENHAN"
-              echo "PENHAN_ARG=--sin-penhan" >> "$GITHUB_ENV"
-              exit 0
-            fi
-            echo "::error::Falta la variable REPO_PENHAN (el repositorio privado con los paquetes de PENHAN). Para construir sin PENHAN, crea la variable ARGUS_SIN_PENHAN con el valor si."
-            exit 1
-          fi
           if [ "$RUNNER_OS" = "Windows" ]; then sistema=windows; else sistema=linux; fi
           read -r version fichero < <(python -c "import json; d = json.load(open('packaging/penhan.lock')); print(d['version'], d['packages']['$sistema']['file'])")
           mkdir -p "$RUNNER_TEMP/penhan"
-          gh release download "${ETIQUETA:-v$version}" --repo "$REPO" --pattern "$fichero" --dir "$RUNNER_TEMP/penhan"
+          if [ -n "$REPO" ]; then
+            gh release download "${ETIQUETA:-v$version}" --repo "$REPO" --pattern "$fichero" --dir "$RUNNER_TEMP/penhan"
+          else
+            # 0.23.1: la publicación en borrador «penhan-v<versión>» de este repositorio (por la API, que devuelve
+            # también los borradores, y comprobando que sigue siendo un borrador)
+            etiqueta="${ETIQUETA:-penhan-v$version}"
+            gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+              --jq ".[] | select(.tag_name == \"$etiqueta\") | [(.draft | tostring), ((.assets[] | select(.name == \"$fichero\") | .id) // \"\")] | @tsv" \
+              > "$RUNNER_TEMP/penhan/publicacion.tsv"
+            read -r borrador id < "$RUNNER_TEMP/penhan/publicacion.tsv" || true
+            if [ -z "$borrador" ]; then
+              if [ "$SIN_PENHAN" = "si" ]; then
+                echo "ARGUS_SIN_PENHAN=si: el paquete va sin PENHAN"
+                echo "PENHAN_ARG=--sin-penhan" >> "$GITHUB_ENV"
+                exit 0
+              fi
+              echo "::error::No está la publicación en borrador $etiqueta con los paquetes de PENHAN (ni la variable REPO_PENHAN de un repositorio privado). Para construir sin PENHAN, crea la variable ARGUS_SIN_PENHAN con el valor si."
+              exit 1
+            fi
+            if [ "$borrador" != "true" ]; then
+              echo "::error::La publicación $etiqueta ya no es un borrador: PENHAN (y PENELOPE) estarían a la vista de todos. Vuelve a dejarla en borrador o bórrala."
+              exit 1
+            fi
+            if [ -z "$id" ]; then
+              echo "::error::La publicación en borrador $etiqueta no tiene $fichero."
+              exit 1
+            fi
+            gh api -H "Accept: application/octet-stream" "repos/$GITHUB_REPOSITORY/releases/assets/$id" \
+              > "$RUNNER_TEMP/penhan/$fichero"
+          fi
           echo "PENHAN_ARG=--penhan=$RUNNER_TEMP/penhan/$fichero" >> "$GITHUB_ENV"
       - name: Construir, comprobar y empaquetar
         env:

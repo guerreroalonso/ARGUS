@@ -135,7 +135,8 @@ penhmain of PENHAN of ARGUS when it is the chosen program, with its database thr
   Linux; `LEEME.txt` says so. ARGUS itself still runs from the sources on macOS.
 * **Workflow**: the PENHAN package of each system comes from the release `PENHAN_ETIQUETA` (default `v2026.5`) of a
   private repository (`REPO_PENHAN`, token `TOKEN_PENHAN`); without it the workflow stops unless `ARGUS_SIN_PENHAN`
-  is `si`. PENELOPE never goes in the public repository: `revisar_repo.py` now also rejects `.run`/`.zip` files and a
+  is `si`. (0.23.1, ADR-037 §4: without `REPO_PENHAN`, from the draft release `penhan-v2026.5` of the ARGUS
+  repository itself, with no token.) PENELOPE never goes in the public repository: `revisar_repo.py` now also rejects `.run`/`.zip` files and a
   `penhan/bin` or `penhan/database` folder.
 * `ARGUS --check` runs the penhmain of PENHAN (`--version`) and reports the NVIDIA card it could use.
 

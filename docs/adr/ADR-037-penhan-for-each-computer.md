@@ -92,3 +92,24 @@ has code for.
   whichever passes. It would need gfortran in the package (about 0.5 GB more on Windows) and would not include the GPU.
 * Untested here: the installer step on Windows (Inno Setup is not available in the cloud) and a real card (the test
   machines have none; the fallback to the processors was run with the real PENHAN).
+
+## 4. Building on GitHub without a second repository (14-12-2026)
+
+Rafael chose to let the GitHub workflow build the 0.23.1 packages, “as before”, and asked Claude to do the GitHub
+setup itself. ADR-036 had the workflow download the PENHAN packages from a private repository (`REPO_PENHAN`) with a
+token (`TOKEN_PENHAN`). Claude cannot create a repository, a token or an Actions secret for him (and must not type a
+token into a form), so the workflow now also works without them:
+
+* With no `REPO_PENHAN`, it looks for the release `penhan-v<version of packaging/penhan.lock>` (or
+  `PENHAN_ETIQUETA`) of the ARGUS repository itself, through the API with the workflow's own token
+  (`github.token`, which can read drafts because the `construir` job has `contents: write`), and downloads the asset
+  of its system by id. `construir.py` still accepts it only if its SHA-256 is the one in the lock.
+* That release must be a **draft**: a draft is seen only by people who can write to the repository, so PENELOPE is
+  not public. If it is not a draft any more, the workflow stops (“PENHAN (y PENELOPE) estarían a la vista de
+  todos”). If it does not exist, it stops as before unless `ARGUS_SIN_PENHAN` is `si`.
+* `REPO_PENHAN`/`TOKEN_PENHAN` keep working exactly as in 0.23.0 when they are set.
+
+This Claude session could not create the draft release either (GitHub refuses creating releases for it), so Rafael
+creates it on github.com (Releases > Draft a new release, tag `penhan-v2026.5`, the two packages of
+`MejoraPenhan\instaladores`: `penhan-2026.5-windows-x64-portable.zip` and `penhan-2026.5-linux-x86_64.run`,
+then **Save draft**, never “Publish”); the workflow builds the packages when the tag `v0.23.1` is pushed. Test: `tests/test_penhan_machine_0231.py::test_the_workflow_reads_penhan_from_a_draft_release`.

@@ -762,7 +762,10 @@ uv run --no-sync python packaging/construir.py --penhan PENHAN-PACKAGE   # leave
 `packaging/penhan.lock`: `penhan-2026.5-windows-x64-portable.zip` or `penhan-2026.5-linux-x86_64.run` (or a folder
 where one of them was extracted, to try things out); `--sin-penhan` builds a package without it. On GitHub the
 workflow downloads it from the release of a private repository (variable `REPO_PENHAN`, secret `TOKEN_PENHAN`,
-optional `PENHAN_ETIQUETA`, default `v2026.5`); without it, it stops unless the variable `ARGUS_SIN_PENHAN` is `si`.
+optional `PENHAN_ETIQUETA`, default `v2026.5`) or, without `REPO_PENHAN` (0.23.1), from the **draft** release
+`penhan-v2026.5` of this same repository with the workflow's own token (a draft is seen only by those who can write
+to the repository; if it is ever published, the workflow stops). Without either, it stops unless the variable
+`ARGUS_SIN_PENHAN` is `si`.
 
 On Windows, [Inno Setup](https://jrsoftware.org/isinfo.php) 6.4 or later is also needed. With
 the environment variable `ARGUS_CLAVE`, the packages carry that password.
