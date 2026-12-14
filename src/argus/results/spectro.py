@@ -26,7 +26,7 @@ from .data import ZERO_WIDTH_EV
 
 # FWHM(E) de mcdet.f (E y FWHM en eV) y la cola exponencial E0 (eV) de cada detector.
 DETECTORS: dict[str, tuple[str, Callable[[np.ndarray], np.ndarray], float]] = {
-    "pips": ("PIPS (silicio implantado; partículas pesadas)", lambda e: np.full(np.shape(e), 2.0e3), 5.5e3),
+    "pips": ("PIPS (implanted silicon; heavy particles)", lambda e: np.full(np.shape(e), 2.0e3), 5.5e3),
     "sili": ("Si(Li)", lambda e: np.sqrt(7849.255 + 2.237253 * np.asarray(e)), 0.0),
     "cdte": ("CdTe", lambda e: np.sqrt(64.5 * np.asarray(e)), 0.0),
     "nai": ("NaI(Tl) (Zerby)", lambda e: 40.0 * np.sqrt(np.asarray(e)) + 0.028 * np.asarray(e), 0.0),
@@ -83,7 +83,7 @@ def convolve(edges: np.ndarray, y: np.ndarray, err: np.ndarray | None, fwhm: Cal
     # 1e-15 eV) se reparte como la de una energía sola; no cuenta para la anchura de los canales.
     real = w_in > 0
     if not real.any():
-        raise ValueError("El espectro no tiene intervalos con anchura")
+        raise ValueError("The spectrum has no bins with a nonzero width")
     uniform = bool(w_in[real].max() <= 1.01 * w_in[real].min())
 
     def sigma(e, width):
@@ -100,11 +100,11 @@ def convolve(edges: np.ndarray, y: np.ndarray, err: np.ndarray | None, fwhm: Cal
         de = float(channel) if channel and channel > 0 else float(np.median(w_in[real]))
         nch = int(math.ceil((emax - emin) / de))
         if nch > 200_000:
-            raise ValueError("Demasiados canales: aumente su anchura")
+            raise ValueError("Too many channels; increase their width")
         out_edges = emin + de * np.arange(nch + 1)
     else:
         if e0 > 0:
-            raise ValueError("La cola exponencial necesita canales iguales: escriba la anchura del canal")
+            raise ValueError("The exponential tail needs equal channels; enter the channel width")
         de = None
         out_edges = _extended_edges(np.unique(edges), emin, emax)
         nch = len(out_edges) - 1
@@ -233,7 +233,7 @@ def window(edges: np.ndarray, y: np.ndarray, err: np.ndarray | None, lo: float, 
     edges = np.asarray(edges, dtype=np.float64)
     y = np.asarray(y, dtype=np.float64)
     if hi <= lo:
-        raise ValueError("La ventana debe ir de menos a más energía")
+        raise ValueError("The window must go from a lower to a higher energy")
     w = np.diff(edges)
     line = w <= 0  # energías exactas (psource.dat): su probabilidad cuenta entera si están dentro
     f = _overlap(edges, lo, hi)
@@ -315,7 +315,7 @@ def load_coefficients(path) -> tuple[np.ndarray, np.ndarray, list[str]]:
 
     t = read_table(path)
     if t.data.shape[1] < 2 or len(t.data) < 2:
-        raise ValueError("La tabla necesita dos columnas (energía y coeficiente) y al menos dos filas")
+        raise ValueError("The table needs two columns (energy and coefficient) and at least two rows")
     e, c = t.data[:, 0], t.data[:, 1]
     ok = np.isfinite(e) & np.isfinite(c)
     order = np.argsort(e[ok])

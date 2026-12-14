@@ -44,7 +44,7 @@ def mark_partial(structures: list[Structure], volumes, tolerance: float = 0.02) 
             continue
         err = volumes.error.get(st.kb, 0.0) or 0.0
         if st.volume < total * (1.0 - tolerance) - 3.0 * err:
-            st.name = f"{st.name} ({100.0 * st.volume / total:.0f} % dentro de la rejilla)"
+            st.name = f"{st.name} ({100.0 * st.volume / total:.0f}% inside the grid)"
             out.append(st.name)
     return out
 
@@ -98,7 +98,7 @@ def dvh_curves(structures: list[Structure], kind: str, title: str, nbins: int = 
     edges = np.linspace(0.0, dmax * 1.0001 if dmax > 0 else 1.0, nbins + 1)
     series = [Series(s.name, cumulative(s.doses, s.volumes, edges[:-1]), None) for s in structures]
     meta = {"stats": {s.name: stats(s) for s in structures}, "volumes": {s.name: s.volume for s in structures}}
-    return Curves(kind, title, edges[:-1], "dosis", "eV/g", "Volumen", "%", series, histogram=False, meta=meta)
+    return Curves(kind, title, edges[:-1], "dose", "eV/g", "Volume", "%", series, histogram=False, meta=meta)
 
 
 def _voxel_volumes(grid: Grid) -> np.ndarray:
@@ -109,7 +109,7 @@ def box_structures(grid: Grid, session, case=None, max_points: int = 2_000_000,
                    layer_values: np.ndarray | None = None) -> list[Structure]:
     """Cuerpos que corta una rejilla de caja, con el volumen de cada vóxel que cae en cada uno."""
     if grid.geometry != "box":
-        raise ValueError("Solo para mapas 3D de caja (GRIDX/GRIDY/GRIDZ)")
+        raise ValueError("Only for box dose maps (GRIDX/GRIDY/GRIDZ)")
     geo = session.geo
     nb = geo.nbodys
     v = grid.value if layer_values is None else layer_values
@@ -154,7 +154,7 @@ def box_structures(grid: Grid, session, case=None, max_points: int = 2_000_000,
             continue
         if geo.body(kb).origin == "enclosure":
             continue
-        name = case.body_name(kb) if case is not None else f"n.º {kb}"
+        name = case.body_name(kb) if case is not None else f"body {kb}"
         idx = vox[sel]
         out.append(Structure(name, dose[idx], vol[idx] * cnts[sel] / len(sub), kb=kb))
     return out
@@ -164,11 +164,11 @@ def ct_structures(grid: Grid, ct, families: dict[int, str] | None = None, materi
                   layer_values: np.ndarray | None = None) -> list[Structure]:
     """Tejidos del TAC (materiales, con los partidos por densidad juntos si se dan sus ``families``)."""
     if grid.geometry != "ct":
-        raise ValueError("Solo para la dosis del TAC")
+        raise ValueError("Only for the dose in the CT")
     v = np.asarray(grid.value if layer_values is None else layer_values, dtype=np.float64)
     mat = np.transpose(np.asarray(ct.material), (2, 1, 0))  # (NX, NY, NZ), como la rejilla
     if mat.shape != v.shape:
-        raise ValueError("El TAC de la geometría no es el de estos resultados")
+        raise ValueError("The CT of the geometry is not the CT of these results")
     dv = float(np.prod(ct.voxel_size))
     families = families or {}
     material_names = material_names or {}
@@ -193,7 +193,7 @@ def whole_ct(grid: Grid, ct=None) -> Structure:
     else:
         sel = np.ones(v.shape, dtype=bool)
     vol = grid.voxel_volumes()
-    return Structure("TAC", v[sel], vol[sel])
+    return Structure("CT", v[sel], vol[sel])
 
 
 __all__ = ["NBINS", "Structure", "box_structures", "ct_structures", "cumulative", "dose_at_volume", "dvh_curves",

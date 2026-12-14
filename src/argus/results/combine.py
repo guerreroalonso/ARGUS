@@ -38,7 +38,7 @@ def pooled(values: list[np.ndarray], sigmas: list[np.ndarray | None], ns: list[f
     ns_arr = np.asarray(ns, dtype=np.float64)
     ntot = float(ns_arr.sum())
     if ntot <= 0:
-        raise Incompatible("Ninguna ejecución tiene lluvias simuladas")
+        raise Incompatible("No run has simulated showers")
     v = np.stack([np.asarray(x, dtype=np.float64) for x in values])
     s = np.stack([np.zeros_like(v[0]) if e is None else np.asarray(e, dtype=np.float64) for e in sigmas])
     w = ns_arr.reshape((-1,) + (1,) * (v.ndim - 1))
@@ -87,11 +87,11 @@ def _same_axis(a: np.ndarray | None, b: np.ndarray | None) -> bool:
 
 def combine_curves(items: list[tuple[float, Curves]]) -> Curves:
     if not items:
-        raise Incompatible("No hay nada que combinar")
+        raise Incompatible("Nothing to combine")
     n0, c0 = items[0]
     for _, c in items[1:]:
         if c.kind != c0.kind or not _same_axis(c.x, c0.x):
-            raise Incompatible(f"{c0.title}: las ejecuciones no tienen los mismos intervalos")
+            raise Incompatible(f"{c0.title}: the runs do not have the same bins")
     ns = [n for n, _ in items]
     out: list[Series] = []
     by_name = {s.name: i for i, s in enumerate(c0.series)}
@@ -100,14 +100,14 @@ def combine_curves(items: list[tuple[float, Curves]]) -> Curves:
         for _, c in items:
             s = c.get(s0.name)
             if s is None:
-                raise Incompatible(f"{c0.title}: falta la serie «{s0.name}» en alguna ejecución")
+                raise Incompatible(f"{c0.title}: the series “{s0.name}” is missing in one of the runs")
             group.append(s)
         if s0.weight_of is not None and s0.weight_of in by_name:
             weights = [n * c.get(s0.weight_of).y * _bin_measure(c) for n, c in items]
             m, e = _conditional_mean([g.y for g in group], [g.err for g in group], weights)
-        elif s0.err is None and c0.kind == "psource" and s0.name == "definido":
+        elif s0.err is None and c0.kind == "psource" and s0.name == "defined":
             if any(not _same_axis(g.y, s0.y) for g in group[1:]):
-                raise Incompatible("Las ejecuciones no tienen la misma fuente: no son del mismo caso")
+                raise Incompatible("The runs do not have the same source; they are not from the same case")
             m, e = s0.y.copy(), None
         else:
             m, e = pooled([g.y for g in group], [g.err for g in group], ns)
@@ -121,11 +121,11 @@ def combine_curves(items: list[tuple[float, Curves]]) -> Curves:
 
 def combine_grids(items: list[tuple[float, Grid]]) -> Grid:
     if not items:
-        raise Incompatible("No hay nada que combinar")
+        raise Incompatible("Nothing to combine")
     n0, g0 = items[0]
     for _, g in items[1:]:
         if g.kind != g0.kind or g.shape != g0.shape or not all(_same_axis(a, b) for a, b in zip(g.edges, g0.edges)):
-            raise Incompatible(f"{g0.title}: las ejecuciones no tienen la misma rejilla")
+            raise Incompatible(f"{g0.title}: the runs do not have the same grid")
     ns = [n for n, _ in items]
     v, e = pooled([g.value for _, g in items], [g.err for _, g in items], ns)
     extra = {}
@@ -179,14 +179,14 @@ def _pool_where(dicts: list[dict], summaries: list[Summary]) -> dict:
 
 def _check_same_case(summaries: list[Summary]) -> None:
     if len({s.title.strip() for s in summaries}) > 1 or len({s.kparp for s in summaries}) > 1:
-        raise Incompatible("Las ejecuciones no son del mismo caso (título o partícula de la fuente distintos)")
+        raise Incompatible("The runs are not from the same case (different title or source particle)")
     if len({tuple(sorted(s.body_energy)) for s in summaries}) > 1:
-        raise Incompatible("Las ejecuciones no son del mismo caso (no tienen los mismos cuerpos)")
+        raise Incompatible("The runs are not from the same case (they do not have the same bodies)")
 
 
 def combine_summaries(summaries: list[Summary]) -> Summary:
     if not summaries:
-        raise Incompatible("No hay nada que combinar")
+        raise Incompatible("Nothing to combine")
     _check_same_case(summaries)
     ns = [s.showers for s in summaries]
     out = copy.copy(summaries[0])
@@ -248,11 +248,11 @@ def _penhmain_fractions(out: Summary, summaries: list[Summary]) -> None:
 def combine(items: list[tuple[float, object]]):
     """Combina resultados del mismo tipo (curvas, rejillas o resúmenes) de varias ejecuciones."""
     if not items:
-        raise Incompatible("No hay nada que combinar")
+        raise Incompatible("Nothing to combine")
     first = items[0][1]
     if isinstance(first, Curves):
         if first.kind == "ct-dvh":
-            raise Incompatible("El histograma dosis-volumen se recalcula con la dosis combinada del TAC")
+            raise Incompatible("The dose-volume histogram is recalculated from the combined dose of the CT")
         return combine_curves(items)  # type: ignore[arg-type]
     if isinstance(first, Grid):
         return combine_grids(items)  # type: ignore[arg-type]

@@ -1,8 +1,11 @@
 """Diálogos «Simulaciones en paralelo» y «Campaña de simulaciones» (menú Resultados).
 
 ARGUS prepara las carpetas (cada una con lo que necesita penhmain), el .in de
-cada ejecución y las órdenes para lanzarlas todas; el usuario las lanza y la
-ventana de resultados las sigue. Nunca se sobrescribe ni se borra nada.
+cada ejecución y las órdenes para lanzarlas todas; desde 0.19.0 (ADR-028) también
+las ejecuta, sin ventanas y unas cuantas a la vez (las demás esperan un procesador
+libre), y las junta con penhmain-sum al acabar si lo encuentra; la ventana de
+resultados las sigue y su Terminal enseña cada una. Nunca se sobrescribe ni se
+borra nada.
 """
 
 from __future__ import annotations
@@ -37,8 +40,11 @@ from PySide6.QtWidgets import (
 from ..core.numfmt import fmt_count, plural
 from ..pengeom.ct import human_size
 from ..penhan import batch as bt
+from ..penhan import execution as ex
 from ..penhan import sections as sc
 from .screen_fit import fit_to_screen
+
+RUN_KEY = "lote/ejecutar"  # 0.19.0: ejecutarlas desde ARGUS al prepararlas («true»/«false»)
 
 ENERGY_UNITS = {"eV": 1.0, "keV": 1e3, "MeV": 1e6}
 
@@ -88,22 +94,22 @@ class ParamEditor(QGroupBox):
         f = QFormLayout(self)
         self.kind = QComboBox()
         has_senerg = sc.value(doc, "SENERG") is not None
-        items = [("energy", "Energía de la fuente (SENERG)"), ("pos_z", "Posición de la fuente: z (SPOSIT)"),
-                 ("pos_x", "Posición de la fuente: x (SPOSIT)"), ("pos_y", "Posición de la fuente: y (SPOSIT)"),
-                 ("aperture", "Apertura del haz: α (SCONE)"), ("parinp", "Parámetro de la geometría (PARINP)"),
-                 ("material", "Fichero de un material (MFNAME)"), ("keyword", "Otra palabra clave del .in")]
+        items = [("energy", "Source energy (SENERG)"), ("pos_z", "Source position: z (SPOSIT)"),
+                 ("pos_x", "Source position: x (SPOSIT)"), ("pos_y", "Source position: y (SPOSIT)"),
+                 ("aperture", "Conical beam aperture: α (SCONE)"), ("parinp", "Replacement parameter (PARINP)"),
+                 ("material", "Material file (MFNAME)"), ("keyword", "Another keyword of the .in")]
         for k, t in items:
             self.kind.addItem(t, k)
         if not has_senerg:
             i = self.kind.findData("energy")
             self.kind.model().item(i).setEnabled(False)
-            self.kind.setItemData(i, "La fuente no es monoenergética (SENERG): su espectro se cambia en el .in",
+            self.kind.setItemData(i, "The source is not monoenergetic (SENERG): change its spectrum in the .in",
                                   Qt.ItemDataRole.ToolTipRole)
             self.kind.setCurrentIndex(self.kind.findData("pos_z"))
         self.kind.currentIndexChanged.connect(self._kind_changed)
-        f.addRow("Qué cambia:", self.kind)
+        f.addRow("What changes:", self.kind)
         self.keyword = QLineEdit()
-        self.keyword.setPlaceholderText("p. ej. SBOX")
+        self.keyword.setPlaceholderText("e.g. SBOX")
         self.keyword.setMaxLength(6)
         self.index = QSpinBox()
         self.index.setRange(1, 20)
@@ -112,17 +118,18 @@ class ParamEditor(QGroupBox):
         self.kw_row = QWidget()
         kl = QHBoxLayout(self.kw_row)
         kl.setContentsMargins(0, 0, 0, 0)
-        kl.addWidget(QLabel("palabra"))
+        kl.addWidget(QLabel("keyword"))
         kl.addWidget(self.keyword)
-        kl.addWidget(QLabel("valor n.º"))
+        kl.addWidget(QLabel("value no."))
         kl.addWidget(self.index)
         kl.addStretch(1)
         f.addRow(self.kw_row)
-        self.num_label = QLabel("Número:")
+        self.num_label = QLabel("Number:")
         f.addRow(self.num_label, self.number)
         vrow = QHBoxLayout()
         self.values = QLineEdit()
-        self.values.setToolTip("Valores separados por espacios; «A:B:C» de A a B de C en C; «A-B/N» N valores de A a B")
+        self.values.setToolTip("Values separated by spaces; “A:B:C” from A to B in steps of C; “A-B/N” N values "
+                               "from A to B")
         vrow.addWidget(self.values, 1)
         self.unit = QComboBox()
         for u in ENERGY_UNITS:
@@ -131,7 +138,7 @@ class ParamEditor(QGroupBox):
         vrow.addWidget(self.unit)
         self.unit_text = QLabel("")
         vrow.addWidget(self.unit_text)
-        f.addRow("Valores:", vrow)
+        f.addRow("Values:", vrow)
         self.info = QLabel("")
         self.info.setWordWrap(True)
         self.info.setStyleSheet("color: #666;")
@@ -151,36 +158,36 @@ class ParamEditor(QGroupBox):
         self.number.setVisible(k in ("parinp", "material"))
         self.num_label.setVisible(k in ("parinp", "material"))
         self.unit.setVisible(k == "energy")
-        self.unit_text.setText({"pos_x": "cm", "pos_y": "cm", "pos_z": "cm", "aperture": "grados"}.get(k, ""))
+        self.unit_text.setText({"pos_x": "cm", "pos_y": "cm", "pos_z": "cm", "aperture": "deg"}.get(k, ""))
         now = ""
         if k == "energy":
             v = sc.value(doc, "SENERG")
-            now = f"ahora {v[0] / 1e6:g} MeV" if v else ""
+            now = f"now {v[0] / 1e6:g} MeV" if v else ""
             if not keep and v:
                 self.values.setText(f"{v[0] / 1e6:g}")
         elif k in ("pos_x", "pos_y", "pos_z"):
             v = sc.value(doc, "SPOSIT") or [0.0, 0.0, 0.0]
             i = {"pos_x": 0, "pos_y": 1, "pos_z": 2}[k]
-            now = f"ahora {v[i]:g} cm"
+            now = f"now {v[i]:g} cm"
             if not keep:
                 self.values.setText(f"{v[i]:g}")
         elif k == "aperture":
             v = sc.value(doc, "SCONE")
-            now = f"ahora {v[2]:g}°" if v else "la fuente no usa SCONE"
+            now = f"now {v[2]:g}°" if v else "the source does not use SCONE"
         elif k == "parinp":
             pv = sc.parinp(doc)
             n = self.number.value()
-            now = f"PARINP {n} vale ahora {pv[n]:g}" if n in pv else f"el .in no tiene PARINP {n}"
+            now = f"PARINP {n} is now {pv[n]:g}" if n in pv else f"the .in has no PARINP {n}"
         elif k == "material":
             mats = [m.fname for m in doc.model.materials]
             n = self.number.value()
-            now = (f"el material {n} es ahora {mats[n - 1]}; escriba los .mat separados por espacios"
-                   if 1 <= n <= len(mats) else f"el .in tiene {plural(len(mats), 'material', 'materiales')}")
+            now = (f"material {n} is now {mats[n - 1]}; write the .mat files separated by spaces"
+                   if 1 <= n <= len(mats) else f"the .in has {plural(len(mats), 'material')}")
         elif k == "keyword":
             kw = self.keyword.text().strip().upper()
             v = sc.value(doc, kw) if kw else None
             now = f"{kw}: {' '.join(f'{x:g}' if isinstance(x, float) else str(x) for x in v)}" if v else \
-                ("" if not kw else f"el .in no tiene {kw}: se usa el valor por defecto de penhmain")
+                ("" if not kw else f"the .in has no {kw}: penhmain's default value is used")
         self.info.setText(now)
         self.changed.emit()
 
@@ -191,7 +198,7 @@ class ParamEditor(QGroupBox):
         k = self.kind.currentData()
         text = self.values.text().strip()
         if not text:
-            raise ValueError("Escriba los valores")
+            raise ValueError("Enter the values")
         if k == "material":
             vals = text.replace(",", " ").replace(";", " ").split()
             return bt.Param("material", vals, number=self.number.value())
@@ -204,12 +211,12 @@ class ParamEditor(QGroupBox):
             return bt.Param("keyword", vals, keyword="SPOSIT", index={"pos_x": 0, "pos_y": 1, "pos_z": 2}[k],
                             unit="cm")
         if k == "aperture":
-            return bt.Param("keyword", vals, keyword="SCONE", index=2, unit="grados")
+            return bt.Param("keyword", vals, keyword="SCONE", index=2, unit="deg")
         if k == "parinp":
             return bt.Param("parinp", vals, number=self.number.value())
         kw = self.keyword.text().strip().upper()
         if not kw:
-            raise ValueError("Escriba la palabra clave")
+            raise ValueError("Enter the keyword")
         return bt.Param("keyword", vals, keyword=kw, index=self.index.value() - 1)
 
 
@@ -217,6 +224,7 @@ class BatchDialog(QDialog):
     """Prepara simulaciones en paralelo (``mode='paralelo'``) o una campaña (``mode='campana'``)."""
 
     openResults = Signal(object)  # carpeta preparada, para seguirla en la ventana de resultados
+    runBatch = Signal(object)  # ex.BatchExecution: las ejecuciones lanzadas desde ARGUS (0.19.0)
 
     def __init__(self, parent, in_path: Path, doc, settings, mode: str = "paralelo"):
         super().__init__(parent)
@@ -229,17 +237,17 @@ class BatchDialog(QDialog):
         self._closing = False
         self.written: bt.Written | None = None
         campaign = mode == "campana"
-        self.setWindowTitle("ARGUS · " + ("Campaña de simulaciones" if campaign else "Simulaciones en paralelo"))
+        self.setWindowTitle("ARGUS · " + ("Simulation campaign" if campaign else "Parallel simulations"))
         lay = QVBoxLayout(self)
         name = html.escape(self.in_path.name)
         if campaign:
-            text = (f"Variantes de <b>{name}</b> cambiando uno o dos parámetros, cada una en su carpeta (y, si quiere, "
-                    "con varias ejecuciones en paralelo). ARGUS prepara las carpetas y las órdenes para lanzarlas; "
-                    "después compara las variantes y dibuja una medida frente al parámetro.")
+            text = (f"Variants of <b>{name}</b> changing one or two parameters, each in its own folder (and, if "
+                    "you want, with several parallel runs). ARGUS prepares the folders and the scripts to launch "
+                    "them; then it compares the variants and plots a measurement against the parameter.")
         else:
-            text = (f"El mismo <b>{name}</b> en varias carpetas con semillas independientes (como MultiRuns de "
-                    "penhan), para usar varios procesadores. ARGUS prepara las carpetas y las órdenes para lanzarlas; "
-                    "mientras simulan, la ventana de resultados las combina (como penhmain-sum).")
+            text = (f"The same <b>{name}</b> in several folders with independent seeds (like penhan's MultiRuns), "
+                    "to use several processors. ARGUS prepares the folders and the scripts to launch them; while "
+                    "they run, the results window combines them (like penhmain-sum).")
         intro = QLabel(text)
         intro.setWordWrap(True)
         intro.setTextFormat(Qt.TextFormat.RichText)
@@ -250,8 +258,8 @@ class BatchDialog(QDialog):
         nsim = sc.value(doc, "NSIMSH")
         nsim = float(nsim[0]) if nsim else float(sc.default("NSIMSH")[0])  # sin NSIMSH, las de penhmain (2e9)
         if campaign:
-            self.p1 = ParamEditor("Parámetro", doc)
-            self.p2 = ParamEditor("Segundo parámetro (opcional)", doc, optional=True)
+            self.p1 = ParamEditor("Parameter", doc)
+            self.p2 = ParamEditor("Second parameter (optional)", doc, optional=True)
             lay.insertWidget(1, self.p1)
             lay.insertWidget(2, self.p2)
             self.p1.changed.connect(self._preview)
@@ -259,19 +267,19 @@ class BatchDialog(QDialog):
             self.replicas = QSpinBox()
             self.replicas.setRange(1, 64)
             self.replicas.setValue(1)
-            self.replicas.setToolTip("Ejecuciones en paralelo de cada variante (con semillas distintas)")
+            self.replicas.setToolTip("Parallel runs of each variant (with different seeds)")
             self.replicas.valueChanged.connect(self._preview)
-            form.addRow("Ejecuciones por variante:", self.replicas)
+            form.addRow("Runs per variant:", self.replicas)
             self.showers = QDoubleSpinBox()
             self.showers.setDecimals(0)
             self.showers.setRange(1, 1e15)
             self.showers.setValue(nsim)
             # (Era «Lluvias por variante»: es NSIMSH, como «Partículas» en «Trabajo»; «Lluvias» es solo el número de
             # las que se ven en 3D, al ejecutar.)
-            self.showers.setToolTip("NSIMSH de cada variante: partículas primarias que se simulan (cada una con su "
-                                    "lluvia), repartidas entre sus ejecuciones")
-            form.addRow("Partículas por variante:", self.showers)
-            self.same_seeds = QCheckBox("Las mismas semillas en todas las variantes (diferencias con menos ruido)")
+            self.showers.setToolTip("NSIMSH of each variant: primary particles to simulate (each one with its "
+                                    "shower), shared among its runs")
+            form.addRow("Primary particles per variant:", self.showers)
+            self.same_seeds = QCheckBox("Same seeds in all variants (differences with less noise)")
             self.same_seeds.toggled.connect(self._preview)
             form.addRow(self.same_seeds)
         else:
@@ -279,11 +287,11 @@ class BatchDialog(QDialog):
             self.nruns.setRange(2, 1000)
             self.nruns.setValue(max(2, min(cpu - 1 if cpu > 2 else cpu, 16)))
             self.nruns.valueChanged.connect(self._preview)
-            form.addRow("Ejecuciones:", self.nruns)
+            form.addRow("Runs:", self.nruns)
             srow = QHBoxLayout()
             self.shower_mode = QComboBox()
-            self.shower_mode.addItem("repartir entre todas", "total")
-            self.shower_mode.addItem("cada una simula", "each")
+            self.shower_mode.addItem("split among all runs", "total")
+            self.shower_mode.addItem("each run simulates", "each")
             self.shower_mode.currentIndexChanged.connect(self._preview)
             srow.addWidget(self.shower_mode)
             self.showers = QDoubleSpinBox()
@@ -292,31 +300,64 @@ class BatchDialog(QDialog):
             self.showers.setValue(nsim)
             self.showers.valueChanged.connect(self._preview)
             srow.addWidget(self.showers)
-            srow.addWidget(QLabel("partículas (NSIMSH)"))
+            srow.addWidget(QLabel("primary particles (NSIMSH)"))
             srow.addStretch(1)
-            form.addRow("Partículas:", srow)
+            form.addRow("Primary particles:", srow)
         self.seed = QSpinBox()
         self.seed.setRange(1, bt.MAX_SEED_PAIR)
-        self.seed.setToolTip("Las ejecuciones usan los pares de semillas precalculados de penhmain (RSEED -n 0) a "
-                             "partir de este")
+        self.seed.setToolTip("The runs use penhmain's pre-calculated seed pairs (RSEED -n 0) starting from this "
+                             "one")
         self.seed.valueChanged.connect(self._preview)
-        form.addRow("Primer par de semillas:", self.seed)
+        form.addRow("First seed pair:", self.seed)
         self.dumpp = QSpinBox()
         self.dumpp.setRange(30, 86400)
         self.dumpp.setValue(60)
         self.dumpp.setSuffix(" s")
-        self.dumpp.setToolTip("DUMPP: cada cuánto escribe penhmain los resultados y el volcado (para seguirlas y poder "
-                              "reanudarlas)")
-        form.addRow("Resultados cada:", self.dumpp)
+        self.dumpp.setToolTip("DUMPP: how often penhmain writes the results and the dump file (to follow the runs and "
+                              "to be able to resume them)")
+        form.addRow("Results every:", self.dumpp)
         self.jobs = QSpinBox()
         self.jobs.setRange(1, 1024)
         self.jobs.setValue(max(1, cpu - 1 if cpu > 2 else cpu))
-        self.jobs.setToolTip("Cuántas lanzan a la vez las órdenes lanzar.bat y lanzar.sh (se puede cambiar al lanzar)")
-        form.addRow("A la vez:", self.jobs)
-        self.dest = self._path_row(form, "Carpeta:", str(bt.default_batch_folder(self.in_path, mode)), "dir")
+        self.jobs.setToolTip("How many runs simulate at a time (the others wait for a free processor): when ARGUS "
+                             "runs them, and in launch.bat and launch.sh")
+        form.addRow("At a time:", self.jobs)
+        # 0.19.0: ARGUS las ejecuta (sin ventanas; su salida, en el Terminal de la ventana de resultados).
+        from .run_dialog import ON_CLOSE_KEY
+
+        self.run_now = QCheckBox("Run them in ARGUS when they are prepared (without windows: their output and the "
+                                 "time left, in the Terminal of the results window)")
+        has_exe = bool(str(settings.value("sim/penhmain", "") or "").strip())
+        self.run_now.setChecked(has_exe and str(settings.value(RUN_KEY, "true")) != "false")
+        self.run_now.toggled.connect(self._run_now_toggled)
+        form.addRow(self.run_now)
+        self.close_row = QWidget()
+        cr = QHBoxLayout(self.close_row)
+        cr.setContentsMargins(0, 0, 0, 0)
+        cr.addWidget(QLabel("When ARGUS is closed:"))
+        from PySide6.QtWidgets import QButtonGroup, QRadioButton
+
+        self.rb_stop = QRadioButton("Stop them")
+        self.rb_keep = QRadioButton("Keep simulating in the background")
+        self.rb_stop.setToolTip("penhmain stops in all the runs when ARGUS is closed")
+        self.rb_keep.setToolTip("They keep running without windows when ARGUS is closed; ARGUS shows them again when "
+                                "it is opened")
+        g = QButtonGroup(self)
+        g.addButton(self.rb_stop)
+        g.addButton(self.rb_keep)
+        pref = str(settings.value(ON_CLOSE_KEY, "") or "")
+        if pref in ex.ON_CLOSE:
+            (self.rb_stop if pref == ex.ON_CLOSE_STOP else self.rb_keep).setChecked(True)
+        for b in (self.rb_stop, self.rb_keep):
+            b.toggled.connect(self._preview)
+            cr.addWidget(b)
+        cr.addStretch(1)
+        form.addRow(self.close_row)
+        self.batch: ex.BatchExecution | None = None
+        self.dest = self._path_row(form, "Folder:", str(bt.default_batch_folder(self.in_path, mode)), "dir")
         self.exe = self._path_row(form, "penhmain:", str(settings.value("sim/penhmain", "") or ""), "file")
         db = str(settings.value("sim/database", "") or "")
-        self.database = self._path_row(form, "Base de datos de penhan:", db, "dir")
+        self.database = self._path_row(form, "penhan database:", db, "dir")
         for edit in (self.dest, self.exe, self.database):  # otra carpeta (también tras preparar una), otro penhmain…
             edit.textChanged.connect(self._preview)
         self.preview = QListWidget()
@@ -331,24 +372,37 @@ class BatchDialog(QDialog):
         self.progress.setVisible(False)
         lay.addWidget(self.progress)
         bb = QDialogButtonBox()
-        self.go = bb.addButton("Preparar", QDialogButtonBox.ButtonRole.AcceptRole)
+        self.go = bb.addButton("Prepare", QDialogButtonBox.ButtonRole.AcceptRole)
         self.go.clicked.connect(self.prepare)
-        self.follow = bb.addButton("Seguirlas en Resultados", QDialogButtonBox.ButtonRole.ActionRole)
+        self.follow = bb.addButton("Follow them in Results", QDialogButtonBox.ButtonRole.ActionRole)
         self.follow.setVisible(False)
         self.follow.clicked.connect(lambda: self.openResults.emit(self.plan.dest))
-        self.open_btn = bb.addButton("Abrir la carpeta", QDialogButtonBox.ButtonRole.ActionRole)
+        self.open_btn = bb.addButton("Open the folder", QDialogButtonBox.ButtonRole.ActionRole)
         self.open_btn.setVisible(False)
         self.open_btn.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.plan.dest))))
-        self.close_btn = bb.addButton("Cancelar", QDialogButtonBox.ButtonRole.RejectRole)
+        self.close_btn = bb.addButton("Cancel", QDialogButtonBox.ButtonRole.RejectRole)
         self.close_btn.clicked.connect(self.reject)
         lay.addWidget(bb)
-        fit_to_screen(self, 760, 760 if campaign else 560)
+        fit_to_screen(self, 760, 760 if campaign else 600)
+        self._run_now_toggled(self.run_now.isChecked())
+
+    def _run_now_toggled(self, on: bool) -> None:
+        self.close_row.setVisible(on)
+        if self.written is None:
+            self.go.setText("Prepare and run" if on else "Prepare")
         self._preview()
+
+    def _on_close(self) -> str | None:
+        if self.rb_stop.isChecked():
+            return ex.ON_CLOSE_STOP
+        if self.rb_keep.isChecked():
+            return ex.ON_CLOSE_KEEP
+        return None
 
     def _path_row(self, form, label: str, value: str, kind: str) -> QLineEdit:
         row = QHBoxLayout()
         edit = QLineEdit(value)
-        b = QPushButton("Examinar…")
+        b = QPushButton("Browse…")
 
         def browse():
             start = str(self._path(edit) or self.in_path.parent)
@@ -377,13 +431,14 @@ class BatchDialog(QDialog):
     def build(self) -> bt.BatchPlan:
         dest = self._path(self.dest)
         if dest is None:
-            raise ValueError("Elija la carpeta")
+            raise ValueError("Choose the folder")
         try:
             used = dest.exists() and (not dest.is_dir() or any(dest.iterdir()))
         except OSError as exc:
-            raise ValueError(f"No se puede usar {dest}: {exc.strerror or exc}") from exc
+            raise ValueError(f"Cannot use {dest}: {exc.strerror or exc}") from exc
         if used:
-            raise ValueError(f"{dest.name} ya existe y no es una carpeta vacía: elija otra (nunca se sobrescribe)")
+            raise ValueError(f"{dest.name} already exists and is not an empty folder: choose another one (nothing "
+                             "is ever overwritten)")
         if self.mode == "campana":
             params = [p for p in (self.p1.param(), self.p2.param()) if p is not None]
             return bt.make_campaign(self.doc, self.in_path, dest, params, replicas=self.replicas.value(),
@@ -409,23 +464,28 @@ class BatchDialog(QDialog):
             for r in v.runs:
                 self.preview.addItem(f"{r.folder}   ·   RSEED -{r.seed} 0" + (f"   ·   {v.label}" if v.label else ""))
         n = len(plan.runs)
-        per = (f"{fmt_count(plan.showers)} partículas cada una" if plan.showers else
-               "las partículas del .in cada una")
-        text = f"{plural(n, 'ejecución', 'ejecuciones')} ({per})"
+        per = (f"{fmt_count(plan.showers)} primary particles each" if plan.showers else
+               "each with the primary particles of the .in")
+        text = f"{plural(n, 'run')} ({per})"
         if self.mode == "campana":
-            text = f"{plural(len(plan.variants), 'variante')}, " + text
+            text = f"{plural(len(plan.variants), 'variant')}, " + text
         warn = []
         exe = self._path(self.exe)
         if exe is None:
-            warn.append("Sin penhmain: habrá que copiarlo en cada carpeta antes de lanzarlas.")
+            warn.append("No penhmain: it will have to be copied into each folder before launching the runs.")
         elif not exe.is_file():
-            warn.append(f"No se encuentra {exe}: las carpetas se prepararían sin penhmain.")
+            warn.append(f"Cannot find {exe}: the folders would be prepared without penhmain.")
         db = self._path(self.database)
         if db is not None and not db.is_dir():
-            warn.append(f"No se encuentra la carpeta {db}.")
+            warn.append(f"Cannot find the folder {db}.")
+        if self.run_now.isChecked() and (exe is None or not exe.is_file()):
+            warn.append("To run them, ARGUS needs penhmain: choose it above.")
+        if self.run_now.isChecked() and self._on_close() is None:
+            warn.append("Choose what happens to the runs when ARGUS is closed.")
         self.status.setText(html.escape(text + ".") + "".join(
             f"<br><span style='color:#9a6700'>{html.escape(w)}</span>" for w in warn))
-        self.go.setEnabled(True)
+        self.go.setEnabled(not (self.run_now.isChecked() and (self._on_close() is None or exe is None
+                                                               or not exe.is_file())))
 
     def prepare(self) -> None:
         if self._writer is not None:
@@ -436,7 +496,7 @@ class BatchDialog(QDialog):
             # prepara nada.
             errors = bt.check_variants(plan)
             if errors:
-                self.status.setText("<span style='color:#b42318'>penhmain no aceptaría estas ejecuciones:<br>"
+                self.status.setText("<span style='color:#b42318'>penhmain would not accept these runs:<br>"
                                     + "<br>".join(html.escape(e) for e in errors[:8])
                                     + (" …" if len(errors) > 8 else "") + "</span>")
                 return
@@ -457,8 +517,8 @@ class BatchDialog(QDialog):
         self.go.setEnabled(False)
         self.progress.setVisible(True)
         self.progress.setRange(0, len(plan.runs))
-        self.status.setText(html.escape(f"Preparando {len(plan.runs)} carpetas "
-                                        f"({human_size(plan.copy_bytes)} que copiar)…"))
+        self.status.setText(html.escape(f"Preparing {len(plan.runs)} folders "
+                                        f"({human_size(plan.copy_bytes)} to copy)…"))
         w = _Writer(plan, self.jobs.value(), self)
         self._writer = w
         w.progress.connect(lambda a, _b, _t: self.progress.setValue(a))
@@ -483,46 +543,116 @@ class BatchDialog(QDialog):
         self.progress.setVisible(False)
         plan = self.plan
         msgs = []
+        ran = None
+        if not w.cancelled and self.run_now.isChecked():
+            ran = self._run(plan, w)
         if w.cancelled:
-            msgs.append("Cancelado: lo que ya se había copiado se queda en la carpeta.")
-        else:
-            exe = plan.exe_system
-            how = ("en Windows, doble clic en <b>lanzar.bat</b>" if exe == "windows" else
-                   "en Windows, doble clic en <b>lanzar.bat</b> (usa WSL); en Linux o macOS, <b>sh lanzar.sh</b>"
-                   if plan.with_wsl else "<b>sh lanzar.sh</b> (Linux, macOS o WSL) o <b>lanzar.bat</b> (Windows)")
-            one = len(plan.runs) == 1
-            msgs.append(f"{'Preparada' if one else 'Preparadas'} {plural(len(plan.runs), 'carpeta')} en "
-                        f"{html.escape(str(plan.dest))}. Para {'lanzarla' if one else 'lanzarlas'}: {how}. ARGUS no "
-                        f"{'la' if one else 'las'} lanza: cuando {'empiece' if one else 'empiecen'}, «Seguirlas en "
-                        "Resultados».")
-            if plan.exe_system is None:
-                msgs.append("<span style='color:#9a6700'>Sin penhmain: cópielo en cada carpeta o elíjalo arriba y "
-                            "vuelva a preparar en otra carpeta.</span>")
+            msgs.append("Cancelled: what had already been copied stays in the folder.")
+        elif isinstance(ran, ex.BatchExecution):
+            n = len(ran.runs)
+            msgs.append(f"{plural(n, 'folder')} prepared in {html.escape(str(plan.dest))} and running in ARGUS, "
+                        f"{min(ran.record.jobs, n)} at a time: follow them in the Terminal of the results window.")
             if any(len(v.runs) > 1 for v in plan.variants):
-                msgs.append("Para combinar las ejecuciones con penhmain-sum (no hace falta para verlas en ARGUS): en "
-                            "Windows, <b>combinar.bat</b> con la ruta de penhmain-sum (o arrastrándolo encima); en "
-                            "Linux, macOS o WSL, <b>sh combinar.sh</b> /ruta/de/penhmain-sum.")
+                msgs.append("When they all end well, ARGUS combines them with penhmain-sum in “sum”." if
+                            self._sum_found else "The results window combines them (like penhmain-sum); to "
+                            "combine them with penhmain-sum, combine.bat or combine.sh.")
+        else:
+            if isinstance(ran, str):
+                msgs.append(f"<span style='color:#b42318'>They were prepared but could not be run: "
+                            f"{html.escape(ran)}</span>")
+            exe = plan.exe_system
+            how = ("on Windows, double-click <b>launch.bat</b>" if exe == "windows" else
+                   "on Windows, double-click <b>launch.bat</b> (it uses WSL); on Linux or macOS, <b>sh launch.sh</b>"
+                   if plan.with_wsl else "<b>sh launch.sh</b> (Linux, macOS or WSL) or <b>launch.bat</b> (Windows)")
+            one = len(plan.runs) == 1
+            msgs.append(f"{plural(len(plan.runs), 'folder')} prepared in {html.escape(str(plan.dest))}. To launch "
+                        f"{'it' if one else 'them'}: {how}. ARGUS does not launch {'it' if one else 'them'}: when "
+                        f"{'it starts' if one else 'they start'}, use “Follow them in Results”.")
+            if plan.exe_system is None:
+                msgs.append("<span style='color:#9a6700'>No penhmain: copy it into each folder, or choose it above and "
+                            "prepare again in another folder.</span>")
+            if any(len(v.runs) > 1 for v in plan.variants):
+                msgs.append("To combine the runs with penhmain-sum (not needed to view them in ARGUS): on Windows, "
+                            "<b>combine.bat</b> with the path of penhmain-sum (or drag it onto the file); on Linux, "
+                            "macOS or WSL, <b>sh combine.sh</b> /path/to/penhmain-sum.")
         probs = plan.problems
         if probs:
-            msgs.append("<span style='color:#b42318'>Faltan ficheros: " + html.escape("; ".join(probs[:5]))
+            msgs.append("<span style='color:#b42318'>Missing files: " + html.escape("; ".join(probs[:5]))
                         + (" …" if len(probs) > 5 else "") + "</span>")
         if w.failed:
-            msgs.append("<span style='color:#b42318'>No se ha podido escribir: " + html.escape("; ".join(w.failed[:5]))
+            msgs.append("<span style='color:#b42318'>Could not write: " + html.escape("; ".join(w.failed[:5]))
                         + "</span>")
         msgs += [html.escape(n) for n in plan.notes]
         self.status.setText("<br>".join(msgs))
         self.follow.setVisible(not w.cancelled)
         self.open_btn.setVisible(True)
-        self.close_btn.setText("Cerrar")
+        self.close_btn.setText("Close")
         self.close_btn.setEnabled(True)
         if self._closing:
             super().reject()
+        elif isinstance(ran, ex.BatchExecution):
+            self.runBatch.emit(ran)
+
+    _sum_found = False
+
+    def _penhmain_sum(self, how: str) -> str | None:
+        """A penhmain-sum next to penhmain (or in the penhan folder), as the script of the runs sees it."""
+        from ..penhan import programs as pg
+        from .settings import penhan_setup
+
+        exe = self._path(self.exe)
+        setup = penhan_setup(self.settings)
+        folders = [p.parent for p in (exe, setup.penhmain, setup.penhmat) if p is not None]
+        if setup.database is not None:  # (…/penhan/database: los programas, en …/penhan/programs)
+            folders += [setup.database.parent / "programs", setup.database.parent]
+        folders = list(dict.fromkeys(folders))
+        found = pg.find_program(folders, "penhmain-sum")
+        found += [p for p in pg.find_program(folders, "penhmain_sum") if p not in found]
+        if not found:
+            return None
+        p = found[0]
+        info = pg.exe_info(p)
+        if how == "wsl":
+            if info.system not in ("linux", "script"):
+                return None
+            return pg.wsl_path(p)
+        if pg.HOST == "windows" or info.system == "windows":
+            return None  # (con un penhmain de Windows las junta combine.bat)
+        return str(p)
+
+    def _run(self, plan: bt.BatchPlan, w: bt.Written):
+        """Runs the prepared runs from ARGUS: the BatchExecution, or why they could not be run."""
+        from ..penhan import programs as pg
+        from .run_dialog import ON_CLOSE_KEY
+
+        if w.failed or plan.problems:
+            return "some files are missing (see below)"
+        on_close = self._on_close()
+        if on_close is None:
+            return "choose what happens to them when ARGUS is closed"
+        if plan.exe_system is None:
+            return "there is no penhmain"
+        how = "wsl" if pg.HOST == "windows" and plan.with_wsl else "native"
+        try:
+            combine = self._penhmain_sum(how) if any(len(v.runs) > 1 for v in plan.variants) else None
+        except OSError:
+            combine = None
+        self._sum_found = combine is not None
+        try:
+            b = ex.start_batch(plan.dest, [r.folder for r in plan.runs], plan.in_name, plan.exe_name, how,
+                               jobs=self.jobs.value(), on_close=on_close, combine_with=combine)
+        except (OSError, ValueError) as exc:
+            return str(exc)
+        self.settings.setValue(ON_CLOSE_KEY, on_close)
+        self.settings.setValue(RUN_KEY, "true")
+        self.batch = b
+        return b
 
     def _failed(self, msg: str) -> None:
         self._writer = None
         self.progress.setVisible(False)
         self.close_btn.setEnabled(True)
-        self.status.setText(f"<span style='color:#b42318'>No se ha podido preparar: {html.escape(msg)}</span>")
+        self.status.setText(f"<span style='color:#b42318'>Could not prepare: {html.escape(msg)}</span>")
         self.go.setEnabled(True)
         if self._closing:
             super().reject()

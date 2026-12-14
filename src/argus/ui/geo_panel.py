@@ -41,9 +41,9 @@ from ..pengeom.overlap import guard
 from .source_panel import NumberEdit
 
 PARAM_LABELS = {
-    "X-SCALE": "Escala x", "Y-SCALE": "Escala y", "Z-SCALE": "Escala z",
+    "X-SCALE": "Scale x", "Y-SCALE": "Scale y", "Z-SCALE": "Scale z",
     "OMEGA": "ω (°)", "THETA": "θ (°)", "PHI": "φ (°)",
-    "X-SHIFT": "Desplaz. x", "Y-SHIFT": "Desplaz. y", "Z-SHIFT": "Desplaz. z",
+    "X-SHIFT": "Shift x", "Y-SHIFT": "Shift y", "Z-SHIFT": "Shift z",
 }
 TRANSFORM = ("OMEGA", "THETA", "PHI", "X-SHIFT", "Y-SHIFT", "Z-SHIFT")
 COEF_LABELS = {"AXX": "x²", "AXY": "xy", "AXZ": "xz", "AYY": "y²", "AYZ": "yz", "AZZ": "z²", "AX": "x", "AY": "y",
@@ -53,7 +53,7 @@ COEF_LABELS = {"AXX": "x²", "AXY": "xy", "AXZ": "xz", "AYY": "y²", "AYZ": "yz"
 def _parinp_tip(ipar: int | None) -> str:
     if not ipar:
         return ""
-    return f"Lo fija PARINP({ipar}) del .in: cámbielo allí (sin .in se usa el número escrito en el .geo)."
+    return f"Set by PARINP({ipar}) in the .in; change it there (without a .in, the number written in the .geo is used)."
 
 
 def with_(fn, *, check=None, renames=None):
@@ -102,31 +102,31 @@ class GeometryEditPanel(QScrollArea):
         self.reason.setStyleSheet("color: #8a5a00;")
         lay.addWidget(self.reason)
         # Cuerpo, módulo o clon.
-        self.box_body = QGroupBox("Cuerpo")
+        self.box_body = QGroupBox("Body")
         f = QFormLayout(self.box_body)
         self.label_edit = QLineEdit()
         self.label_edit.setMaxLength(4)
         self.label_edit.setMaximumWidth(80)
-        self.label_edit.setToolTip("Etiqueta de PENGEOM (hasta 4 caracteres). Al cambiarla se cambian también las "
-                                   "referencias del .geo y las del .in")
+        self.label_edit.setToolTip("PENGEOM user label (up to 4 characters). Changing it also changes the references "
+                                   "to it in the .geo and in the .in")
         self.label_edit.editingFinished.connect(self._on_label)
-        f.addRow("Etiqueta:", self.label_edit)
+        f.addRow("Label:", self.label_edit)
         self.material = QSpinBox()
         self.material.setRange(0, 9998)  # 9999 es la marca de la caja CT
-        self.material.setToolTip("Número de material (0 = vacío); penhmain admite hasta 10 (MAXMAT)")
+        self.material.setToolTip("Material number (0 = void); penhmain accepts up to 10 (MAXMAT)")
         self.material.editingFinished.connect(self._on_material)
         f.addRow("Material:", self.material)
         self.description = QLineEdit()
-        self.description.setToolTip("Comentario tras la etiqueta en el .geo (PENGEOM no lo lee)")
+        self.description.setToolTip("Comment after the label in the .geo (PENGEOM does not read it)")
         self.description.editingFinished.connect(self._on_description)
-        f.addRow("Nombre:", self.description)
+        f.addRow("Name:", self.description)
         self.original = QPushButton()
-        self.original.setToolTip("Seleccionar el módulo que copia este clon")
+        self.original.setToolTip("Select the module that this clone copies")
         self.original.clicked.connect(self._on_original)
         f.addRow("Original:", self.original)
         lay.addWidget(self.box_body)
         # Colocación del módulo o del clon.
-        self.box_transform = QGroupBox("Colocación (mueve también todo lo que tiene dentro)")
+        self.box_transform = QGroupBox("Placement (also moves everything inside it)")
         v = QVBoxLayout(self.box_transform)
         grid = QGridLayout()
         self.transform_edits: dict[str, NumberEdit] = {}
@@ -138,15 +138,15 @@ class GeometryEditPanel(QScrollArea):
             grid.addWidget(ed, i % 3, 2 * (i // 3) + 1)
         v.addLayout(grid)
         rot = QHBoxLayout()
-        rot.addWidget(QLabel("Girar alrededor de su centro:"))
+        rot.addWidget(QLabel("Rotate about its center:"))
         self.rot_axis = QComboBox()
         for a in "xyz":
-            self.rot_axis.addItem(f"eje {a}", a)
+            self.rot_axis.addItem(f"{a} axis", a)
         self.rot_axis.setCurrentIndex(2)
         self.rot_angle = NumberEdit(width=60)
         self.rot_angle.set_value(90.0)
-        self.rot_angle.setToolTip("Grados (positivo: sentido antihorario mirando desde la punta del eje)")
-        self.btn_rotate = QPushButton("Girar")
+        self.rot_angle.setToolTip("Degrees (positive: counterclockwise looking from the tip of the axis)")
+        self.btn_rotate = QPushButton("Rotate")
         self.btn_rotate.clicked.connect(self._on_rotate)
         rot.addWidget(self.rot_axis)
         rot.addWidget(self.rot_angle)
@@ -154,17 +154,17 @@ class GeometryEditPanel(QScrollArea):
         rot.addWidget(self.btn_rotate)
         rot.addStretch(1)
         v.addLayout(rot)
-        hint = QLabel("En el corte 2D: arrastre la cruz del centro para moverlo y la bola del anillo para girarlo "
-                      "(Mayús: pasos de 15°; Ctrl: finos).")
+        hint = QLabel("In the 2D slice: drag the cross at the center to move it and the ball on the ring to rotate it "
+                      "(Shift: 15° steps; Ctrl: fine steps).")
         hint.setWordWrap(True)
         hint.setStyleSheet("color: #666;")
         v.addWidget(hint)
         lay.addWidget(self.box_transform)
         # Superficies propias.
-        self.box_surfaces = QGroupBox("Superficies que lo limitan")
+        self.box_surfaces = QGroupBox("Limiting surfaces")
         v = QVBoxLayout(self.box_surfaces)
         self.table = QTableWidget(0, 4)
-        self.table.setHorizontalHeaderLabels(["Etiqueta", "Tipo", "Lado", "Usada también por"])
+        self.table.setHorizontalHeaderLabels(["Label", "Type", "Side pointer", "Also used by"])
         self.table.verticalHeader().setVisible(False)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -175,15 +175,17 @@ class GeometryEditPanel(QScrollArea):
         self.table.cellDoubleClicked.connect(lambda r, c: c == 2 and self._on_flip())
         v.addWidget(self.table)
         row = QHBoxLayout()
-        self.btn_flip = QPushButton("Cambiar el lado")
-        self.btn_flip.setToolTip("−1: el cuerpo está donde F < 0; +1: donde F > 0 (doble clic en la columna Lado)")
+        self.btn_flip = QPushButton("Change side")
+        self.btn_flip.setToolTip("−1: the body is where F < 0; +1: where F > 0 (or double-click "
+                                 "the “Side pointer” column)")
         self.btn_flip.clicked.connect(self._on_flip)
-        self.btn_remove_surface = QPushButton("Quitar")
-        self.btn_remove_surface.setToolTip("Deja de limitar este cuerpo (si no la usa nadie más, se borra)")
+        self.btn_remove_surface = QPushButton("Remove")
+        self.btn_remove_surface.setToolTip("The surface no longer limits this body (it is deleted "
+                                           "if nothing else uses it)")
         self.btn_remove_surface.clicked.connect(self._on_remove_surface)
-        self.btn_add_surface = QPushButton("Añadir…")
-        self.btn_add_surface.setToolTip("Limitar el cuerpo con otra superficie: una que ya exista, un plano nuevo o "
-                                        "una cuádrica en forma implícita")
+        self.btn_add_surface = QPushButton("Add…")
+        self.btn_add_surface.setToolTip("Limit the body with another surface: an existing one, a new plane or a "
+                                        "quadric surface in implicit form")
         self.btn_add_surface.clicked.connect(lambda: self.kb and self.surfaceAddRequested.emit(self.kb))
         for b in (self.btn_flip, self.btn_remove_surface, self.btn_add_surface):
             row.addWidget(b)
@@ -194,7 +196,7 @@ class GeometryEditPanel(QScrollArea):
         self.surface_note.setStyleSheet("color: #555;")
         v.addWidget(self.surface_note)
         srow = QHBoxLayout()
-        srow.addWidget(QLabel("Etiqueta de la superficie:"))
+        srow.addWidget(QLabel("Surface label:"))
         self.surface_label = QLineEdit()
         self.surface_label.setMaxLength(4)
         self.surface_label.setMaximumWidth(80)
@@ -215,16 +217,16 @@ class GeometryEditPanel(QScrollArea):
             self.param_edits[name] = ed
             pf.addRow(PARAM_LABELS[name] + ":", ed)
         v.addWidget(self.params_widget)
-        self.btn_implicit = QPushButton("Pasar a forma implícita")
-        self.btn_implicit.setToolTip("Escribe la misma superficie con sus diez coeficientes (AXX…A0): PENGEOM la lee "
-                                     "igual y se pueden editar uno a uno")
+        self.btn_implicit = QPushButton("Convert to implicit form")
+        self.btn_implicit.setToolTip("Writes the same surface with its ten coefficients (AXX…A0); PENGEOM reads it the "
+                                     "same way and each coefficient can be edited on its own")
         self.btn_implicit.clicked.connect(self._on_to_implicit)
         v.addWidget(self.btn_implicit, 0, Qt.AlignmentFlag.AlignLeft)
         # Forma implícita: F = AXX x² + AXY xy + ... + A0, y giro/desplazamiento opcional.
         self.implicit_widget = QWidget()
         iv = QVBoxLayout(self.implicit_widget)
         iv.setContentsMargins(0, 0, 0, 0)
-        iv.addWidget(QLabel("F(x, y, z) = Σ coeficiente · término (en su sistema, antes del giro):"))
+        iv.addWidget(QLabel("F(x, y, z) = Σ coefficient · term (in its own frame, before the rotation):"))
         grid = QGridLayout()
         self.coef_edits: dict[str, NumberEdit] = {}
         for i, name in enumerate(COEF_NAMES):
@@ -234,7 +236,7 @@ class GeometryEditPanel(QScrollArea):
             grid.addWidget(QLabel(f"{name} ({COEF_LABELS[name]}):"), i // 2, 2 * (i % 2))
             grid.addWidget(ed, i // 2, 2 * (i % 2) + 1)
         iv.addLayout(grid)
-        iv.addWidget(QLabel("Giro y desplazamiento de la superficie:"))
+        iv.addWidget(QLabel("Rotation and translation of the surface:"))
         grid = QGridLayout()
         self.implicit_transform: dict[str, NumberEdit] = {}
         for i, name in enumerate(TRANSFORM):
@@ -248,30 +250,29 @@ class GeometryEditPanel(QScrollArea):
         lay.addWidget(self.box_surfaces)
         # Acciones.
         grid = QGridLayout()
-        self.btn_add = QPushButton("Añadir dentro…")
-        self.btn_add.setToolTip("Un cuerpo (esfera, cilindro, caja o lámina) o un módulo dentro de este elemento")
+        self.btn_add = QPushButton("Add inside…")
+        self.btn_add.setToolTip("A body (sphere, cylinder, box or slab) or a module inside this element")
         self.btn_add.clicked.connect(lambda: self.addRequested.emit(self.kb or 0))
-        self.btn_delete = QPushButton("Eliminar…")
+        self.btn_delete = QPushButton("Delete…")
         self.btn_delete.clicked.connect(lambda: self.kb and self.deleteRequested.emit(self.kb))
-        self.btn_duplicate = QPushButton("Duplicar…")
-        self.btn_duplicate.setToolTip("Copias independientes o clones enlazados (CLONE), desplazadas o pegadas por "
-                                      "una cara")
+        self.btn_duplicate = QPushButton("Duplicate…")
+        self.btn_duplicate.setToolTip("Independent copies or linked clones (CLONE), shifted or attached by a face")
         self.btn_duplicate.clicked.connect(lambda: self.kb and self.duplicateRequested.emit(self.kb))
-        self.btn_wrap = QPushButton("Envolver en un módulo…")
-        self.btn_wrap.setToolTip("Un módulo nuevo alrededor de este elemento (y de otros que estén a su lado), para "
-                                 "moverlos, girarlos o duplicarlos juntos")
+        self.btn_wrap = QPushButton("Wrap in a module…")
+        self.btn_wrap.setToolTip("A new module around this element (and around others next to it), to move, rotate "
+                                 "or duplicate them together")
         self.btn_wrap.clicked.connect(lambda: self.kb and self.wrapRequested.emit(self.kb))
-        self.btn_glue = QPushButton("Pegar a otro…")
-        self.btn_glue.setToolTip("Mueve este módulo, con todo lo que tiene dentro, hasta que toca una cara de otro "
-                                 "cuerpo o módulo")
+        self.btn_glue = QPushButton("Attach to another…")
+        self.btn_glue.setToolTip("Moves this module, with everything inside it, until it touches a face "
+                                 "of another body or module")
         self.btn_glue.clicked.connect(lambda: self.kb and self.glueRequested.emit(self.kb))
-        self.btn_convert = QPushButton("Convertir en módulo")
-        self.btn_convert.setToolTip("Mismo volumen y material; lo que tiene dentro pasa a ser hijas. Un módulo se "
-                                    "puede mover, girar y pegar a otros.")
+        self.btn_convert = QPushButton("Convert to a module")
+        self.btn_convert.setToolTip("Same volume and material; what it contains becomes its daughters. A module can be "
+                                    "moved, rotated and attached to others.")
         self.btn_convert.clicked.connect(lambda: self.kb and self.convertRequested.emit(self.kb))
-        self.btn_materialize = QPushButton("Convertir en copia independiente")
-        self.btn_materialize.setToolTip("El clon pasa a ser una copia normal del módulo (se puede editar por separado "
-                                        "y ya no cambia con el original)")
+        self.btn_materialize = QPushButton("Convert to an independent copy")
+        self.btn_materialize.setToolTip("The clone becomes an ordinary copy of the module (it can be edited separately "
+                                        "and no longer changes with the original)")
         self.btn_materialize.clicked.connect(lambda: self.kb and self.materializeRequested.emit(self.kb))
         self._action_grid = grid
         self._actions = (self.btn_add, self.btn_duplicate, self.btn_wrap, self.btn_glue, self.btn_convert,
@@ -279,13 +280,13 @@ class GeometryEditPanel(QScrollArea):
         for i, b in enumerate(self._actions):
             grid.addWidget(b, i // 2, i % 2)
         lay.addLayout(grid)
-        self.btn_save = QPushButton("Guardar la geometría (.geo)")
-        self.btn_save.setToolTip("Escribe el .geo (la versión anterior queda en .geo.bak)")
+        self.btn_save = QPushButton("Save geometry (.geo)")
+        self.btn_save.setToolTip("Writes the .geo (the previous version is kept in .geo.bak)")
         self.btn_save.clicked.connect(self.saveRequested)
         lay.addWidget(self.btn_save)
-        self.help = QLabel("Seleccione un cuerpo o módulo (en el árbol, en el corte o en la vista 3D) para "
-                           "editarlo. Con clic derecho en el corte o en 3D: añadir cuerpos o módulos, duplicar, "
-                           "envolver en un módulo, girar…")
+        self.help = QLabel("Select a body or module (in the tree, in the slice or in the 3D view) to edit "
+                           "it. Right-click in the slice or in 3D to add bodies or modules, duplicate, "
+                           "wrap in a module, rotate…")
         self.help.setWordWrap(True)
         self.help.setStyleSheet("color: #666;")
         lay.addWidget(self.help)
@@ -363,7 +364,7 @@ class GeometryEditPanel(QScrollArea):
         if has and kb and kb <= geo.nbodys:
             self.title.setText(f"<b>{ge.element_name(geo, kb, 50)}</b>")
         else:
-            self.title.setText("<b>Geometría</b>" if has else "<b>Sin geometría editable</b>")
+            self.title.setText("<b>Geometry</b>" if has else "<b>No editable geometry</b>")
         self.reason.setText(reason)
         self.reason.setVisible(bool(reason))
         self.help.setVisible(el is None)
@@ -371,7 +372,7 @@ class GeometryEditPanel(QScrollArea):
         is_clone = isinstance(el, CloneElement)
         is_module = isinstance(el, ModuleElement)
         self.box_body.setVisible(editable)
-        self.box_body.setTitle("Clon" if is_clone else ("Módulo" if is_module else "Cuerpo"))
+        self.box_body.setTitle("Clone" if is_clone else ("Module" if is_module else "Body"))
         form: QFormLayout = self.box_body.layout()
         form.setRowVisible(self.material, editable and not is_clone)
         form.setRowVisible(self.original, is_clone)
@@ -379,8 +380,8 @@ class GeometryEditPanel(QScrollArea):
         self.box_surfaces.setVisible(editable and not is_clone)
         empty = not is_module or not any(not r.is_surface for r in el.items)
         self.btn_delete.setVisible(editable and (empty or is_clone))
-        self.btn_delete.setText("Eliminar el clon…" if is_clone else
-                                ("Eliminar este módulo…" if is_module else "Eliminar este cuerpo…"))
+        self.btn_delete.setText("Delete the clone…" if is_clone else
+                                ("Delete this module…" if is_module else "Delete this body…"))
         self.btn_glue.setVisible(editable and (is_module or is_clone))
         self.btn_convert.setVisible(editable and not is_module and not is_clone)
         self.btn_materialize.setVisible(is_clone)
@@ -390,7 +391,7 @@ class GeometryEditPanel(QScrollArea):
                                                            and geo.body(kb).origin == "enclosure") or not kb)
         self.btn_add.setEnabled(bool(can_add))
         self.btn_add.setVisible(not is_clone)
-        self.btn_add.setText("Añadir dentro…" if editable else "Añadir un cuerpo o módulo…")
+        self.btn_add.setText("Add inside…" if editable else "Add a body or module…")
         if not editable:
             return
         self.label_edit.setText(el.label.strip())
@@ -416,7 +417,7 @@ class GeometryEditPanel(QScrollArea):
                 ed.setToolTip(_parinp_tip(locked.get(n)))
             stars = pl.starred_surfaces(geo, kb)
             self.btn_rotate.setEnabled(not stars)
-            self.btn_rotate.setToolTip("Usa superficies SURFACE*, que no se mueven con los módulos" if stars else "")
+            self.btn_rotate.setToolTip("It uses SURFACE* surfaces, which do not move with the modules" if stars else "")
         if not is_clone:
             self._fill_surfaces(el)
 
@@ -431,7 +432,7 @@ class GeometryEditPanel(QScrollArea):
             if isinstance(s, SurfaceElement):
                 kind = sf.surface_kind(s, self.parinp)
             users = [u for u in ge.surface_users(doc, r.label) if u is not el]
-            names = ", ".join(("módulo " if isinstance(u, ModuleElement) else "") + u.label.strip()
+            names = ", ".join(("module " if isinstance(u, ModuleElement) else "") + u.label.strip()
                               for u in users[:6]) + (" …" if len(users) > 6 else "")
             side = "−1 (F < 0)" if (r.side or 1) < 0 else "+1 (F > 0)"
             for c, text in enumerate((r.label.strip(), kind, side, names or "—")):
@@ -480,10 +481,9 @@ class GeometryEditPanel(QScrollArea):
         self._surface_label = s.label
         self.surface_label.setText(s.label.strip())
         users = ge.surface_users(self.ctrl.doc, s.label)
-        note = f"Superficie «{s.label.strip()}»: {sf.surface_kind(s, self.parinp)}."
+        note = f"Surface “{s.label.strip()}”: {sf.surface_kind(s, self.parinp)}."
         if len(users) > 1:
-            note += (f" La usan {len(users)} elementos: al cambiarla cambian todos (se comprueba que no se "
-                     "solapen).")
+            note += (f" {len(users)} elements use it; changing it changes all of them (they are checked for overlaps).")
         self.surface_note.setText(note)
         self.params_widget.setVisible(not s.implicit)
         self.implicit_widget.setVisible(s.implicit)
@@ -549,7 +549,7 @@ class GeometryEditPanel(QScrollArea):
             b = geo.find_body(old)
             return sf.rename_body(doc, geo, b.index, new)[1]
 
-        self.editRequested.emit(f"Etiqueta «{old.strip()}» → «{new.strip()}»", with_(fn, renames={old: new}))
+        self.editRequested.emit(f"Label “{old.strip()}” → “{new.strip()}”", with_(fn, renames={old: new}))
 
     def _on_material(self) -> None:
         if self._updating:
@@ -561,7 +561,7 @@ class GeometryEditPanel(QScrollArea):
         el = ge.find_element(self.ctrl.doc, "body", lab)
         if el is None or el.material == m:
             return
-        self.editRequested.emit(f"Material del cuerpo {lab.strip()}",
+        self.editRequested.emit(f"Material of body {lab.strip()}",
                                 lambda doc, geo: ge.set_material(ge.find_element(doc, "body", lab), m))
 
     def _on_description(self) -> None:
@@ -578,7 +578,7 @@ class GeometryEditPanel(QScrollArea):
         def fn(doc, geo):
             ge.set_description(sf.renamable_body(geo, geo.find_body(lab).index), text)
 
-        self.editRequested.emit(f"Nombre de «{lab.strip()}»", fn)
+        self.editRequested.emit(f"Name of “{lab.strip()}”", fn)
 
     def _on_original(self) -> None:
         el, _ = self._element()
@@ -597,7 +597,7 @@ class GeometryEditPanel(QScrollArea):
         def fn(doc, geo):  # con copias propias de las superficies que comparta con cuerpos de fuera
             pl.set_placement(doc, geo, geo.find_body(lab).index, {name: value})
 
-        self.editRequested.emit(f"Colocar «{lab.strip()}»", with_(fn, check=self._guard_for_body(lab)))
+        self.editRequested.emit(f"Place “{lab.strip()}”", with_(fn, check=self._guard_for_body(lab)))
 
     def _on_rotate(self) -> None:
         if not self.kb:
@@ -615,7 +615,7 @@ class GeometryEditPanel(QScrollArea):
         if s is None:
             return
         lab = s.label
-        self.editRequested.emit(f"Superficie {lab.strip()}: {PARAM_LABELS[name]}",
+        self.editRequested.emit(f"Surface {lab.strip()}: {PARAM_LABELS[name]}",
                                 with_(lambda doc, geo: ge.set_surface_params(ge.find_element(doc, "surface", lab),
                                                                              {name: value}),
                                       check=self._guard_for_surface(lab)))
@@ -627,7 +627,7 @@ class GeometryEditPanel(QScrollArea):
         if s is None:
             return
         lab = s.label
-        self.editRequested.emit(f"Superficie {lab.strip()}: {name}",
+        self.editRequested.emit(f"Surface {lab.strip()}: {name}",
                                 with_(lambda doc, geo: sf.set_implicit(ge.find_element(doc, "surface", lab),
                                                                        {name: value}),
                                       check=self._guard_for_surface(lab)))
@@ -639,7 +639,7 @@ class GeometryEditPanel(QScrollArea):
         if s is None:
             return
         lab = s.label
-        self.editRequested.emit(f"Superficie {lab.strip()}: {PARAM_LABELS[name]}",
+        self.editRequested.emit(f"Surface {lab.strip()}: {PARAM_LABELS[name]}",
                                 with_(lambda doc, geo: sf.set_implicit(ge.find_element(doc, "surface", lab), {},
                                                                        {name: value}),
                                       check=self._guard_for_surface(lab)))
@@ -650,7 +650,7 @@ class GeometryEditPanel(QScrollArea):
             return
         lab = s.label
         parinp = self.parinp
-        self.editRequested.emit(f"Superficie {lab.strip()} en forma implícita",
+        self.editRequested.emit(f"Surface {lab.strip()} in implicit form",
                                 lambda doc, geo: sf.to_implicit(ge.find_element(doc, "surface", lab), parinp))
 
     def _on_surface_label(self) -> None:
@@ -670,7 +670,7 @@ class GeometryEditPanel(QScrollArea):
             self.surface_label.setToolTip(str(exc))
             return
         self._surface_label = new
-        self.editRequested.emit(f"Etiqueta de la superficie «{old.strip()}» → «{new.strip()}»",
+        self.editRequested.emit(f"Surface label “{old.strip()}” → “{new.strip()}”",
                                 lambda doc, geo: sf.rename_surface(doc, geo, old, new))
 
     def _on_flip(self) -> None:
@@ -684,7 +684,7 @@ class GeometryEditPanel(QScrollArea):
             return
         side = -(ref.side or 1)
         slab = s.label
-        self.editRequested.emit(f"Lado de la superficie {slab.strip()} en «{lab.strip()}»",
+        self.editRequested.emit(f"Side pointer of surface {slab.strip()} in “{lab.strip()}”",
                                 with_(lambda doc, geo: sf.set_side(doc, geo, geo.find_body(lab).index, slab, side),
                                       check=self._guard_for_body(lab)))
 
@@ -695,6 +695,6 @@ class GeometryEditPanel(QScrollArea):
             return
         slab = s.label
         self._surface_label = None
-        self.editRequested.emit(f"Quitar la superficie {slab.strip()} de «{lab.strip()}»",
+        self.editRequested.emit(f"Remove surface {slab.strip()} from “{lab.strip()}”",
                                 with_(lambda doc, geo: sf.remove_surface(doc, geo, geo.find_body(lab).index, slab),
                                       check=self._guard_for_body(lab)))

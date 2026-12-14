@@ -56,8 +56,8 @@ def _px(v: float) -> float:
 
 def _pt(q: QPointF) -> QPointF:
     return QPointF(_px(q.x()), _px(q.y()))
-BROKEN_GEOMETRY_TEXT = ("La geometría tiene errores: véalos en el panel de mensajes (en «Geometrías complejas», "
-                        "debajo del texto).")
+BROKEN_GEOMETRY_TEXT = ("The geometry has errors; see them in the “Messages” panel (in the “Complex geometries” tab, "
+                        "below the text).")
 
 
 @dataclass
@@ -219,10 +219,11 @@ class SliceViewWidget(QWidget):
         self._full_timer.setSingleShot(True)
         self._full_timer.setInterval(140)
         self._full_timer.timeout.connect(lambda: self._request(quick=False))
-        self._status_text = "Abra una geometría (.geo) o un fichero de entrada (.in) para verlo."
+        self._status_text = "Open a geometry file (.geo) or an input file (.in) to view it."
         # Fuente del .in (objetivo principal de ARGUS).
         self.source = None  # SourceDef
         self.source_active: set[int] = set()
+        self._emission_points = None  # dónde se dibuja cómo emite una fuente extensa (``_compose``)
         self.dose_grid: dict | None = None
         self.show_source = True
         self.show_dose_grid = True
@@ -267,7 +268,7 @@ class SliceViewWidget(QWidget):
             self._image = None
             self._base = None
             self._image_view = None
-            self._status_text = BROKEN_GEOMETRY_TEXT if session is not None else "Sin geometría."
+            self._status_text = BROKEN_GEOMETRY_TEXT if session is not None else "No geometry."
             self.update()
             return
         self._status_text = ""
@@ -304,10 +305,10 @@ class SliceViewWidget(QWidget):
         self._recolor()
 
     grid_editable = True  # la rejilla de dosis se puede arrastrar (si hay .in)
-    grid_label = "rejilla de dosis"
+    grid_label = "dose grid"
 
     def set_source(self, source, active_bodies: set[int] | None = None, grids: dict | None = None,
-                   editable: bool = True, grid_editable: bool = True, grid_label: str = "rejilla de dosis") -> None:
+                   editable: bool = True, grid_editable: bool = True, grid_label: str = "dose grid") -> None:
         """Fuente (SourceDef) y rejilla de dosis del .in que se dibujan sobre el corte. ``grid_editable``: con asas
         (no con la del volcado de RESUME, que es la que usará penhmain; ``grid_label`` lo dice)."""
         self.source = source
@@ -488,8 +489,17 @@ class SliceViewWidget(QWidget):
         span_b = max(bmax - bmin, 1e-12)
         self.scale = 1.08 * max(span_a / w, span_b / h)
         self.fitted = self.isVisible()
+        self._auto_fit = (tuple(self.center), float(self.scale))  # (véase ``auto_fitted``)
         self._request(quick=True)
         self.viewChanged.emit()
+
+    def auto_fitted(self) -> bool:
+        """¿Lo que se ve es el encuadre automático (``fit``), sin que nadie lo haya acercado, alejado o desplazado?
+        Entonces el corte se vuelve a encuadrar cuando cambia el tamaño de la vista (0.22.0): al llevarla a la pestaña
+        «.in» o a «Complex geometries», donde es más pequeña, la geometría quedaba cortada con el zoom de antes; si el
+        usuario ha movido la vista, su zoom se respeta, como siempre."""
+        auto = getattr(self, "_auto_fit", None)
+        return auto is not None and auto == (tuple(self.center), float(self.scale))
 
     def view(self) -> SliceView:
         return SliceView(self.plane, self.center, self.scale)
@@ -525,7 +535,7 @@ class SliceViewWidget(QWidget):
         if job.token != self._token or job.job_id < self._shown_id:
             return
         if isinstance(res, Exception):
-            self._status_text = f"Error al calcular el corte: {res}"
+            self._status_text = f"Error computing the slice: {res}"
             self.update()
             return
         self._shown_id = job.job_id
@@ -569,11 +579,13 @@ class SliceViewWidget(QWidget):
             return
         rgba = self._base
         src = self.source
+        self._emission_points = None  # (a, b) de los puntos del corte donde se dibuja cómo emite la fuente extensa
         if self.show_source and src is not None and not src.from_psf and src.extended:
-            from ..render.source2d import source_region
+            from ..render.source2d import emission_lattice, source_region
 
             reg = source_region(self._result, src, self.source_active)
             if reg is not None:
+                self._emission_points = emission_lattice(self._result, reg)
                 rows, cols, mask = reg
                 if mask.any():
                     rgba = rgba.copy()
@@ -704,7 +716,7 @@ class SliceViewWidget(QWidget):
         fm = p.fontMetrics()
         placed: list[QRectF] = []
         for lv, x, y in sorted(self._overlay_labels, key=lambda t: -t[0]):
-            text = f"{lv:g} %"
+            text = f"{lv:g}%"
             px, py = x0 + (x + 0.5) * k + 4, y0 + (y + 0.5) * k - fm.height() / 2
             rect = QRectF(px, py, fm.horizontalAdvance(text) + 8, fm.height() + 2)
             for _ in range(6):  # si choca con otra etiqueta, un poco más abajo
@@ -732,9 +744,9 @@ class SliceViewWidget(QWidget):
         p.setFont(f)
         fm = p.fontMetrics()
         ref = ov.reference() * ov.unit_factor
-        qty = ov.quantity or "Dosis"
+        qty = ov.quantity or "Dose"
         title = ov.label or (f"{qty} ({ov.unit})" if ov.unit else qty)
-        lines = [title, f"100 % = {ref:.4g} {ov.unit}".rstrip()]
+        lines = [title, f"100% = {ref:.4g} {ov.unit}".rstrip()]
         if self._overlay_problem:
             lines = [title, self._overlay_problem]
         bar_h = 110
@@ -775,7 +787,7 @@ class SliceViewWidget(QWidget):
                 continue
             used.append(yy)
             iso = m in ov.levels and ov.isolines
-            p.drawText(QPointF(bx + 20, yy + fm.ascent() / 2 - 1), f"{m:g} %" + ("  —" if iso else ""))
+            p.drawText(QPointF(bx + 20, yy + fm.ascent() / 2 - 1), f"{m:g}%" + ("  —" if iso else ""))
 
     def _to_px(self, a: float, b: float) -> QPointF:
         x, y = self.view().plane_to_pixel(a, b, self.width(), self.height())
@@ -844,14 +856,14 @@ class SliceViewWidget(QWidget):
     @staticmethod
     def _voxel_text(g) -> str:
         def f(v: float) -> str:
-            return f"{v:.3g}".replace(".", ",")
+            return f"{v:.3g}"
 
         if g.kind == "box":
-            return "vóxel " + " × ".join(f(abs(t[1] - t[0]) / t[2]) for t in (g.x, g.y, g.z)) + " cm"
+            return "voxel " + " × ".join(f(abs(t[1] - t[0]) / t[2]) for t in (g.x, g.y, g.z)) + " cm"
         if g.kind == "cylinder":
-            return f"anillos de {f(g.r[0] / g.r[1])} cm, capas de {f(abs(g.z[1] - g.z[0]) / g.z[2])} cm"
+            return f"rings of {f(g.r[0] / g.r[1])} cm, layers of {f(abs(g.z[1] - g.z[0]) / g.z[2])} cm"
         if g.kind == "sphere":
-            return f"capas de {f(g.r[0] / g.r[1])} cm"
+            return f"shells of {f(g.r[0] / g.r[1])} cm"
         return ""
 
     def _draw_dose_grid(self, p: QPainter) -> None:
@@ -988,8 +1000,13 @@ class SliceViewWidget(QWidget):
         self._handles["source"] = c
         # Dirección de emisión.
         em = emission(src)
+        spread = False  # la emisión se dibuja repartida por la región que emite (fuente extensa cortada por el plano)
+        if src.extended and sec is not None:
+            spread = self._draw_emission_points(p, em)
         L = 70.0
-        if em.kind == "isotropic":
+        if em.kind == "isotropic" and spread:
+            pass  # (los rayos en el centro de la caja parecían una fuente puntual puesta allí: van en cada punto)
+        elif em.kind == "isotropic":
             for k in range(12):
                 ang = 2 * math.pi * k / 12
                 tip = QPointF(c.x() + 0.55 * L * math.cos(ang), c.y() - 0.55 * L * math.sin(ang))
@@ -1030,10 +1047,74 @@ class SliceViewWidget(QWidget):
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawEllipse(h, HANDLE_RADIUS + 1, HANDLE_RADIUS + 1)
         if not near and self._drag_mode is None:
-            self._text_box(p, QPointF(c.x() + 12, c.y() + 10), f"fuente a {abs(dist):.4g} cm del corte")
+            self._text_box(p, QPointF(c.x() + 12, c.y() + 10), f"source {abs(dist):.4g} cm from the slice")
         if self._drag_info and self._drag_mode in mine:
             h = self._handles.get(self._drag_mode, c)
             self._text_box(p, QPointF(h.x() + 14, h.y() + 12), self._drag_info)
+
+    def _draw_emission_points(self, p: QPainter, em) -> bool:
+        """Cómo emite una fuente extensa (0.22.0): en cada punto de una rejilla de su región de emisión (la caja y,
+        con cuerpos activos, solo dentro de ellos), una flecha corta con la dirección del haz, ⊙/⊗ si sale del corte o
+        entra en él, o una estrella de rayos si es isótropa. Hasta 0.21.0 solo se dibujaba la emisión en el centro de
+        la caja (la estrella), como si fuera una fuente puntual puesta allí, aunque el centro no emitiera."""
+        from ..render.source2d import project
+
+        pts = getattr(self, "_emission_points", None)
+        if pts is None or not len(pts) or em.kind == "invalid":
+            return False
+        dark = QColor(25, 20, 10, 150)
+        light = QColor(255, 244, 214, 240)
+        q = [self._to_px(float(a), float(b)) for a, b in pts]
+        w, h = self.width(), self.height()
+        q = [pt for pt in q if -20 <= pt.x() <= w + 20 and -20 <= pt.y() <= h + 20]
+        p.save()
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        if em.kind == "isotropic":
+            rays = [(math.cos(k * math.pi / 3), math.sin(k * math.pi / 3)) for k in range(6)]
+            for pen in (QPen(dark, 3.0), QPen(light, 1.2)):
+                pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+                p.setPen(pen)
+                for pt in q:
+                    for ux, uy in rays:
+                        p.drawLine(QPointF(pt.x() + 2.5 * ux, pt.y() + 2.5 * uy),
+                                   QPointF(pt.x() + 8.0 * ux, pt.y() + 8.0 * uy))
+            p.restore()
+            return bool(q)
+        ax = project(self.plane, em.axis)[0]
+        r = math.hypot(ax[0], ax[1])
+        if r < 0.25:  # (casi) perpendicular al corte: sale hacia quien mira (punto) o entra (aspa)
+            out = ax[2] > 0
+            for pt in q:
+                p.setPen(QPen(dark, 2.6))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawEllipse(pt, 5.0, 5.0)
+                p.setPen(QPen(light, 1.2))
+                p.drawEllipse(pt, 5.0, 5.0)
+                if out:
+                    p.setPen(Qt.PenStyle.NoPen)
+                    p.setBrush(light)
+                    p.drawEllipse(pt, 1.8, 1.8)
+                else:
+                    p.drawLine(QPointF(pt.x() - 3, pt.y() - 3), QPointF(pt.x() + 3, pt.y() + 3))
+                    p.drawLine(QPointF(pt.x() - 3, pt.y() + 3), QPointF(pt.x() + 3, pt.y() - 3))
+            p.restore()
+            return bool(q)
+        ux, uy = ax[0] / r, -ax[1] / r
+        length = 17.0 * max(r, 0.5)
+        for color, width, head in ((dark, 3.2, 6.5), (light, 1.4, 5.0)):
+            for pt in q:
+                tip = QPointF(pt.x() + length * ux, pt.y() + length * uy)
+                pen = QPen(color, width)
+                pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+                p.setPen(pen)
+                p.drawLine(pt, tip)
+                left = QPointF(tip.x() - head * ux + 0.5 * head * uy, tip.y() - head * uy - 0.5 * head * ux)
+                right = QPointF(tip.x() - head * ux - 0.5 * head * uy, tip.y() - head * uy + 0.5 * head * ux)
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(color)
+                p.drawPolygon(QPolygonF([QPointF(tip.x() + 1.5 * ux, tip.y() + 1.5 * uy), left, right]))
+        p.restore()
+        return bool(q)
 
     def _draw_fan(self, p: QPainter, c: QPointF, em, ax, r: float, near: bool, L: float) -> None:
         """Proyección sobre el corte del cono (o ventana SRECTA) de emisión."""
@@ -1094,7 +1175,7 @@ class SliceViewWidget(QWidget):
             p.setPen(QPen(color, 1.0, Qt.PenStyle.DotLine))
             p.drawLine(c, QPointF(q.x() - rad * 0.75, q.y() + rad * 0.75))
         if axis:
-            self._text_box(p, QPointF(q.x() + rad + 6, q.y() - 10), f"haz hacia {axis}")
+            self._text_box(p, QPointF(q.x() + rad + 6, q.y() - 10), f"beam towards {axis}")
 
     def _arrow_line(self, p: QPainter, a: QPointF, b: QPointF, color: QColor, width: float = 2.0) -> None:
         p.setPen(QPen(color, width))
@@ -1203,7 +1284,7 @@ class SliceViewWidget(QWidget):
         p.setFont(font)
         # Etiqueta del plano.
         axis = "xyz"[self.plane.depth_axis] if self.plane.depth_axis is not None else "d"
-        label = f"Corte {self.plane.name}   {axis} = {self.plane.depth:.6g} cm"
+        label = f"Slice {self.plane.name}   {axis} = {self.plane.depth:.6g} cm"
         self._text_box(p, QPointF(10, 10), label)
         # Barra de escala.
         target = 120 * self.scale
@@ -1374,7 +1455,7 @@ class SliceViewWidget(QWidget):
                                                                 GRID_MAX_BINS["xyz"[axis]], keep)
             new = DoseGrid(*[(lo[i], hi[i], ns[i]) for i in range(3)])
             c = [fmt_num(v, 6) for v in (lo[0], hi[0], lo[1], hi[1], lo[2], hi[2])]
-            self._drag_info = (f"caja x {c[0]}…{c[1]}, y {c[2]}…{c[3]}, z {c[4]}…{c[5]} cm: {grid_text(new)}")
+            self._drag_info = (f"box x {c[0]}…{c[1]}, y {c[2]}…{c[3]}, z {c[4]}…{c[5]} cm: {grid_text(new)}")
         elif g0.kind == "cylinder":
             zlo, zhi = sorted(g0.z[:2])
             nz = g0.z[2]
@@ -1386,13 +1467,13 @@ class SliceViewWidget(QWidget):
                 zlo, zhi, nz = stretch_axis(zlo, zhi, nz, b if keep else _snap(b, step), mode[-2:],
                                             GRID_MAX_BINS["z"], keep)
             new = DoseGrid(z=(zlo, zhi, nz), r=(r, nr))
-            self._drag_info = f"cilindro {grid_text(new)}"
+            self._drag_info = f"cylinder {grid_text(new)}"
         elif g0.kind == "sphere" and mode == "grid_r":
             val = math.sqrt(a * a + b * b + d * d)
             r, nr = stretch_radius(g0.r[0], g0.r[1], val if keep else max(step, _snap(val, step)),
                                    GRID_MAX_BINS["r"], keep)
             new = DoseGrid(r=(r, nr))
-            self._drag_info = f"esfera {grid_text(new)}"
+            self._drag_info = f"sphere {grid_text(new)}"
         if new is not None:
             self.gridChanged.emit(new, finished)
 
@@ -1409,7 +1490,7 @@ class SliceViewWidget(QWidget):
             delta = du * plane.u + dv * plane.v
             delta = np.array([float(f"{v:.12g}") + 0.0 for v in delta])
             drag["delta"] = delta
-            self._drag_info = "desplazamiento ({:.6g}, {:.6g}, {:.6g}) cm".format(*delta)
+            self._drag_info = "translation ({:.6g}, {:.6g}, {:.6g}) cm".format(*delta)
             self.moduleDragged.emit(drag["kb"], ("move", delta), finished)
         else:
             c, _r, _ang = self._module_geometry()
@@ -1420,8 +1501,8 @@ class SliceViewWidget(QWidget):
             drag["angle"] = ang
             axis = plane.normal
             k = int(np.argmax(np.abs(axis)))
-            name = ("+" if axis[k] > 0 else "−") + "xyz"[k] if np.abs(axis).max() > 1 - 1e-12 else "la normal del corte"
-            self._drag_info = f"giro de {ang:g}° alrededor de {name}"
+            name = ("+" if axis[k] > 0 else "−") + "xyz"[k] if np.abs(axis).max() > 1 - 1e-12 else "the slice normal"
+            self._drag_info = f"rotation of {ang:g}° about {name}"
             self.moduleDragged.emit(drag["kb"], ("rotate", axis.copy(), ang, drag["center"].copy()), finished)
         if finished:
             self._module_drag = None
@@ -1495,7 +1576,7 @@ class SliceViewWidget(QWidget):
             iv = int(np.argmax(np.abs(plane.v)))
             size[iu] = max(step, _snap(2.0 * abs(a - ca), step))
             size[iv] = max(step, _snap(2.0 * abs(b - cb), step))
-            self._drag_info = "caja {:.6g} × {:.6g} × {:.6g} cm".format(*size)
+            self._drag_info = "box {:.6g} × {:.6g} × {:.6g} cm".format(*size)
             self.boxResized.emit(size, finished)
 
     def mouseMoveEvent(self, e) -> None:
@@ -1615,4 +1696,8 @@ class SliceViewWidget(QWidget):
 
     def resizeEvent(self, e) -> None:
         super().resizeEvent(e)
+        if self.auto_fitted() and self.session is not None and self.session.ok and self.width() > 1 \
+                and self.height() > 1 and self._drag_mode is None:
+            self.fit()  # (el encuadre automático sigue al tamaño: ``auto_fitted``)
+            return
         self._request(quick=True)

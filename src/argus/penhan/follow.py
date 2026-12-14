@@ -73,23 +73,23 @@ def references_to(doc: InDocument, geo, kb: int) -> list[InLine]:
 
 def _body_word(geo, kb: int) -> str:
     if kb < 0:
-        return f"los cuerpos del material {-kb}"
+        return f"the bodies of material {-kb}"
     if not 0 < kb <= geo.nbodys:
-        return "ningún cuerpo"
+        return "no body"
     label = geo.balias(kb).strip()
     if label:
-        return f"«{label}»"
+        return f"“{label}”"
     b = geo.body(kb)  # sin etiqueta para penhmain: se dice de dónde sale
     clone = getattr(b, "clone_element", None)
     inc = getattr(b, "include", None)
     if b.origin == "clone" and clone is not None and clone.label:
-        return f"el cuerpo {kb} (una copia del clon «{clone.label.strip()}»)"
+        return f"body {kb} (a copy of the clone “{clone.label.strip()}”)"
     if inc is not None:
         own = (b.element.label or "").strip() if b.element is not None else ""
-        return f"el cuerpo {kb} («{own}» de {inc.filename})" if own else f"el cuerpo {kb} (de {inc.filename})"
+        return f"body {kb} (“{own}” from {inc.filename})" if own else f"body {kb} (from {inc.filename})"
     if b.origin == "enclosure":
-        return f"el cuerpo {kb} (la envolvente)"
-    return f"el cuerpo {kb} (sin etiqueta)"
+        return f"body {kb} (the enclosure)"
+    return f"body {kb} (unlabelled)"
 
 
 def stale_references(doc: InDocument, old_geo, new_geo) -> list[str]:
@@ -114,7 +114,8 @@ def stale_references(doc: InDocument, old_geo, new_geo) -> list[str]:
                 continue
             same = 0 < b <= new_geo.nbodys and old_keys[a - 1] == new_keys[b - 1]
         if not same:
-            out.append(f"{ln.kw.strip()} {ln.body_ref} (era {_body_word(old_geo, a)}, sería {_body_word(new_geo, b)})")
+            out.append(f"{ln.kw.strip()} {ln.body_ref} (was {_body_word(old_geo, a)}, would be "
+                       f"{_body_word(new_geo, b)})")
     return out
 
 
@@ -214,22 +215,23 @@ def follow_geometry(doc: InDocument, mapping: dict[int, int | None], renames: di
         doc.analyze()
     if removed:
         what = ", ".join(f"{ln.kw.strip()} {ln.body_ref}" for ln in removed[:6]) + (" …" if len(removed) > 6 else "")
-        head = "quitada la línea" if len(removed) == 1 else f"quitadas las {len(removed)} líneas"
-        notes.insert(0, f"{head} de cuerpos que ya no existen ({what})")
+        head = ("removed the line of a body that no longer exists" if len(removed) == 1 else
+                f"removed the {len(removed)} lines of bodies that no longer exist")
+        notes.insert(0, f"{head} ({what})")
     for name, _block in empty_detectors:  # penhmain se detendría: «This detector has no active bodies» (3101)
-        notes.append(f"quitado el {name}, que se quedaba sin cuerpos")
+        notes.append(f"removed {name}, which was left without bodies")
     if source_unbound:
-        notes.append("la fuente ya no está limitada a ningún cuerpo (SBODY): emitirá en toda su caja (SBOX)")
+        notes.append("the source no longer has active bodies (SBODY): it will emit from its whole source box (SBOX)")
     if unlabelled:
-        notes.insert(0, "1 referencia con 0 o etiqueta en blanco (el último cuerpo sin etiqueta) pasa a su número"
-                     if unlabelled == 1 else f"{unlabelled} referencias con 0 o etiqueta en blanco (el último cuerpo "
-                     "sin etiqueta) pasan a su número")
+        notes.insert(0, "1 reference with 0 or a blank label (the last unlabelled body) now uses the body number"
+                     if unlabelled == 1 else f"{unlabelled} references with 0 or a blank label (the last unlabelled "
+                     "body) now use the body number")
     if relabelled:
-        notes.insert(0, "1 referencia por etiqueta cambiada" if relabelled == 1
-                     else f"{relabelled} referencias por etiqueta cambiadas")
+        notes.insert(0, "1 reference by label changed" if relabelled == 1
+                     else f"{relabelled} references by label changed")
     if renumbered:
-        notes.insert(0, "1 referencia por número actualizada" if renumbered == 1
-                     else f"{renumbered} referencias por número actualizadas")
+        notes.insert(0, "1 reference by number updated" if renumbered == 1
+                     else f"{renumbered} references by number updated")
     return notes
 
 
@@ -238,8 +240,8 @@ def _emptied_detectors(doc: InDocument, removed: list[InLine]) -> list[tuple[str
     from .sections import ENERGY_KEYWORDS, IMPACT_KEYWORDS
 
     out = []
-    for head, keys, body_kw, name in (("IMPDET", IMPACT_KEYWORDS, "IDBODY", "detector de impacto"),
-                                      ("ENDETC", ENERGY_KEYWORDS, "EDBODY", "detector de energía depositada")):
+    for head, keys, body_kw, name in (("IMPDET", IMPACT_KEYWORDS, "IDBODY", "impact detector"),
+                                      ("ENDETC", ENERGY_KEYWORDS, "EDBODY", "energy-deposition detector")):
         n = 0
         block: list[InLine] | None = None
         blocks = []

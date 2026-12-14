@@ -145,8 +145,8 @@ def test_in_follows_the_numbering_and_undo_is_one_step(qtbot, window, stack_dir,
     w.add_body_dialog(m2, np.array([0.0, 0.0, 0.003]))
     text = w.input.doc.text()
     assert "DSMAX  3 0.0001" in text and "DSMAX  4 0.0002" in text and "EDBODY 4" in text
-    assert "referencias por número actualizadas" in w.statusBar().currentMessage()
-    assert "Añadir" in w.act_undo.text()
+    assert "references by number updated" in w.statusBar().currentMessage()
+    assert "Add" in w.act_undo.text()
     w.undo()  # deshace el .in y la geometría a la vez
     assert w.input.doc.text() == before_in and w.session.geo.nbodys == 3
     w.redo()
@@ -191,7 +191,7 @@ def test_sides_surfaces_and_implicit_in_the_panel(qtbot, window, case_dir, monke
         dlg._check()
         import re
 
-        m = re.search(r"(\d+),(\d) %", dlg.status.text())
+        m = re.search(r"(\d+)\.(\d)%", dlg.status.text())
         assert m and 68 <= float(f"{m.group(1)}.{m.group(2)}") <= 72  # se queda con ~70 % (x de −250 a 100)
         return dlg._ok
 
@@ -210,7 +210,7 @@ def test_sides_surfaces_and_implicit_in_the_panel(qtbot, window, case_dir, monke
     panel.table.selectRow(0)
     panel._on_to_implicit()
     panel.table.selectRow(0)
-    assert panel.implicit_widget.isVisibleTo(panel) and "(implícita)" in panel.surface_note.text()
+    assert panel.implicit_widget.isVisibleTo(panel) and "(implicit)" in panel.surface_note.text()
     ed = panel.coef_edits["AXX"]
     ed.setText("2.5e-8")
     ed.setModified(True)
@@ -236,7 +236,7 @@ def test_overlapping_side_change_is_refused(qtbot, window, case_dir, monkeypatch
     before = w.geo_ctrl.text
     panel._on_flip()
     assert w.geo_ctrl.text == before
-    assert any("solapan" in m for m in w._msgs)
+    assert any("overlap" in m for m in w._msgs)
 
 
 def test_rotate_and_move_a_module_with_the_mouse(qtbot, window, case_dir, monkeypatch):
@@ -266,7 +266,7 @@ def test_rotate_and_move_a_module_with_the_mouse(qtbot, window, case_dir, monkey
     assert not w.geo_ctrl.in_live and w.geo_ctrl.dirty
     lo, hi = w.element_extent(w.session.geo.find_body("1").index)
     assert abs(lo[0] - (-250 + 100)) < 2 and abs(hi[0] - (250 + 100)) < 2  # redondeado al paso del ratón
-    assert "Mover" in w.act_undo.text()
+    assert "Move" in w.act_undo.text()
     w.undo()
     lo, hi = w.element_extent(w.session.geo.find_body("1").index)
     assert lo[0] == -250.0 and hi[0] == 250.0
@@ -279,7 +279,7 @@ def test_rotate_and_move_a_module_with_the_mouse(qtbot, window, case_dir, monkey
     qtbot.mousePress(view, Qt.MouseButton.LeftButton, pos=knob.toPoint())
     qtbot.mouseMove(view, pos=end.toPoint())
     qtbot.mouseRelease(view, Qt.MouseButton.LeftButton, pos=end.toPoint())
-    assert "Girar" in w.act_undo.text()
+    assert "Rotate" in w.act_undo.text()
     lo, hi = w.element_extent(w.session.geo.find_body("1").index)
     assert np.allclose(lo, [-250, -250, 0], atol=1e-6) and np.allclose(hi, [250, 250, 500], atol=1e-6)
 
@@ -300,7 +300,7 @@ def test_drag_that_would_overlap_is_undone(qtbot, window, case_dir):
     qtbot.waitUntil(lambda: w.geo_ctrl.in_live, timeout=3000)
     w._on_module_dragged(kb, ("move", np.array([-400.0, 0, 0])), True)
     assert not w.geo_ctrl.in_live and w.geo_ctrl.text == before
-    assert any("solapar" in m for m in w._msgs)
+    assert any("would overlap" in m for m in w._msgs)
 
 
 def test_rotate_menu_duplicate_clone_and_materialize(qtbot, window, case_dir, monkeypatch):
@@ -315,7 +315,7 @@ def test_rotate_menu_duplicate_clone_and_materialize(qtbot, window, case_dir, mo
     captured = menu_actions(w, monkeypatch)
     w._on_context_menu(None, np.array([600.0, 0.0, 250.0]), kb)
     acts = captured["actions"]
-    rot = next(a for t, a in acts.items() if "+90° alrededor de z" in t)
+    rot = next(a for t, a in acts.items() if "+90° about z" in t)
     rot.trigger()
     lo, hi = w.element_extent(w.session.geo.find_body("3").index)
     assert np.allclose(hi - lo, [40, 100, 200], atol=1e-6)
@@ -334,7 +334,7 @@ def test_rotate_menu_duplicate_clone_and_materialize(qtbot, window, case_dir, mo
     clone = w.view.selected
     assert w.session.geo.body(clone).origin == "clone"
     panel = w.geo_panel
-    assert panel.box_body.title() == "Clon" and panel.btn_materialize.isVisibleTo(panel)
+    assert panel.box_body.title() == "Clone" and panel.btn_materialize.isVisibleTo(panel)
     # Convertir el clon seleccionado en copia independiente: nada cambia de sitio.
     pts = np.random.default_rng(0).uniform([450, -100, 100], [750, 400, 400], (4000, 3))
     before = mats(w, pts)
@@ -371,7 +371,7 @@ def test_wrap_dialog_and_overlap_search(qtbot, window, case_dir, monkeypatch):
     # Buscar solapes: no hay.
     w._msgs.clear()
     w.check_overlaps_now()
-    assert w._msgs and "ningún solape" in w._msgs[-1]
+    assert w._msgs and "No overlap found" in w._msgs[-1]
 
 
 def test_context_menu_offers_the_new_editor_actions(qtbot, window, case_dir, monkeypatch):
@@ -380,9 +380,9 @@ def test_context_menu_offers_the_new_editor_actions(qtbot, window, case_dir, mon
     captured = menu_actions(w, monkeypatch)
     w._on_context_menu(None, np.array([0.0, 0.0, 250.0]), 1)
     texts = list(captured["actions"])
-    for part in ("Duplicar", "Envolver", "Añadir una superficie", "Cambiar la etiqueta", "Convertir"):
+    for part in ("Duplicate", "Wrap", "Add a surface", "Change the label", "Convert"):
         assert any(part in t for t in texts), part
-    assert not any("Girar" in t for t in texts)  # un cuerpo no se gira (se convierte antes en módulo)
+    assert not any("Rotate" in t for t in texts)  # un cuerpo no se gira (se convierte antes en módulo)
     monkeypatch.setattr("PySide6.QtWidgets.QInputDialog.getText", lambda *a, **k: ("C1", True))
     w.rename_dialog(1)
     assert w.session.geo.find_body("C1") is not None
@@ -403,4 +403,5 @@ def test_saving_the_geometry_with_another_name_updates_geomfn(qtbot, window, cas
                         lambda *a, **k: (str(other / "g.geo"), ""))
     w._msgs.clear()
     assert w.save_geometry_as()
-    assert w.input.doc.model.geomfn == "maniqui2.geo" and any("otra carpeta" in m for m in w._msgs)
+    assert w.input.doc.model.geomfn == "maniqui2.geo"
+    assert any("a folder other than that of the .in" in m for m in w._msgs)

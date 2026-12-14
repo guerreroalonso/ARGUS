@@ -95,19 +95,19 @@ def probe_gl() -> tuple[bool, str]:
     """
     plat = QGuiApplication.platformName()
     if plat in NO_GL_WINDOWS:
-        return False, f"la plataforma «{plat}» de Qt no dibuja OpenGL en las ventanas"
+        return False, f"Qt's “{plat}” platform does not draw OpenGL in windows"
     ctx = QOpenGLContext()
     ctx.setFormat(surface_format())
     if not ctx.create():
-        return False, "no se puede crear un contexto OpenGL"
+        return False, "an OpenGL context cannot be created"
     v = ctx.format().version()
     if v < (4, 1):
-        return False, f"OpenGL {v[0]}.{v[1]} (hace falta 4.1)"
+        return False, f"OpenGL {v[0]}.{v[1]} (4.1 is needed)"
     surf = QOffscreenSurface()
     surf.setFormat(ctx.format())
     surf.create()
     if not ctx.makeCurrent(surf):
-        return False, "no se puede activar el contexto OpenGL"
+        return False, "the OpenGL context cannot be made current"
     try:
         f = ctx.functions()
         renderer = f.glGetString(GL_RENDERER) or "?"
@@ -125,11 +125,11 @@ def probe_gl() -> tuple[bool, str]:
 def _program(vertex: str, fragment: str) -> QOpenGLShaderProgram:
     prog = QOpenGLShaderProgram()
     if not prog.addShaderFromSourceCode(QOpenGLShader.ShaderTypeBit.Vertex, vertex):
-        raise GpuError("el vertex shader no compila: " + prog.log())
+        raise GpuError("the vertex shader does not compile: " + prog.log())
     if not prog.addShaderFromSourceCode(QOpenGLShader.ShaderTypeBit.Fragment, fragment):
-        raise GpuError("el fragment shader no compila: " + prog.log())
+        raise GpuError("the fragment shader does not compile: " + prog.log())
     if not prog.link():
-        raise GpuError("no se pueden enlazar los shaders: " + prog.log())
+        raise GpuError("the shaders cannot be linked: " + prog.log())
     return prog
 
 
@@ -480,7 +480,7 @@ class OffscreenGpu:
         self.ctx = QOpenGLContext()
         self.ctx.setFormat(surface_format())
         if not self.ctx.create():
-            raise GpuError("no se puede crear un contexto OpenGL")
+            raise GpuError("an OpenGL context cannot be created")
         self.surface = QOffscreenSurface()
         self.surface.setFormat(self.ctx.format())
         self.surface.create()
@@ -490,7 +490,7 @@ class OffscreenGpu:
     def current(self) -> None:
         """Activa este contexto (otro widget OpenGL puede haber dejado activo el suyo o ninguno)."""
         if not self.ctx.makeCurrent(self.surface):
-            raise GpuError("no se puede activar el contexto OpenGL")
+            raise GpuError("the OpenGL context cannot be made current")
 
     def close(self) -> None:
         self.current()

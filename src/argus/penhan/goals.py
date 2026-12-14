@@ -30,30 +30,32 @@ class Goal:
 
 
 GOALS = [
-    Goal("seguir", "Seguir la simulación mientras corre",
-         "Todos los resultados y un volcado (DUMPTO) cada DUMPP segundos: ARGUS los va enseñando, y la simulación se "
-         "puede reanudar."),
-    Goal("dosis-caja", "Dosis en 3D (caja de vóxeles)",
-         "3d-dose-map.dat, depth-dose.dat y los perfiles x-, y- y z-dose.dat (GRIDX, GRIDY, GRIDZ).", group="rejilla"),
-    Goal("dosis-cilindro", "Dosis con simetría cilíndrica (haz a lo largo de z)",
-         "2d-dose-map.dat (r, z), depth-dose.dat y z-dose.dat (GRIDZ y GRIDR).", group="rejilla"),
-    Goal("dosis-esfera", "Dosis radial (fuente puntual, simetría esférica)",
+    Goal("seguir", "Follow the simulation while it runs",
+         "All the results and a dump file (DUMPTO) every DUMPP seconds: ARGUS shows them as they are written, and "
+         "the simulation can be resumed."),
+    Goal("dosis-caja", "Absorbed dose in 3D (voxel box)",
+         "3d-dose-map.dat, depth-dose.dat and the x-, y- and z-dose.dat profiles "
+         "(GRIDX, GRIDY, GRIDZ).", group="rejilla"),
+    Goal("dosis-cilindro", "Absorbed dose with cylindrical symmetry (beam along z)",
+         "2d-dose-map.dat (r, z), depth-dose.dat and z-dose.dat (GRIDZ and GRIDR).", group="rejilla"),
+    Goal("dosis-esfera", "Radial absorbed dose (point source, spherical symmetry)",
          "radial-dose.dat (GRIDR).", group="rejilla"),
-    Goal("espectro", "Espectro de las partículas que entran en un cuerpo",
-         "spc-impdet-##.dat: energía de lo que entra, por tipo de partícula (IMPDET e IDBODY).", body=True),
-    Goal("fluencia", "Fluencia en un cuerpo (espectro de longitud de trayectoria)",
-         "fln-impdet-##.dat además del espectro (IMPDET con IDCUT = 2).", body=True),
-    Goal("psf", "Espacio de fases de lo que entra en un cuerpo (para reutilizarlo como fuente)",
-         "psf-impdet.dat: cada partícula con su energía, posición, dirección y peso (IMPDET con IPSF = 1; uno "
-         "solo por simulación).",
+    Goal("espectro", "Spectrum of the particles that enter a body",
+         "spc-impdet-##.dat: energy of what enters, by type of particle (IMPDET and IDBODY).", body=True),
+    Goal("fluencia", "Fluence in a body (energy distribution of particle fluence)",
+         "fln-impdet-##.dat in addition to the spectrum (IMPDET with IDCUT = 2).", body=True),
+    Goal("psf", "Phase-space file of what enters a body (to reuse it as a source)",
+         "psf-impdet.dat: each particle with its energy, position, direction and weight (IMPDET with IPSF = 1; "
+         "only one per simulation).",
          body=True),
-    Goal("deposito", "Espectro de energía depositada en un cuerpo (altura de pulsos)",
-         "spc-enddet-##.dat: la energía que deja cada lluvia en el cuerpo, como un detector real (ENDETC y EDBODY).",
+    Goal("deposito", "Deposited-energy spectrum in a body (pulse height)",
+         "spc-enddet-##.dat: the energy that each shower deposits in the body, like a real detector "
+         "(ENDETC and EDBODY).",
          body=True),
-    Goal("angulos", "Distribución angular (θ, φ) de las partículas que salen",
-         "angle.dat además de polar-angle-*.dat (NBANGL con más de un intervalo de φ)."),
-    Goal("trayectorias", "Trayectorias para verlas sobre la geometría",
-         "Un fichero .trk por tipo de partícula con las lluvias que se piden (LTRACK)."),
+    Goal("angulos", "Angular distribution (θ, φ) of emerging particles",
+         "angle.dat in addition to polar-angle-*.dat (NBANGL with more than one φ bin)."),
+    Goal("trayectorias", "Particle tracks to view on the geometry",
+         "One .trk file per type of particle with the requested showers (LTRACK)."),
 ]
 GOALS_BY_KEY = {g.key: g for g in GOALS}
 
@@ -103,8 +105,8 @@ def _energy_with(doc: InDocument, geo, kb: int) -> tuple[list[sc.EnergyDetector]
 def _bodies_text(d, geo) -> str:
     names = []
     for b in d.bodies:
-        names.append(b.label.strip() if b.label else f"n.º {b.kb}")
-    return ", ".join(names) or "sin cuerpos"
+        names.append(b.label.strip() if b.label else f"body {b.kb}")
+    return ", ".join(names) or "no bodies"
 
 
 def dumpp(doc: InDocument) -> float | None:
@@ -138,19 +140,19 @@ def status(doc: InDocument, key: str, geo=None) -> str:
         if period is None:
             return ""
         d = dumpp(doc)
-        note = " (penhmain no baja de 30 s)" if d < 30.0 else " (penhmain no pasa de un día)" if d > 86400.0 else ""
-        return f"cada {_seconds(period)}{note} en {sc.text(doc, 'DUMPTO') or 'dump.dmp'}"
+        note = " (penhmain raises it to 30 s)" if d < 30.0 else " (penhmain caps it at one day)" if d > 86400.0 else ""
+        return f"every {_seconds(period)}{note}, dump file {sc.text(doc, 'DUMPTO') or 'dump.dmp'}"
     if key.startswith("dosis-"):
         g = sc.dose_grid(doc)
         want = {"dosis-caja": "box", "dosis-cilindro": "cylinder", "dosis-esfera": "sphere"}[key]
         if g.kind != want:
             return ""
         if want == "box":
-            return f"{fmt_int(g.x[2])} × {fmt_int(g.y[2])} × {fmt_int(g.z[2])} vóxeles"
+            return f"{fmt_int(g.x[2])} × {fmt_int(g.y[2])} × {fmt_int(g.z[2])} voxels"
         if want == "cylinder":
-            return (f"r hasta {fmt_num(g.r[0], 6)} cm, z de {fmt_num(min(g.z[:2]), 6)} a "
+            return (f"r up to {fmt_num(g.r[0], 6)} cm, z from {fmt_num(min(g.z[:2]), 6)} to "
                     f"{fmt_num(max(g.z[:2]), 6)} cm")
-        return f"r hasta {fmt_num(g.r[0], 6)} cm"
+        return f"r up to {fmt_num(g.r[0], 6)} cm"
     if key in ("espectro", "fluencia", "psf"):
         dets = sc.impact_detectors(doc)
         sel = [(i, d) for i, d in enumerate(dets, start=1)
@@ -161,7 +163,7 @@ def status(doc: InDocument, key: str, geo=None) -> str:
                                                                                          start=1))
     if key == "angulos":
         v = sc.value(doc, "NBANGL")
-        return f"{int(v[0])} × {int(v[1])} intervalos (θ × φ)" if v and int(v[1]) > 1 else ""
+        return f"{int(v[0])} × {int(v[1])} bins (θ × φ)" if v and int(v[1]) > 1 else ""
     if key == "trayectorias":
         v = sc.value(doc, "LTRACK")
         if not v or int(v[0]) <= 0:
@@ -169,9 +171,9 @@ def status(doc: InDocument, key: str, geo=None) -> str:
         n = int(v[0])
         # NPSHOW = MIN(LTRACK, 50), y penhmain mira N.GT.NPSHOW después de cada lluvia: escribe una más.
         if n > MAX_LTRACK:
-            return (f"{plural(MAX_LTRACK + 1, 'lluvia')} (LTRACK {fmt_int(n)}: penhmain guarda como mucho "
+            return (f"{plural(MAX_LTRACK + 1, 'shower')} (LTRACK {fmt_int(n)}: penhmain keeps at most "
                     f"{MAX_LTRACK + 1})")
-        return f"{plural(n + 1, 'lluvia')} (LTRACK {fmt_int(n)}: penhmain escribe también la siguiente)"
+        return f"{plural(n + 1, 'shower')} (LTRACK {fmt_int(n)}: penhmain also writes the next one)"
     raise KeyError(key)
 
 
@@ -209,9 +211,9 @@ def variance_reduction(doc: InDocument) -> str | None:
         except (TypeError, ValueError):
             continue
         if forcer > 1.01 or forcer < -1e-6:
-            return "forzado de interacciones (IFORCE)"
+            return "interaction forcing (IFORCE)"
     if sc.body_list(doc, "IXRSPL"):
-        return "splitting de rayos X (IXRSPL)"
+        return "x-ray splitting (IXRSPL)"
     return None
 
 
@@ -221,76 +223,76 @@ def apply(doc: InDocument, key: str, *, geo=None, bounds=None, kb: int | None = 
         done = []
         if not sc.text(doc, "DUMPTO"):
             sc.set_text(doc, "DUMPTO", DEFAULT_DUMP)
-            done.append(f"volcado en {DEFAULT_DUMP}")
+            done.append(f"dump file {DEFAULT_DUMP}")
         if follow_period(doc) is None:  # sin DUMPP o con DUMPP ≥ 1e10
             sc.set_value(doc, "DUMPP", [DEFAULT_DUMPP])
-            done.append(f"resultados cada {_seconds(DEFAULT_DUMPP)}")
-        return ", ".join(done) or "ya estaba"
+            done.append(f"results every {_seconds(DEFAULT_DUMPP)}")
+        return ", ".join(done) or "already requested"
     if key.startswith("dosis-"):
         if bounds is None:
-            raise ValueError("Hace falta la geometría para saber dónde poner la rejilla")
+            raise ValueError("The geometry is needed to know where to place the dose grid")
         g = default_grid(key, bounds)
         sc.set_dose_grid(doc, g)
-        return {"box": "rejilla de caja", "cylinder": "rejilla cilíndrica", "sphere": "rejilla esférica"}[g.kind]
+        return {"box": "box dose grid", "cylinder": "cylindrical dose grid", "sphere": "spherical dose grid"}[g.kind]
     if key in ("espectro", "fluencia", "psf", "deposito"):
         if kb is None or geo is None:
-            raise ValueError("Elija el cuerpo")
+            raise ValueError("Choose the body")
         if not 1 <= kb <= geo.nbodys:
-            raise ValueError("Ese cuerpo no existe")
+            raise ValueError("That body does not exist")
         if geo.body(kb).material == 0:
-            raise ValueError("Un detector no puede ser un cuerpo vacío (material 0)")
+            raise ValueError("A detector cannot be a void body (material 0)")
         ref = _body_ref(geo, kb)
-        name = f"«{ref.label.strip()}»" if ref.label and ref.label.strip() else f"n.º {kb}"
+        name = f"“{ref.label.strip()}”" if ref.label and ref.label.strip() else f"body {kb}"
         if key == "deposito":
             dets, i = _energy_with(doc, geo, kb)
             if i is not None:
-                return f"{name} ya está en el detector de energía {i + 1}"
+                return f"{name} is already in energy-deposition detector {i + 1}"
             why = variance_reduction(doc)
             if why:
-                raise ValueError(f"El .in tiene {why}: con eso penhmain no admite detectores de energía depositada "
-                                 "(se detendría con el error 3095: el espectro saldría sesgado). Quítelo antes en el "
-                                 "panel «Simulación» («Reducción de varianza»)")
+                raise ValueError(f"The .in uses {why}; with it, penhmain does not allow energy-deposition detectors "
+                                 "(it would stop with error 3095: the spectrum would be biased). Remove it first in "
+                                 "the “Simulation” panel (“Variance reduction”)")
             dets.append(sc.EnergyDetector(bodies=[ref]))
             sc.set_energy_detectors(doc, dets)
-            return f"detector de energía depositada {len(dets)} con {name}"
+            return f"energy-deposition detector {len(dets)} with {name}"
         dets, i = _impact_with(doc, geo, kb)
         if i is None:
             d = sc.ImpactDetector(bodies=[ref])
             dets.append(d)
             i = len(dets) - 1
-            what = f"detector de impacto {i + 1} con {name}"
+            what = f"impact detector {i + 1} with {name}"
         else:
             d = dets[i]
-            what = f"detector de impacto {i + 1} ({name})"
+            what = f"impact detector {i + 1} ({name})"
         if key == "fluencia":
             if d.ipsf == 1 and d.psf:
-                raise ValueError(f"El detector {i + 1} escribe el espacio de fases en {d.psf}: con la fluencia, "
-                                 "penhmain usaría el mismo fichero para las dos cosas (quite el nombre IDPSF)")
+                raise ValueError(f"Detector {i + 1} writes the phase-space file to {d.psf}; with the fluence, "
+                                 "penhmain would use the same file for both (remove the IDPSF name)")
             d.idcut = 2
-            what += ": con la fluencia"
+            what += ": with the fluence"
         elif key == "psf":
             other = next((k for k, x in enumerate(dets) if x.ipsf == 1 and k != i), None)
             if other is not None:
-                raise ValueError(f"El detector de impacto {other + 1} ya escribe el espacio de fases: penhmain solo "
-                                 "admite uno (añada este cuerpo a ese detector en el panel «Simulación»)")
+                raise ValueError(f"Impact detector {other + 1} already writes a phase-space file; penhmain allows only "
+                                 "one (add this body to that detector in the “Simulation” panel)")
             if d.idcut == 2 and d.psf:
-                raise ValueError(f"El detector {i + 1} calcula la fluencia y tiene nombre de espacio de fases "
-                                 f"({d.psf}): penhmain los mezclaría")
+                raise ValueError(f"Detector {i + 1} computes the fluence and has a phase-space file name "
+                                 f"({d.psf}): penhmain would mix them up")
             d.ipsf = 1
-            what += ": con el espacio de fases"
+            what += ": with the phase-space file"
         sc.set_impact_detectors(doc, dets)
         return what
     if key == "angulos":
         v = sc.value(doc, "NBANGL")
         nth = int(v[0]) if v and int(v[0]) != 0 else DEFAULT_NBANGL[0]
         sc.set_value(doc, "NBANGL", [nth, DEFAULT_NBANGL[1]])
-        return f"{nth} × {DEFAULT_NBANGL[1]} intervalos"
+        return f"{nth} × {DEFAULT_NBANGL[1]} bins"
     if key == "trayectorias":
         v = sc.value(doc, "LTRACK")
         if v and int(v[0]) > 0:
-            return "ya estaba"
+            return "already requested"
         sc.set_value(doc, "LTRACK", [DEFAULT_LTRACK])
-        return f"{DEFAULT_LTRACK} lluvias"
+        return f"{DEFAULT_LTRACK} showers"
     raise KeyError(key)
 
 
@@ -314,8 +316,8 @@ def detector_bodies(geo) -> list[tuple[int, str]]:
         if b.material == 0 or b.origin == "enclosure" or b.is_module and not b.material:
             continue
         lab = geo.balias(kb).strip()
-        kind = "módulo" if b.is_module else ("TAC" if b.origin == "ct" else "cuerpo")
-        out.append((kb, f"{lab or 'n.º ' + str(kb)} ({kind}, material {b.material if b.material < 9999 else 'TAC'})"))
+        kind = "module" if b.is_module else ("CT" if b.origin == "ct" else "body")
+        out.append((kb, f"{lab or 'no. ' + str(kb)} ({kind}, material {b.material if b.material < 9999 else 'CT'})"))
     return out
 
 

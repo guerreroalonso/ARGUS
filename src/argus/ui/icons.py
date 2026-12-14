@@ -15,7 +15,7 @@ from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap, 
 
 from .settings import app_settings
 
-ICON_STYLES = {"trefoil": "Trébol radiactivo", "atom": "Átomo", "eye": "Ojo (el de antes)"}
+ICON_STYLES = {"trefoil": "Radiation trefoil", "atom": "Atom", "eye": "Eye (the old one)"}
 DEFAULT_STYLE = "trefoil"
 SIZES = (16, 20, 24, 32, 40, 48, 64, 128, 256)
 

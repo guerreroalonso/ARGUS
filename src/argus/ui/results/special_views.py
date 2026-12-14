@@ -33,7 +33,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ...core.numfmt import fmt_count
+from ...core.numfmt import fmt_count, plural
 from ...results.data import PARTICLE_NAMES, PhaseSpace, Tracks, fair_shares
 from ...results.display import ENERGY_SCALE, DisplayOptions, auto_energy
 from ...results.materialdata import (
@@ -103,13 +103,13 @@ class TracksView(QWidget):
         row = FlowLayout()  # sigue en otra línea si no cabe (pantallas al 125 o 150 %)
         row.setContentsMargins(6, 4, 6, 0)
         self.plane = QComboBox()
-        for k, t in (("xz", "plano XZ"), ("yz", "plano YZ"), ("xy", "plano XY"), ("3d", "perspectiva 3D")):
+        for k, t in (("xz", "XZ plane"), ("yz", "YZ plane"), ("xy", "XY plane"), ("3d", "3D perspective")):
             self.plane.addItem(t, k)
         self.plane.currentIndexChanged.connect(self.redraw)
-        row.addWidget(group(QLabel("Vista:"), self.plane))
+        row.addWidget(group(QLabel("View:"), self.plane))
         self.color = QComboBox()
-        self.color.addItem("por partícula", "particle")
-        self.color.addItem("por energía", "energy")
+        self.color.addItem("by particle", "particle")
+        self.color.addItem("by energy", "energy")
         self.color.currentIndexChanged.connect(self.redraw)
         row.addWidget(group(QLabel("Color:"), self.color))
         checks = QWidget()
@@ -141,7 +141,7 @@ class TracksView(QWidget):
             self.visible = {k for k, t in new.items() if t.count} or set(new)
         self.tracks = new
         self.opts = opts
-        self.title = "Trayectorias (LTRACK)" if len(new) > 1 else title
+        self.title = "Particle tracks (LTRACK)" if len(new) > 1 else title
         self._checks = _particle_checks(self.checks_box, [k for k in new if k is not None],
                                         {k for k in self.visible if k is not None}, self._toggle)
         self.redraw()
@@ -204,7 +204,7 @@ class TracksView(QWidget):
             if not len(a):
                 continue
             color = particle_color(t.particle)
-            lab = PARTICLE_NAMES.get(t.particle, "trayectorias")
+            lab = PARTICLE_NAMES.get(t.particle, "tracks")
             lw = 0.6 if t.particle == 2 else 0.9
             if mode == "3d":
                 from mpl_toolkits.mplot3d.art3d import Line3DCollection
@@ -254,19 +254,19 @@ class TracksView(QWidget):
                 self._axes_names = (u, v)
         if mappable is not None:
             cb = pc.figure.colorbar(mappable, ax=ax, shrink=0.85)
-            cb.set_label(f"Energía ({eu})")
+            cb.set_label(f"Energy ({eu})")
         elif len(shown) >= 2:
             ax.legend(loc="upper right")
         ax.set_title(self.title, loc="left")
         pc.draw()
         parts = []
         for t, k, n in shown:
-            name = PARTICLE_NAMES.get(t.particle, "trayectorias")
-            parts.append(f"{name}: {n} trayectorias" + (f" (se dibujan las {k} primeras)" if k < n else ""))
+            name = PARTICLE_NAMES.get(t.particle, "tracks")
+            parts.append(f"{name}: {plural(n, 'track')}" + (f" (the first {k:,} are drawn)" if k < n else ""))
         empty = [PARTICLE_NAMES.get(kp, "?") for kp, t in self.tracks.items() if not t.count]
         if empty:
-            parts.append("sin trayectorias: " + ", ".join(empty))
-        self.info.setText(" · ".join(parts) or "No hay trayectorias.")
+            parts.append("no tracks: " + ", ".join(empty))
+        self.info.setText(" · ".join(parts) or "No tracks.")
 
     def _on_hover(self, ax, x: float, y: float) -> None:
         if self._axes_names is None:
@@ -275,7 +275,7 @@ class TracksView(QWidget):
         self.plot.readout.setText(f"{u} = {x:.4g} cm   {v} = {y:.4g} cm")
 
     def table_rows(self) -> tuple[list[str], list[np.ndarray]]:
-        cols = ["partícula (KPAR)", "trayectoria", "x (cm)", "y (cm)", "z (cm)", "E (eV)"]
+        cols = ["particle (KPAR)", "track", "x (cm)", "y (cm)", "z (cm)", "E (eV)"]
         kp, tr, pts = [], [], []
         for t, _k, _n in self.shown_tracks():
             idx = np.repeat(np.arange(t.count), np.diff(t.starts))
@@ -292,7 +292,7 @@ class TracksView(QWidget):
 class PhaseSpaceView(QWidget):
     """Partículas de un espacio de fases (IMPDET con PSF): energía, posición y ángulo."""
 
-    WHAT = {"energy": "Espectro de energía", "pos": "Posiciones", "theta": "Ángulo polar (respecto de +z)"}
+    WHAT = {"energy": "Energy spectrum", "pos": "Positions", "theta": "Polar angle (from +z)"}
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -304,8 +304,8 @@ class PhaseSpaceView(QWidget):
         for k, t in self.WHAT.items():
             self.what.addItem(t, k)
         self.what.currentIndexChanged.connect(self._what_changed)
-        row.addWidget(group(QLabel("Ver:"), self.what))
-        self.plane_label = QLabel("Plano:")
+        row.addWidget(group(QLabel("Show:"), self.what))
+        self.plane_label = QLabel("Plane:")
         self.plane = QComboBox()
         for k in ("xy", "xz", "yz"):
             self.plane.addItem(k.upper(), k)
@@ -316,9 +316,9 @@ class PhaseSpaceView(QWidget):
         self.bins.setValue(100)
         self.bins.valueChanged.connect(self.redraw)
         self.log = QCheckBox("log")
-        self.log.setToolTip("Energía: intervalos logarítmicos. Posiciones: escala de colores logarítmica.")
+        self.log.setToolTip("Energy: logarithmic bins. Positions: logarithmic color scale.")
         self.log.toggled.connect(self.redraw)
-        row.addWidget(group(QLabel("Intervalos:"), self.bins, self.log))
+        row.addWidget(group(QLabel("Bins:"), self.bins, self.log))
         checks = QWidget()
         self.checks_box = FlowLayout(checks, spacing=10)
         row.addWidget(checks)
@@ -390,7 +390,7 @@ class PhaseSpaceView(QWidget):
             self.info.setText("")
             return
         rows = []
-        per = f" por primaria (de {fmt_count(self.showers)})" if self.showers else ""
+        per = f" per primary particle (of {fmt_count(self.showers)})" if self.showers else ""
         for kp in sorted({int(k) for k in np.unique(p.kpar)}):
             m = p.kpar == kp
             w = p.weight[m]
@@ -400,13 +400,13 @@ class PhaseSpaceView(QWidget):
             u = auto_energy(mean if math.isfinite(mean) else 1.0)
             f = ENERGY_SCALE[u]
             num = f"{sw / self.showers:.4g}" if self.showers else f"{sw:.6g}"
-            rows.append(f"{PARTICLE_NAMES.get(kp, kp)}: {int(m.sum())} partículas, peso {num}{per}, "
-                        f"energía media {mean * f:.4g} {u} (de {e.min() * f:.3g} a {e.max() * f:.3g} {u})")
+            rows.append(f"{PARTICLE_NAMES.get(kp, kp)}: {plural(int(m.sum()), 'particle')}, weight {num}{per}, "
+                        f"mean energy {mean * f:.4g} {u} (from {e.min() * f:.3g} to {e.max() * f:.3g} {u})")
         note = ""
         if p.truncated:
-            note = (f"<br><span style='color:{MUTED}'>Se han leído {p.count} de {p.total} partículas (las de las "
-                    f"primeras {fmt_count(self.showers)} lluvias).</span>" if self.showers else
-                    f"<br><span style='color:{MUTED}'>Se han leído {p.count} de {p.total} partículas.</span>")
+            note = (f"<br><span style='color:{MUTED}'>Read {p.count:,} of {p.total:,} particles (those of the "
+                    f"first {fmt_count(self.showers)} showers).</span>" if self.showers else
+                    f"<br><span style='color:{MUTED}'>Read {p.count:,} of {p.total:,} particles.</span>")
         self.info.setText("<br>".join(rows) + note)
 
     def _norm(self) -> float:
@@ -423,7 +423,7 @@ class PhaseSpaceView(QWidget):
         what = self.what.currentData()
         ax = pc.figure.add_subplot()
         kps = [kp for kp in sorted({int(k) for k in np.unique(p.kpar)}) if kp in self.visible]
-        per = " por primaria" if self.showers else ""
+        per = " per primary particle" if self.showers else ""
         n = self._norm()
         nb = self.bins.value()
         if what == "energy":
@@ -438,7 +438,7 @@ class PhaseSpaceView(QWidget):
             else:
                 hi = float(e.max())
                 edges = np.linspace(0.0, hi * (1 + 1e-9) if hi > 0 else 1.0, nb + 1)
-            cols, data = [f"E ({eu}) inferior", f"E ({eu}) superior"], [edges[:-1], edges[1:]]
+            cols, data = [f"E lower end ({eu})", f"E upper end ({eu})"], [edges[:-1], edges[1:]]
             for kp in kps:
                 m = p.kpar == kp
                 h, _ = np.histogram(e[m], bins=edges, weights=p.weight[m])
@@ -446,15 +446,15 @@ class PhaseSpaceView(QWidget):
                 ax.stairs(y, edges, color=particle_color(kp), label=PARTICLE_NAMES.get(kp, str(kp)), baseline=None)
                 cols.append(PARTICLE_NAMES.get(kp, str(kp)))
                 data.append(y)
-            ax.set_xlabel(f"Energía ({eu})")
-            ax.set_ylabel(f"Partículas{per} / {eu}")
+            ax.set_xlabel(f"Energy ({eu})")
+            ax.set_ylabel(f"Particles{per} / {eu}")
             if self.log.isChecked():
                 ax.set_xscale("log")
             self._rows = (cols, data)
         elif what == "theta":
             th = np.degrees(np.arccos(np.clip(p.dir[:, 2], -1.0, 1.0)))
             edges = np.linspace(0.0, 180.0, nb + 1)
-            cols, data = ["θ inferior (grados)", "θ superior (grados)"], [edges[:-1], edges[1:]]
+            cols, data = ["θ lower end (degrees)", "θ upper end (degrees)"], [edges[:-1], edges[1:]]
             for kp in kps:
                 m = p.kpar == kp
                 h, _ = np.histogram(th[m], bins=edges, weights=p.weight[m])
@@ -462,8 +462,8 @@ class PhaseSpaceView(QWidget):
                 ax.stairs(y, edges, color=particle_color(kp), label=PARTICLE_NAMES.get(kp, str(kp)), baseline=None)
                 cols.append(PARTICLE_NAMES.get(kp, str(kp)))
                 data.append(y)
-            ax.set_xlabel("Ángulo polar θ (grados)")
-            ax.set_ylabel(f"Partículas{per} / grado")
+            ax.set_xlabel("Polar angle θ (degrees)")
+            ax.set_ylabel(f"Particles{per} / degree")
             ax.set_xlim(0, 180)
             self._rows = (cols, data)
         else:
@@ -486,10 +486,10 @@ class PhaseSpaceView(QWidget):
                 ax.set_aspect("equal", adjustable="box")
                 ax.grid(False)
                 cb = pc.figure.colorbar(mesh, ax=ax, shrink=0.9)
-                cb.set_label(f"Partículas{per} / cm²")
+                cb.set_label(f"Particles{per} / cm²")
                 ac, bc = 0.5 * (ea[:-1] + ea[1:]), 0.5 * (eb[:-1] + eb[1:])
                 aa, bb = np.meshgrid(ac, bc, indexing="ij")
-                self._rows = ([f"{u} (cm)", f"{v} (cm)", f"partículas{per}/cm²"], [aa.ravel(), bb.ravel(), h.ravel()])
+                self._rows = ([f"{u} (cm)", f"{v} (cm)", f"particles{per}/cm²"], [aa.ravel(), bb.ravel(), h.ravel()])
             ax.set_xlabel(f"{u} (cm)")
             ax.set_ylabel(f"{v} (cm)")
         if what != "pos" and len(kps) >= 2:
@@ -522,7 +522,7 @@ def _display_unit(unit: str, in_cm: bool, density: float | None) -> tuple[float,
 class MaterialsView(QWidget):
     """Materiales de la simulación y sus tablas (material.dat)."""
 
-    CALC = {1: "electrones", 3: "positrones", 4: "protones", 5: "alfas", 2: "fotones"}
+    CALC = {1: "electrons", 3: "positrons", 4: "protons", 5: "alphas", 2: "photons"}
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -533,7 +533,7 @@ class MaterialsView(QWidget):
         left = QWidget()
         ll = QVBoxLayout(left)
         ll.setContentsMargins(6, 4, 0, 4)
-        ll.addWidget(QLabel("Materiales:"))
+        ll.addWidget(QLabel("Materials:"))
         self.list = QListWidget()
         self.list.currentRowChanged.connect(self._material_changed)
         ll.addWidget(self.list, 1)
@@ -546,11 +546,11 @@ class MaterialsView(QWidget):
         rl = QVBoxLayout(right)
         rl.setContentsMargins(0, 4, 6, 4)
         row = QHBoxLayout()
-        row.addWidget(QLabel("Tabla:"))
+        row.addWidget(QLabel("Table:"))
         self.table = QComboBox()
         self.table.currentIndexChanged.connect(self._table_changed)
         row.addWidget(self.table, 1)
-        self.in_cm = QCheckBox("Longitudes en cm (con la densidad)")
+        self.in_cm = QCheckBox("Lengths in cm (using the density)")
         self.in_cm.toggled.connect(self.redraw)
         row.addWidget(self.in_cm)
         rl.addLayout(row)
@@ -562,13 +562,13 @@ class MaterialsView(QWidget):
         rl.addLayout(crow)
         self.plot = PlotCanvas()
         rl.addWidget(self.plot, 1)
-        calc = QGroupBox("Calculadora")
+        calc = QGroupBox("Calculator")
         cl = QVBoxLayout(calc)
         r1 = QHBoxLayout()
         self.calc_particle = QComboBox()
         self.calc_particle.currentIndexChanged.connect(self._calc)
         r1.addWidget(self.calc_particle)
-        r1.addWidget(QLabel("de"))
+        r1.addWidget(QLabel("at"))
         self.calc_energy = QDoubleSpinBox()
         self.calc_energy.setDecimals(4)
         self.calc_energy.setRange(1e-4, 1e7)
@@ -588,7 +588,7 @@ class MaterialsView(QWidget):
         self.calc_out.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         cl.addWidget(self.calc_out)
         r2 = QHBoxLayout()
-        r2.addWidget(QLabel("Energía con un alcance CSDA de"))
+        r2.addWidget(QLabel("Energy with a CSDA range of"))
         self.calc_depth = QDoubleSpinBox()
         self.calc_depth.setDecimals(4)
         self.calc_depth.setRange(1e-6, 1e5)
@@ -627,8 +627,8 @@ class MaterialsView(QWidget):
         if data.has_tables:
             self.note.setText("")
         else:
-            self.note.setText("penhmain solo escribe las tablas (poderes de frenado, alcances, coeficientes de "
-                              "atenuación) cuando la simulación tiene un único material.")
+            self.note.setText("penhmain writes the tables (stopping powers, ranges, attenuation coefficients) only "
+                              "when the simulation has a single material.")
 
     def set_options(self, opts: DisplayOptions) -> None:
         self.opts = opts
@@ -687,7 +687,7 @@ class MaterialsView(QWidget):
             self.checked[t.title] = chosen
         for n, u in zip(names, t.units[1:]):
             cb = QCheckBox(n)
-            cb.setToolTip(u or "sin unidades")
+            cb.setToolTip(u or "no units")
             cb.setChecked(n in chosen)
             cb.toggled.connect(lambda on, name=n, title=t.title: self._toggle_col(title, name, on))
             self.cols_box.addWidget(cb)
@@ -721,7 +721,7 @@ class MaterialsView(QWidget):
             return
         units = list(groups)[:3]  # como mucho tres paneles (uno por unidad; nunca dos escalas en un panel)
         axes = pc.figure.subplots(len(units), 1, sharex=True, squeeze=False)[:, 0]
-        cols, data = [f"Energía ({eu})"], [e * ef]
+        cols, data = [f"Energy ({eu})"], [e * ef]
         color_i = 0
         for ax, unit in zip(axes, units):
             positive = True
@@ -734,10 +734,10 @@ class MaterialsView(QWidget):
             ax.set_xscale("log")
             if positive:
                 ax.set_yscale("log")
-            ax.set_ylabel(unit or "sin unidades")
+            ax.set_ylabel(unit or "no units")
             if len(groups[unit]) >= 2:
                 ax.legend(loc="best")
-        axes[-1].set_xlabel(f"Energía ({eu})")
+        axes[-1].set_xlabel(f"Energy ({eu})")
         axes[0].set_title(f"{t.title} · {m.name or m.file}", loc="left")
         pc.draw()
         self._rows = (cols, data)
@@ -750,7 +750,7 @@ class MaterialsView(QWidget):
         m = self.material()
         kp = self.calc_particle.currentData()
         if m is None or kp is None:
-            self.calc_out.setText("Sin tablas para este material.")
+            self.calc_out.setText("No tables for this material.")
             self.calc_inv.setText("")
             return
         energy = self.calc_energy.value() / ENERGY_SCALE[self.calc_unit.currentData()]  # eV
@@ -759,15 +759,15 @@ class MaterialsView(QWidget):
             t = m.table(ATTENUATION_TABLE)
             mu_rho = table_value(t, "Total", energy) if t else None
             if mu_rho is None:
-                self.calc_out.setText("Energía fuera de la tabla.")
+                self.calc_out.setText("Energy outside the table.")
             else:
                 txt = f"μ/ρ = {mu_rho:.4g} cm²/g"
                 if rho:
                     mu = mu_rho * rho
-                    txt += (f" · μ = {mu:.4g} 1/cm · recorrido libre medio {1 / mu:.4g} cm · capa hemirreductora "
-                            f"{math.log(2) / mu:.4g} cm · decirreductora {math.log(10) / mu:.4g} cm")
+                    txt += (f" · μ = {mu:.4g} 1/cm · mean free path {1 / mu:.4g} cm · half-value layer "
+                            f"{math.log(2) / mu:.4g} cm · tenth-value layer {math.log(10) / mu:.4g} cm")
                 self.calc_out.setText(txt)
-            self.calc_inv.setText("(no aplica a fotones)")
+            self.calc_inv.setText("(does not apply to photons)")
             self.calc_depth.setEnabled(False)
             return
         self.calc_depth.setEnabled(True)
@@ -776,16 +776,16 @@ class MaterialsView(QWidget):
         s = stopping_power(m, kp, energy)
         parts = []
         if r is not None:
-            parts.append(f"alcance CSDA {r / rho:.4g} cm ({r:.4g} g/cm²)" if rho else f"alcance CSDA {r:.4g} g/cm²")
+            parts.append(f"CSDA range {r / rho:.4g} cm ({r:.4g} g/cm²)" if rho else f"CSDA range {r:.4g} g/cm²")
         if s is not None:
-            parts.append(f"poder de frenado {s * 1e-6:.4g} MeV·cm²/g" + (f" ({s * 1e-6 * rho:.4g} MeV/cm)" if rho
+            parts.append(f"stopping power {s * 1e-6:.4g} MeV·cm²/g" + (f" ({s * 1e-6 * rho:.4g} MeV/cm)" if rho
                                                                           else ""))
         txt = " · ".join(parts)
-        self.calc_out.setText(txt[:1].upper() + txt[1:] if parts else "Energía fuera de la tabla.")
+        self.calc_out.setText(txt[:1].upper() + txt[1:] if parts else "Energy outside the table.")
         depth = self.calc_depth.value()
         en = energy_for_range(t, depth, rho) if t else None
         if en is None:
-            self.calc_inv.setText("fuera de la tabla")
+            self.calc_inv.setText("outside the table")
         else:
             u = auto_energy(en)
             self.calc_inv.setText(f"{en * ENERGY_SCALE[u]:.4g} {u}")

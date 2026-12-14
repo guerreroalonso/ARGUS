@@ -2,7 +2,8 @@
 
 * En Windows se elige el terminal: el de Linux (WSL) o la consola de Windows. Un penhmain de Linux solo en el de
   Linux; uno de Windows en los dos (en el de Linux, WSL lo ejecuta como programa de Windows, con la salida también en
-  penhmain.out). En Linux y macOS, el que hay.
+  penhmain.out). En Linux y macOS, el que hay. (Desde 0.19.0 el diálogo «Run penhmain» no abre un terminal: penhmain
+  va sin ventana y se ve en el Terminal de ARGUS; las funciones del terminal siguen, para ejecutarlo a mano.)
 * «Trabajo»: «Partículas (NSIMSH)», el tiempo máximo con unidades (hasta 10⁹ s) y, al ejecutar, «Lluvias»: las que
   se siguen para verlas en 3D (la cascada, como mucho 1000).
 """
@@ -26,7 +27,7 @@ from test_run import _case, _fake_penhmain  # noqa: E402
 
 UBUNTU = WslStatus(True, "Ubuntu 22.04.4 LTS", True)
 NO_INTEROP = WslStatus(True, "Ubuntu 22.04.4 LTS", False)
-NO_WSL = WslStatus(False, "WSL (el Linux de Windows) no está instalado")
+NO_WSL = WslStatus(False, "WSL (Windows Subsystem for Linux) is not installed")  # as programs.wsl_status says
 LINUX_EXE = ExeInfo(Path("penhmain.x"), "linux", "x86-64")
 WIN_EXE = ExeInfo(Path("penhmain.exe"), "windows", "x86-64")
 
@@ -44,13 +45,13 @@ def test_a_linux_penhmain_on_windows_goes_to_the_linux_terminal():
     assert _keys(ch) == {rn.SHELL_LINUX: True, rn.SHELL_WINDOWS: False}
     linux = ch[0]
     assert linux.label == "Linux (WSL: Ubuntu 22.04.4 LTS)" and "penhmain.out" in linux.note
-    assert "solo se ejecuta con WSL" in ch[1].note
+    assert "only runs with WSL" in ch[1].note
     assert rn.default_shell(ch) == rn.SHELL_LINUX
     assert rn.default_shell(ch, preferred=rn.SHELL_WINDOWS) == rn.SHELL_LINUX  # no se puede: el de Linux
     # Sin WSL no hay ninguno (y ya lo dice penhmain: no se puede ejecutar).
     none = rn.shell_choices(LINUX_EXE, host="windows", wsl=lambda: NO_WSL)
     assert _keys(none) == {rn.SHELL_LINUX: False, rn.SHELL_WINDOWS: False} and rn.default_shell(none) is None
-    assert "no está instalado" in none[0].note
+    assert "is not installed" in none[0].note
 
 
 def test_a_windows_penhmain_can_go_to_either():
@@ -58,7 +59,7 @@ def test_a_windows_penhmain_can_go_to_either():
     assert _keys(ch) == {rn.SHELL_LINUX: True, rn.SHELL_WINDOWS: True}
     assert rn.default_shell(ch) == rn.SHELL_WINDOWS  # el de siempre
     assert rn.default_shell(ch, preferred=rn.SHELL_LINUX) == rn.SHELL_LINUX  # lo que eligió el usuario
-    assert "WSL ejecuta el penhmain de Windows" in ch[0].note
+    assert "WSL runs the Windows penhmain" in ch[0].note
     off = rn.shell_choices(WIN_EXE, host="windows", wsl=lambda: NO_INTEROP)
     assert _keys(off) == {rn.SHELL_LINUX: False, rn.SHELL_WINDOWS: True} and "interop" in off[0].note
     assert _keys(rn.shell_choices(WIN_EXE, host="windows", wsl=lambda: NO_WSL)) == {rn.SHELL_LINUX: False,
@@ -69,7 +70,7 @@ def test_linux_and_macos_have_one_terminal():
     assert rn.shell_choices(LINUX_EXE, host="linux", wsl=lambda: UBUNTU) == []
     assert rn.shell_choices(LINUX_EXE, host="macos", wsl=lambda: UBUNTU) == []
     t = rn.describe_terminal(Launch("native", ""), host="macos")
-    assert t.name == "el Terminal de macOS"
+    assert t.name == "the macOS Terminal"
     t = rn.describe_terminal(Launch("native", ""), host="linux", which={"konsole": "/usr/bin/konsole"}.get, env={})
     assert t.name == "konsole" and not t.background
 
@@ -96,15 +97,15 @@ def test_wsl_status_says_if_it_runs_windows_programs(monkeypatch):
 # ---------------------------------------------------------------------------------------------------------------------
 
 def test_terminal_command_for_each_choice(tmp_path):
-    script = tmp_path / "argus-ejecutar.sh"
+    script = tmp_path / "argus-run.sh"
     t = rn.terminal_command(script, Launch("native", ""), host="windows", shell=rn.SHELL_LINUX, wsl=lambda: UBUNTU)
-    assert t.argv[1:] == ["--cd", str(tmp_path), "-e", "sh", "argus-ejecutar.sh"] and t.new_console
-    assert t.name == "el terminal de Linux (WSL: Ubuntu 22.04.4 LTS)"
+    assert t.argv[1:] == ["--cd", str(tmp_path), "-e", "sh", "argus-run.sh"] and t.new_console
+    assert t.name == "the Linux terminal (WSL: Ubuntu 22.04.4 LTS)"
     t = rn.terminal_command(script, Launch("wsl", ""), host="windows", wsl=lambda: None)
-    assert t.name == "el terminal de Linux (WSL)" and t.argv[-2:] == ["sh", "argus-ejecutar.sh"]
-    t = rn.terminal_command(tmp_path / "argus-ejecutar.bat", Launch("native", ""), host="windows",
+    assert t.name == "the Linux terminal (WSL)" and t.argv[-2:] == ["sh", "argus-run.sh"]
+    t = rn.terminal_command(tmp_path / "argus-run.bat", Launch("native", ""), host="windows",
                             shell=rn.SHELL_WINDOWS)
-    assert t.argv == ["cmd.exe", "/c", "argus-ejecutar.bat"] and t.name == "la consola de Windows (cmd)"
+    assert t.argv == ["cmd.exe", "/c", "argus-run.bat"] and t.name == "the Windows console (cmd)"
 
 
 def test_a_windows_penhmain_in_the_linux_terminal_gets_its_output_at_once():
@@ -146,13 +147,13 @@ def test_start_with_the_chosen_terminal(tmp_path):
     opened = []
     plan.shell = rn.SHELL_LINUX
     h = rn.start(plan, host="windows", popen=lambda t: opened.append(t))
-    assert h.terminal.argv[-2:] == ["sh", "argus-ejecutar.sh"] and "WSLENV" in (plan.folder /
-                                                                                   "argus-ejecutar.sh").read_text()
+    assert h.terminal.argv[-2:] == ["sh", "argus-run.sh"] and "WSLENV" in (plan.folder /
+                                                                              "argus-run.sh").read_text()
     plan.shell = rn.SHELL_WINDOWS
     h = rn.start(plan, host="windows", popen=lambda t: opened.append(t))
-    assert h.terminal.argv == ["cmd.exe", "/c", "argus-ejecutar.bat"]
+    assert h.terminal.argv == ["cmd.exe", "/c", "argus-run.bat"]
     plan.exe.info = LINUX_EXE
-    with pytest.raises(ValueError, match="terminal de Linux"):
+    with pytest.raises(ValueError, match="Linux terminal"):
         rn.start(plan, host="windows", popen=lambda t: opened.append(t))
 
 
@@ -163,9 +164,9 @@ def test_a_network_folder_and_the_linux_terminal(tmp_path, monkeypatch):
     monkeypatch.setattr(rn, "HOST", "windows")
     plan.folder = Path("\\\\servidor\\casos\\caso")
     plan.shell = rn.SHELL_WINDOWS
-    assert any("consola de Windows no puede" in p for p in plan.problems)
+    assert any("Windows console cannot" in p for p in plan.problems)
     plan.shell = rn.SHELL_LINUX
-    assert any("WSL no puede" in p for p in plan.problems)
+    assert any("WSL cannot" in p for p in plan.problems)
 
 
 def test_the_cascade_asks_for_at_most_1000_showers():
@@ -199,7 +200,7 @@ def test_time_with_units_up_to_1e9_seconds(qtbot, qt_settings):
     w.secondsEdited.connect(got.append)
     w.set_seconds(2e9)  # el de penhmain (de un .in que ya lo tiene): se enseña tal cual
     assert w.edit.text() == "2e9"
-    w.unit.setCurrentIndex(w.unit.findText("semanas"))
+    w.unit.setCurrentIndex(w.unit.findText("weeks"))
     assert w.edit.text() == "3306.88"
     w.edit.setText("2")
     w.edit.setModified(True)
@@ -211,10 +212,10 @@ def test_time_with_units_up_to_1e9_seconds(qtbot, qt_settings):
     w.edit.editingFinished.emit()
     assert got == [1209600.0] and w.edit.text() == "2" and "10⁹" in w.edit.toolTip()
     # La unidad se recuerda.
-    assert qt_settings.value("trabajo/unidad_tiempo") == "semanas"
+    assert qt_settings.value("trabajo/unidad_tiempo") == "weeks"
     w2 = DurationEdit(settings=qt_settings)
     qtbot.addWidget(w2)
-    assert w2.unit.currentText() == "semanas"
+    assert w2.unit.currentText() == "weeks"
 
 
 @pytest.mark.gui
@@ -230,15 +231,15 @@ def test_job_section_says_particles(qtbot, qt_settings):
     sec.apply.connect(lambda t, fn: edits.append(t) or fn(doc))
     sec.set_context(doc, None, None)
     labels = [sec.form.itemAt(i, sec.form.ItemRole.LabelRole).widget().text() for i in range(2)]
-    assert labels == ["Partículas:", "Tiempo máx.:"]
-    assert "partículas" in sec.summary()
+    assert labels == ["Primary particles:", "Allotted time:"]
+    assert "primary particles" in sec.summary()
     sec.time.unit.setCurrentIndex(sec.time.unit.findText("h"))
     sec.time.edit.setText("36")
     sec.time.edit.setModified(True)
     sec.time.edit.editingFinished.emit()
     from argus.penhan import sections as sc
 
-    assert sc.value(doc, "TIME") == [129600.0] and edits[-1] == "Tiempo de simulación"
+    assert sc.value(doc, "TIME") == [129600.0] and edits[-1] == "Allotted time"
     sec.refresh()
     from argus.core.numfmt import fmt_count
 
@@ -259,9 +260,19 @@ def test_run_dialog_on_windows_with_a_linux_penhmain(qtbot, tmp_path, qt_setting
     real = rn.plan_run
     monkeypatch.setattr(rn, "plan_run", lambda *a, **k: real(
         *a, **{**k, "launch_fn": lambda info: pg.launch_for(info, host="windows", wsl=lambda: UBUNTU)}))
+    # 0.19.0: no terminal to choose; a Linux penhmain runs with WSL, without a window (``execution.start``).
+    from argus.penhan import execution as ex
+    from argus.ui.run_dialog import ON_CLOSE_KEY
+
     started = []
-    monkeypatch.setattr(rn, "start", lambda plan, **kw: started.append(plan) or rn.RunHandle(
-        None, plan.folder, plan.in_path.name, rn.Terminal(["true"], plan.folder, "x")))
+
+    def start(plan, **kw):
+        started.append((plan, kw))
+        return ex.Execution(plan.folder, ex.RunRecord(plan.in_path.name, plan.exe.target.name, plan.exe.launch.how,
+                                                      "windows", kw["on_close"], 0.0))
+
+    monkeypatch.setattr(ex, "start", start)
+    qt_settings.remove(ON_CLOSE_KEY)
     try:
         cf = open_case(in_path)
         ctrl = InputController(cf.input_doc, in_path)
@@ -272,17 +283,24 @@ def test_run_dialog_on_windows_with_a_linux_penhmain(qtbot, tmp_path, qt_setting
         dlg.exe.setText(str(exe))
         dlg.refresh()
         qtbot.addWidget(dlg)
-        assert dlg.rb_linux.isEnabled() and dlg.rb_linux.isChecked() and not dlg.rb_windows.isEnabled()
-        assert "Ubuntu 22.04.4 LTS" in dlg.rb_linux.text()
-        assert "solo se ejecuta con WSL" in dlg.term_state.text()
-        assert dlg._shell() == rn.SHELL_LINUX
+        assert not hasattr(dlg, "rb_linux") and not hasattr(dlg, "rb_windows")
+        assert "penhmain is a Linux program: it runs with WSL (Ubuntu 22.04.4 LTS)" in dlg.term_state.text()
+        assert "Terminal" in dlg.term_state.text()
         dlg.showers.setValue(0)
         dlg.force.setChecked(True)
         dlg.run_anyway.setChecked(True)
+        # Nothing chosen yet about what happens when ARGUS is closed: it must be chosen.
+        assert not dlg.rb_stop.isChecked() and not dlg.rb_keep.isChecked()
+        assert "choose what happens to penhmain when ARGUS is closed" in dlg.status.text()
+        dlg.rb_keep.setChecked(True)
+        assert "choose what happens" not in dlg.status.text()
         dlg._launch()
-        assert started and started[0].shell == rn.SHELL_LINUX
+        plan, kw = started[0]
+        assert plan.exe.launch.how == "wsl" and plan.shell is None and kw["on_close"] == ex.ON_CLOSE_KEEP
+        assert qt_settings.value(ON_CLOSE_KEY) == ex.ON_CLOSE_KEEP
         assert dlg.cascade_n is None and str(qt_settings.value("cascada/al_ejecutar")) == "false"
     finally:
+        qt_settings.remove(ON_CLOSE_KEY)
         from argus.ui.settings import PENHMAIN_KEY
 
         pg._WSL_CACHE.clear()

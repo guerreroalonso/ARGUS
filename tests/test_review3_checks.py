@@ -242,7 +242,7 @@ def test_idbody_does_not_search_blank_labels(tmp_path):
     _, geo, d = argus(tmp_path / "a", spheres_in("IMPDET 0 1e6 100 0 1\nIDBODY '    '        [Active body]\n"), files)
     assert geo.nbodys == 1999 and not geo.balias(20).strip() and geo.body(1997).material == 0
     assert 3082 in codes(d) and 3084 not in codes(d)
-    assert "sin etiqueta" in text_of(d, Severity.ERROR)
+    assert "unlabelled" in text_of(d, Severity.ERROR)
     _, _, d = argus(tmp_path / "b", spheres_in("IMPDET 0 1e6 100 0 1\nIDBODY 0        [Active body]\n"), files)
     assert 3082 in codes(d) and 3084 not in codes(d)
     _, _, d = argus(tmp_path / "c", spheres_in("ENDETC 0 1e6 100\nEDBODY '    '        [Active body]\n"), files)
@@ -256,7 +256,7 @@ def test_blank_label_names_the_last_unlabelled_body(tmp_path):
     assert not codes(d)
     notes = [x for x in d if "1997" in x.message]
     assert notes and any(x.severity == Severity.WARNING for x in notes), text_of(d)
-    assert "sin etiqueta" in text_of(notes)
+    assert "unlabelled" in text_of(notes)
 
 
 @pytest.mark.parametrize("extra, sbody", [
@@ -274,7 +274,7 @@ def test_zero_names_the_enclosure(tmp_path, extra, sbody):
     _, geo, d = argus(tmp_path, enc_in(extra, sbody), {"enc.geo": ENC_GEO})
     assert geo.enclosure_added and geo.nbodys == 3
     assert not coded(d), coded(d)
-    assert "envolvente" in text_of(d), text_of(d)
+    assert "enclosure" in text_of(d), text_of(d)
 
 
 def test_zero_in_detectors(tmp_path):
@@ -291,7 +291,7 @@ def test_zero_without_unlabelled_bodies_is_an_error(tmp_path):
     _, geo, d = argus(tmp_path, enc_in(extra, "SBODY  0     [b]\n"), {"enc.geo": WRAPPED_GEO})
     assert geo.ok and not any(not geo.balias(k).strip() for k in range(1, geo.nbodys + 1))
     assert {3050, 3055, 3064, 3098} <= codes(d)
-    assert "sin etiqueta" in text_of(d, Severity.ERROR)
+    assert "unlabelled" in text_of(d, Severity.ERROR)
 
 
 REF_CASES = [
@@ -339,7 +339,7 @@ def test_negative_forcer_in_void_body_does_not_force(tmp_path):
     _, geo, d = argus(tmp_path / "a", void_in(force + "ENDETC 0 1e6 100\nEDBODY 1  [b]\n"), files)
     assert geo.body(2).material == 0
     assert 3095 not in codes(d), coded(d)
-    assert "vacío" in text_of(d, Severity.WARNING)
+    assert "void" in text_of(d, Severity.WARNING)
     _, _, d = argus(tmp_path / "b", void_in(force + "IBRSPL 2 5   [x]\n"), files)
     assert 3068 in codes(d)
     # Con FORCER positivo penhmain sí marca el forzado (aunque en el vacío no hay interacciones).
@@ -496,12 +496,12 @@ def test_missing_or_blank_geomfn_is_3036(tmp_path):
 def test_geomfn_folder_problems_are_3036(tmp_path):
     (tmp_path / "a" / "sub").mkdir(parents=True)
     _, _, d = argus(tmp_path / "a", _geomfn("GEOMFN sub                           [Geometry file]"))
-    assert 3036 in codes(d) and "carpeta" in text_of(d, Severity.ERROR)
+    assert 3036 in codes(d) and "folder" in text_of(d, Severity.ERROR)
     _, _, d = argus(tmp_path / "b", _geomfn("GEOMFN sub/c.geo                     [Geometry file]"))
-    assert 3036 in codes(d) and "vacío" not in text_of(d, Severity.ERROR)
+    assert 3036 in codes(d) and "empty" not in text_of(d, Severity.ERROR)
     # En una carpeta que existe, OPEN crea el fichero vacío y GEOMIN falla al leerlo (sin IRETRN).
     _, _, d = argus(tmp_path / "c", _geomfn("GEOMFN nope.geo                      [Geometry file]"))
-    assert 3036 not in codes(d) and "vacío" in text_of(d, Severity.ERROR)
+    assert 3036 not in codes(d) and "empty" in text_of(d, Severity.ERROR)
 
 
 def test_blank_ipsfn_is_3116(tmp_path):
@@ -512,7 +512,7 @@ def test_blank_ipsfn_is_3116(tmp_path):
         assert 3116 in codes(d), text_of(d)
     # Un segundo fichero en blanco: penhmain lo abre al acabar el primero (sin IOSTAT): error sin código.
     _, _, d = argus(tmp_path / "x", void_in("", PSF_LINE + "IPSFN\nEPMAX  1e8 1e8\n"), files)
-    assert not coded(d) and "blanco" in text_of(d, Severity.ERROR)
+    assert not coded(d) and "blank" in text_of(d, Severity.ERROR)
 
 
 def test_first_psf_folder_problems(tmp_path):
@@ -607,7 +607,7 @@ def test_follow_retargets_zero_and_blank_labels():
     assert doc.model.ok
     notes = follow_geometry(doc, mapping, old_geo=old, new_geo=new)
     assert _refs(doc) == [("DSMAX", None, 3), ("DSMAX", None, 7), ("IDBODY", "    ", None), ("EDBODY", None, 3)]
-    assert notes and any("sin etiqueta" in n for n in notes), notes
+    assert notes and any("unlabelled" in n for n in notes), notes
     text = doc.text()
     assert "EDBODY 3      [Active body]" in text and "DSMAX  3 0.05     [x]" in text
     assert text.count("'    '") == 1  # solo queda la de IDBODY (penhmain no la resuelve: 3082 antes y después)
@@ -628,7 +628,9 @@ def test_follow_removes_zero_when_its_body_disappears():
     doc = parse_in_text(enc_in("DSMAX  0 0.1        [x]\nDSMAX  1 0.1        [x]\n", "SBODY  0     [b]\n"))
     notes = follow_geometry(doc, mapping, old_geo=old, new_geo=new)
     assert _refs(doc) == [("DSMAX", None, 1)]
-    assert any("quitada" in n for n in notes) and any("SBODY" in n for n in notes), notes
+    # "removed the line(s) of bodies that no longer exist" (not "removed <detector>")
+    assert any(re.search(r"removed the (line|\d+ lines)\b", n) for n in notes) and any("SBODY" in n for n in notes), \
+        notes
 
 
 def test_follow_ignores_blank_deleted_labels():

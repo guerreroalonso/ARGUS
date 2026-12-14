@@ -207,7 +207,7 @@ def test_a_finished_run_without_any_track_is_not_a_finished_shower(tmp_path):
     assert cs.untracked_runs(info) == ["run-01"]
     job = cs.start_job(cs.CascadeJob(in_path, doc, exe, NATIVE, showers=5, cap=50, jobs=1))
     assert job.wait(60) and job.status.stage == "terminada", job.status.text
-    assert "ya simulada" not in job.status.text
+    assert "Already simulated" not in job.status.text
     assert cs.cascade_progress(info)[:2] == (5, 5) and not cs.untracked_runs(info)
 
 
@@ -226,7 +226,7 @@ def test_a_cut_folder_left_by_a_closed_session_is_removed_also_when_the_cascade_
     (left / cs.PID_FILE).write_text("999999999")  # (un proceso que ya no existe)
     (left / cs.RC_FILE).write_text("cancelada")
     job = cs.start_job(cs.CascadeJob(in_path, doc, exe, NATIVE, showers=5, cap=50, jobs=1))
-    assert job.wait(60) and "ya simulada" in job.status.text
+    assert job.wait(60) and "Already simulated" in job.status.text
     assert not left.exists()
 
 
@@ -300,7 +300,7 @@ def test_a_phase_space_file_with_no_line_penhmain_can_read_is_3117(tmp_path):
     (p.parent / "fase.psf").write_text("# cabecera\n" + _LONG + _SHORT)
     d = validate_case(parse_in_file(p), None, p.parent)
     assert 3117 not in [e.code for e in d.errors]
-    assert any("1 línea" in w.message and "136" in w.message for w in d if w.severity == Severity.WARNING)
+    assert any("1 line of" in w.message and "136" in w.message for w in d if w.severity == Severity.WARNING)
     (p.parent / "fase.psf").write_text("# cabecera\n" + _SHORT * 2)
     d = validate_case(parse_in_file(p), None, p.parent)
     assert not any("136" in w.message for w in d)

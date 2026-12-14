@@ -50,9 +50,9 @@ class OverlapReport:
     def message(self, limit: int = 3) -> str:
         parts = []
         for (a, b), _f in sorted(self.overlaps.items(), key=lambda kv: -kv[1])[:limit]:
-            parts.append(f"{self.names.get(a, a)} y {self.names.get(b, b)} se solapan")
+            parts.append(f"{self.names.get(a, a)} and {self.names.get(b, b)} overlap")
         for (a, b), _f in sorted(self.escapes.items(), key=lambda kv: -kv[1])[:limit]:
-            parts.append(f"{self.names.get(a, a)} asoma fuera de {self.names.get(b, b)}")
+            parts.append(f"{self.names.get(a, a)} sticks out of {self.names.get(b, b)}")
         return "; ".join(parts)
 
 
@@ -234,7 +234,7 @@ def changed_elsewhere(old: CompiledGeometry, new: CompiledGeometry, boxes, label
         ka, kb_ = key(k_old, int(a)), key(k_new, int(b))
         if ka == kb_ or ka in edited or kb_ in edited or clone_related(ka) or clone_related(kb_):
             continue
-        name = body_title(old, int(a)) if 1 <= a <= old.nbodys else "fuera de la geometría"
+        name = body_title(old, int(a)) if 1 <= a <= old.nbodys else "outside the geometry"
         out[name] = out.get(name, 0.0) + 1.0 / len(pts)
     return out
 
@@ -359,24 +359,24 @@ def guard(bounds, labels: list[str], renames: dict[str, str] | None = None, n: i
             boxes.extend(focus_box(geo, k, scene) for k in tops)
         rep = new_problems(old, new, boxes, n=n, renames=renames)
         if not rep.ok:
-            raise EditError("El cambio dejaría la geometría mal hecha: " + rep.message() + ". PENGEOM no lo "
-                            "comprueba, pero las partículas cruzarían esas fronteras sin verlas.")
+            raise EditError("The change would leave the geometry badly built: " + rep.message() + ". PENGEOM does "
+                            "not check this, but particles would cross those boundaries without seeing them.")
         reshaped = reshaped_elsewhere(old, new, labels, renames)
         others = changed_elsewhere(old, new, boxes, labels, renames, n=n)
         if reshaped or others:
             worst = [body_title(old, k) for k in reshaped]
-            worst += [f"{k} ({100 * v:.1f} %)" for k, v in sorted(others.items(), key=lambda kv: -kv[1])
+            worst += [f"{k} ({100 * v:.1f}%)" for k, v in sorted(others.items(), key=lambda kv: -kv[1])
                       if k not in worst]
-            raise EditError(f"El cambio también cambiaría otros cuerpos: {', '.join(worst[:3])}. Suele pasar al usar "
-                            "una superficie que comparten con otros elementos (al moverla o al girarla con un "
-                            "módulo); use una superficie nueva, o mueva el módulo con «Girar» o «Pegar a…», que "
-                            "antes le dan superficies propias.")
+            raise EditError(f"The change would also change other bodies: {', '.join(worst[:3])}. This usually happens "
+                            "when using a surface shared with other elements (when moving it or rotating it with a "
+                            "module); use a new surface, or move the module with “Rotate” or “Attach to another…”, "
+                            "which first give it surfaces of its own.")
         thin = thin_intrusions(old, new, labels, scene, renames)
         if thin:
-            names = ", ".join(body_title(old, k) if k <= old.nbodys else "fuera de la geometría"
+            names = ", ".join(body_title(old, k) if k <= old.nbodys else "outside the geometry"
                               for k, _f in sorted(thin.items(), key=lambda kv: -kv[1])[:3])
-            raise EditError(f"El cambio dejaría la geometría mal hecha: se solaparía con {names} (muy fino: los "
-                            "puntos de muestra no lo ven, un rayo sí). PENGEOM no lo comprueba, pero las partículas "
-                            "cruzarían esa frontera sin verla.")
+            raise EditError(f"The change would leave the geometry badly built: it would overlap {names} (very thin: "
+                            "the sample points miss it, but a ray hits it). PENGEOM does not check this, but particles "
+                            "would cross that boundary without seeing it.")
 
     return check

@@ -226,12 +226,12 @@ def test_context_menu_aim_and_place(qtbot, window, case_dir, monkeypatch):
     import numpy as np
 
     w._on_context_menu(None, np.array([100.0, 0.0, 0.0]), 0)
-    aim = next(a for t, a in captured["actions"].items() if t.startswith("Apuntar"))
+    aim = next(a for t, a in captured["actions"].items() if t.startswith("Aim"))
     aim.trigger()
     th, ph, al = w.input.doc.model.source.cone
     assert th == pytest.approx(45.0) and ph == 0.0 and al == 0.0
     w._on_context_menu(None, np.array([5.0, 0.0, -20.0]), 0)
-    place = next(a for t, a in captured["actions"].items() if t.startswith("Colocar"))
+    place = next(a for t, a in captured["actions"].items() if t.startswith("Place"))
     place.trigger()
     assert w.input.doc.model.source.position == (5.0, 0.0, -20.0)
 
@@ -268,10 +268,10 @@ def test_materials_panel_names_and_txt(qtbot, window, case_dir):
     assert w.input.doc.model.materials[0].fname == "agua.mat"
     assert w.input.stack.count() == 2
     assert w.save_input()
-    txt = case_dir / "materiales.txt"
+    txt = case_dir / "materials.txt"
     text = txt.read_text(encoding="utf-8-sig")
-    assert text.startswith(TXT_MARK + " de maniqui.in")
-    assert "agua.mat" in text and "Water, liquid (PENELOPE 278)" in text and "FALTA" in text
+    assert text.startswith(TXT_MARK + " for maniqui.in")
+    assert "agua.mat" in text and "Water, liquid (PENELOPE 278)" in text and "MISSING" in text
     saved = parse_in_file(case_dir / "maniqui.in")
     assert saved.model.materials[0].fname == "agua.mat"
 
@@ -347,28 +347,28 @@ def test_context_menu_3d(qtbot, window, case_dir, monkeypatch):
     info = {"point": o + t * d, "body": kb, "surface": ks, "t": t, "origin": o, "direction": d, "mat": 1}
     w._on_context_menu_3d(None, info)
     acts = captured["actions"]
-    next(a for k, a in acts.items() if k.startswith("Apuntar")).trigger()
+    next(a for k, a in acts.items() if k.startswith("Aim")).trigger()
     th, ph, al = w.input.doc.model.source.cone
     assert al == 0.0 and th == pytest.approx(math.degrees(math.atan2(250, 350)))  # desde (0, 0, -100)
     w._on_context_menu_3d(None, info)
-    next(a for k, a in captured["actions"].items() if k.startswith("Colocar la fuente dentro")).trigger()
+    next(a for k, a in captured["actions"].items() if k.startswith("Place the source inside")).trigger()
     assert w.input.doc.model.source.position == (0.0, 0.0, 250.0)  # centro del tramo dentro del cubo
     w._on_context_menu_3d(None, info)
-    next(a for k, a in captured["actions"].items() if k.startswith("Llevar el corte 2D")).trigger()
+    next(a for k, a in captured["actions"].items() if k.startswith("Move the 2D slice")).trigger()
     assert w.view.plane.depth == pytest.approx(0.0)
     w._on_context_menu_3d(None, info)
-    next(a for k, a in captured["actions"].items() if k.endswith("/ Translúcido")).trigger()
+    next(a for k, a in captured["actions"].items() if k.endswith("/ Translucent")).trigger()
     assert v3.material_visibility == {1: 90}
-    assert "translúcido" in w.materials.table.item(material_row(w.materials, 1), 3).text()
+    assert "translucent" in w.materials.table.item(material_row(w.materials, 1), 3).text()
     w._on_context_menu_3d(None, info)
-    next(a for k, a in captured["actions"].items() if k.startswith("Ocultar")).trigger()
+    next(a for k, a in captured["actions"].items() if k.startswith("Hide")).trigger()
     assert v3.hidden_bodies == {1}
     w._on_context_menu_3d(None, info)
-    next(a for k, a in captured["actions"].items() if k.startswith("Mostrar todos")).trigger()
+    next(a for k, a in captured["actions"].items() if k.startswith("Show all")).trigger()
     assert not v3.hidden_bodies and not v3.material_visibility
     # Sin nada debajo del cursor: solo encuadrar.
     w._on_context_menu_3d(None, None)
-    assert "Encuadrar" in captured["actions"]
+    assert "Fit view" in captured["actions"]
 
 
 def test_materials_panel_visibility_column(qtbot, window, case_dir):
@@ -378,11 +378,11 @@ def test_materials_panel_visibility_column(qtbot, window, case_dir):
     w.open_file(case_dir / "maniqui.in")
     panel = w.materials
     r = material_row(panel, 1)
-    assert "opaco" in panel.table.item(r, COL_VIS).text()
+    assert "opaque" in panel.table.item(r, COL_VIS).text()
     panel._on_click(r, COL_VIS)
     assert w.view3d.material_visibility == {1: 90}
     panel._on_click(material_row(panel, 1), COL_VIS)
     assert w.view3d.material_visibility == {1: 0}
-    assert "oculto" in panel.table.item(material_row(panel, 1), COL_VIS).text()
+    assert "hidden" in panel.table.item(material_row(panel, 1), COL_VIS).text()
     panel._on_click(material_row(panel, 1), COL_VIS)
     assert w.view3d.material_visibility == {}

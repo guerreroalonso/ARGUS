@@ -105,24 +105,24 @@ RULE_CONDENSED = "condensado"
 def _items(composition: Mapping) -> list[tuple[int, float]]:
     """(Z, fracción) de los elementos con fracción positiva; ValueError si la composición no vale."""
     if not composition:
-        raise ValueError("La composición está vacía.")
+        raise ValueError("The composition is empty.")
     out: dict[int, float] = {}
     for key, value in composition.items():
         try:
             z = int(key)
             w = float(value)
         except (TypeError, ValueError):
-            raise ValueError(f"Elemento o fracción no válidos: {key!r}: {value!r}.") from None
+            raise ValueError(f"Invalid element or fraction: {key!r}: {value!r}.") from None
         if not 1 <= z <= 99:
-            raise ValueError(f"Número atómico fuera de 1-99: {z}.")
+            raise ValueError(f"Atomic number outside 1-99: {z}.")
         if not math.isfinite(w) or w < 0.0:
-            raise ValueError(f"Fracción en masa no válida para Z = {z}: {value!r}.")
+            raise ValueError(f"Invalid mass fraction for Z = {z}: {value!r}.")
         if z in out:
-            raise ValueError(f"El elemento Z = {z} aparece dos veces.")
+            raise ValueError(f"Element Z = {z} appears twice.")
         out[z] = w
     items = [(z, w) for z, w in out.items() if w > 0.0]
     if not items:
-        raise ValueError("Todas las fracciones en masa son cero.")
+        raise ValueError("All mass fractions are zero.")
     return items
 
 
@@ -188,7 +188,7 @@ def mean_excitation_energy(composition: Mapping, density: float) -> tuple[float,
         return EPX[items[0][0]], RULE_ELEMENT
     rho = float(density)
     if not (math.isfinite(rho) and rho > 0.0):
-        raise ValueError(f"La densidad tiene que ser positiva: {density!r}.")
+        raise ValueError(f"The density must be positive: {density!r}.")
     if rho < GAS_DENSITY_LIMIT:
         return _bragg(items, _epx), RULE_GAS
     return CONDENSED_SCALE * _condensed_additivity(items), RULE_CONDENSED
@@ -208,9 +208,9 @@ def _stopping_number(i_ev: float, e_mev: float) -> float:
     i = float(i_ev)
     e = float(e_mev)
     if not (math.isfinite(i) and i > 0.0):
-        raise ValueError(f"La energía media de excitación tiene que ser positiva: {i_ev!r}.")
+        raise ValueError(f"The mean excitation energy must be positive: {i_ev!r}.")
     if not (math.isfinite(e) and e > 0.0):
-        raise ValueError(f"La energía del protón tiene que ser positiva: {e_mev!r}.")
+        raise ValueError(f"The proton energy must be positive: {e_mev!r}.")
     gamma = 1.0 + e / PROTON_MASS_MEV
     beta2 = 1.0 - 1.0 / (gamma * gamma)
     bg2 = beta2 * gamma * gamma
@@ -219,7 +219,7 @@ def _stopping_number(i_ev: float, e_mev: float) -> float:
     i_mev = i * 1e-6
     number = 0.5 * math.log(2.0 * ELECTRON_MASS_MEV * bg2 * wmax / (i_mev * i_mev)) - beta2
     if number <= 0.0:
-        raise ValueError(f"La fórmula de Bethe no vale para {e:g} MeV con I = {i:g} eV.")
+        raise ValueError(f"The Bethe formula is not valid for {e:g} MeV with I = {i:g} eV.")
     return number
 
 

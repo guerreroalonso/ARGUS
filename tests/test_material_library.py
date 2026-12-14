@@ -50,7 +50,7 @@ def test_the_whole_penelope_list_has_spanish_names():
     ml = load_material_list(REF_LIST)
     assert len(ml) == 280
     assert all(mn.spanish_name(n, e) for n, e in ml)
-    assert mn.penelope_label((278, "Water, liquid")) == "Agua líquida (PENELOPE 278)"
+    assert mn.penelope_label((278, "Water, liquid")) == "Water, liquid (PENELOPE 278)"
 
 
 def test_a_list_with_other_numbering_keeps_its_english_names():
@@ -65,14 +65,14 @@ def test_a_list_with_other_numbering_keeps_its_english_names():
 
 def test_search_in_spanish_or_english_by_words_and_without_accents():
     ents = mn.penelope_entries(MLIST)
-    assert _texts(mn.search(ents, "agua")) == ["Agua líquida (PENELOPE 278)", "Vapor de agua (PENELOPE 279)"]
-    assert _texts(mn.search(ents, "water")) == ["Agua líquida (PENELOPE 278)", "Vapor de agua (PENELOPE 279)"]
-    assert _texts(mn.search(ents, "hueso cort")) == ["Hueso cortical (ICRP) (PENELOPE 120)"]
-    assert _texts(mn.search(ents, "cort hueso")) == ["Hueso cortical (ICRP) (PENELOPE 120)"]
-    assert _texts(mn.search(ents, "PULMON")) == ["Pulmón (ICRP) (PENELOPE 191)"]
-    assert _texts(mn.search(ents, "pmma"))[0].startswith("PMMA") and _texts(mn.search(ents, "plexi"))
-    assert _texts(mn.search(ents, "Pb")) == ["Plomo (PENELOPE 82)"]  # símbolo: palabra entera
-    assert _texts(mn.search(ents, "278")) == ["Agua líquida (PENELOPE 278)"]
+    assert _texts(mn.search(ents, "agua")) == ["Water, liquid (PENELOPE 278)", "Water vapour (PENELOPE 279)"]
+    assert _texts(mn.search(ents, "water")) == ["Water, liquid (PENELOPE 278)", "Water vapour (PENELOPE 279)"]
+    assert _texts(mn.search(ents, "hueso cort")) == ["Bone, cortical (ICRP) (PENELOPE 120)"]
+    assert _texts(mn.search(ents, "cort hueso")) == ["Bone, cortical (ICRP) (PENELOPE 120)"]
+    assert _texts(mn.search(ents, "PULMON")) == ["Lung (ICRP) (PENELOPE 191)"]
+    assert _texts(mn.search(ents, "pmma"))[0].startswith("Polymethyl methacrilate") and _texts(mn.search(ents, "plexi"))
+    assert _texts(mn.search(ents, "Pb")) == ["Lead (PENELOPE 82)"]  # símbolo: palabra entera
+    assert _texts(mn.search(ents, "278")) == ["Water, liquid (PENELOPE 278)"]
     assert mn.search(ents, "acero") == []  # no está en la lista: composición propia
     assert len(mn.search(ents, "")) == len(MLIST)
 
@@ -135,39 +135,39 @@ def test_user_data_folder(monkeypatch, tmp_path):
 
 
 def test_the_library_keeps_saves_copies_and_removes(tmp_path):
-    path = tmp_path / "datos" / "materiales_personalizados.json"
+    path = tmp_path / "datos" / "custom_materials.json"
     lib = Library(path)
     assert lib.items == [] and not path.exists()
     lib.put(LibraryMaterial("Latón 70/30", BRASS, "#c8a040"))
     with pytest.raises(ValueError):
         lib.put(LibraryMaterial("latón 70/30", BRASS))  # el nombre, sin distinguir mayúsculas
     copy = lib.duplicate("Latón 70/30")
-    assert copy.name == "Latón 70/30 (copia)" and copy.composition == BRASS and copy.color == "#c8a040"
-    assert lib.duplicate("Latón 70/30").name == "Latón 70/30 (copia) (2)"
+    assert copy.name == "Latón 70/30 (copy)" and copy.composition == BRASS and copy.color == "#c8a040"
+    assert lib.duplicate("Latón 70/30").name == "Latón 70/30 (copy) (2)"
     variant = cp.Composition([(29, 65.0), (30, 35.0)], cp.BY_MASS, 8.47)
-    lib.put(LibraryMaterial("Latón 65/35", variant), replace="Latón 70/30 (copia)")  # editar = sustituir
+    lib.put(LibraryMaterial("Latón 65/35", variant), replace="Latón 70/30 (copy)")  # editar = sustituir
     again = Library(path)
-    assert again.names() == ["Latón 70/30", "Latón 65/35", "Latón 70/30 (copia) (2)"]
+    assert again.names() == ["Latón 70/30", "Latón 65/35", "Latón 70/30 (copy) (2)"]
     assert again.find("LATÓN 65/35").composition == variant and again.items[0].color == "#c8a040"
-    assert again.remove("Latón 70/30 (copia) (2)") and Library(path).names() == ["Latón 70/30", "Latón 65/35"]
+    assert again.remove("Latón 70/30 (copy) (2)") and Library(path).names() == ["Latón 70/30", "Latón 65/35"]
     data = json.loads(path.read_text(encoding="utf-8"))  # JSON en UTF-8, legible
-    assert data["kind"] == "argus-materiales-personalizados" and data["materials"][0]["name"] == "Latón 70/30"
+    assert data["kind"] == "argus-custom-materials" and data["materials"][0]["name"] == "Latón 70/30"
 
 
 def test_an_unreadable_library_is_set_aside_not_overwritten(tmp_path):
-    path = tmp_path / "materiales_personalizados.json"
+    path = tmp_path / "custom_materials.json"
     path.write_text("{esto no es JSON", encoding="utf-8")
     lib = Library(path)
     assert lib.unreadable and lib.items == []
     lib.put(LibraryMaterial("Latón 70/30", BRASS))
-    aside = [p for p in tmp_path.iterdir() if p.name.startswith("materiales_personalizados.json.dañado-")]
+    aside = [p for p in tmp_path.iterdir() if p.name.startswith("custom_materials.json.damaged-")]
     assert len(aside) == 1 and aside[0].read_text(encoding="utf-8") == "{esto no es JSON"
     assert Library(path).names() == ["Latón 70/30"]
 
 
 def test_entries_that_do_not_make_sense_are_reported(tmp_path):
     path = tmp_path / "m.json"
-    path.write_text(json.dumps({"kind": "argus-materiales-personalizados", "version": 1, "materials": [
+    path.write_text(json.dumps({"kind": "argus-custom-materials", "version": 1, "materials": [
         {"name": "Bueno", "elements": [[1, 2], [8, 1]], "by": "atomos", "density": 1.0, "i_mode": "argus"},
         {"name": "Sin densidad", "elements": [[1, 2]], "by": "atomos", "density": None},
         {"name": "Elemento 120", "elements": [[120, 1]], "by": "atomos", "density": 1.0, "i_mode": "argus"},
@@ -190,7 +190,7 @@ def test_export_and_import_merge_without_losing_anything(tmp_path):
     b.put(LibraryMaterial("Latón 70/30", cp.Composition([(29, 60.0), (30, 40.0)], cp.BY_MASS, 8.4)))  # otro
     items, _ = read_file(tmp_path / "exportado.json")
     assert b.merge(items) == (1, 0, 1)
-    assert b.names() == ["Latón 70/30", "Latón 70/30 (importado)", "Agua pesada"]
+    assert b.names() == ["Latón 70/30", "Latón 70/30 (imported)", "Agua pesada"]
     assert b.find("Latón 70/30").composition.density == 8.4  # el suyo no se toca
     assert b.merge(items) == (0, 2, 0)  # importar otra vez: nada nuevo
 
@@ -239,8 +239,8 @@ def test_endf_files_come_from_the_users_endf_folder(tmp_path):
     assert jobs["pO16_ICRU63.endf"].source == mine / "pO16_ICRU63.endf"  # la carpeta elegida, antes
     assert jobs["pO17_TENDL.endf"].source == db / "ENDF_data" / "pO17_TENDL.endf"  # y si no, la de la base
     lost = mg.plan_endf(doc, case, None, tmp_path / "vacia")
-    assert all(e.source is None and "carpeta de los ENDF" in e.message for e in lost)
-    assert "Programas de penhan" in mg.plan_endf(doc, case, None, None)[0].message
+    assert all(e.source is None and "ENDF folder" in e.message for e in lost)
+    assert "penhan programs" in mg.plan_endf(doc, case, None, None)[0].message
     from argus.penhan.simfolder import plan_folder
 
     plan = plan_folder(case / "caso.in", doc, tmp_path / "sim", database=db, endf_dir=mine)
@@ -299,10 +299,10 @@ def test_a_mat_of_another_list_material_is_not_taken_for_the_one_in_the_in(tmp_p
                         str(tmp_path / "c.in"))
     (row,) = materials_table(doc, None, tmp_path)
     assert row.exists and row.stale and row.stale_kind == "lista"
-    assert any("n.º 119" in p.message and "n.º 120" in p.message for p in row.problems)
-    assert "es el n.º 119 (BONE, COMPACT (ICRU)): hay que generarlo con otro nombre" in materials_txt([row], "c.in")
+    assert any("No. 119" in p.message and "No. 120" in p.message for p in row.problems)
+    assert "it is No. 119 (BONE, COMPACT (ICRU)): generate it with another name" in materials_txt([row], "c.in")
     (job,) = mg.plan_materials(doc, None, tmp_path, None, MLIST).mats
-    assert job.answers is None and "es el n.º 119 (BONE, COMPACT (ICRU)), no el material del .in" in job.reason
+    assert job.answers is None and "it is No. 119 (BONE, COMPACT (ICRU)), not the material of the .in" in job.reason
     # Con el que dice el .in no hay nada que decir ni que generar.
     (tmp_path / "hueso.mat").write_text(mat_header("BONE, CORTICAL (ICRP)", 120, 1.92), encoding="latin-1")
     (row,) = materials_table(doc, None, tmp_path)
@@ -320,8 +320,8 @@ def test_the_number_in_the_name_is_enough_without_the_penelope_list(tmp_path):
     assert unidentified(rows, []) == []
     (job,) = mg.plan_materials(doc, None, tmp_path, None, []).mats
     assert job.answers is not None and job.answers("agua.mat").startswith("2\n278\n")
-    assert job.what == "n.º 278 de la lista de PENELOPE" and not job.reason
-    assert "agua.mat  (n.º 278)" in materials_txt(rows, "c.in", mlist=[])
+    assert job.what == "No. 278 of the PENELOPE list" and not job.reason
+    assert "agua.mat  (No. 278)" in materials_txt(rows, "c.in", mlist=[])
 
 
 def test_long_names_keep_the_columns_of_materiales_txt(tmp_path):
@@ -332,9 +332,9 @@ def test_long_names_keep_the_columns_of_materiales_txt(tmp_path):
         "MSIMPA 1E5 1E4 1E5 0.05 0.05 1E5 1E4\nMFNAME agua.mat             [Agua líquida (PENELOPE 278)]\n"
         "MSIMPA 1E5 1E4 1E5 0.05 0.05 1E5 1E4\nGEOMFN c.geo\nNSIMSH 10\n", str(tmp_path / "c.in"))
     lines = materials_txt(materials_table(doc, None, tmp_path), "c.in").splitlines()
-    head = next(i for i, ln in enumerate(lines) if ln.startswith("N.º"))
+    head = next(i for i, ln in enumerate(lines) if ln.startswith("  M  .mat file"))
     table = lines[head:head + 4]
-    assert len({ln.index("Estado") if "Estado" in ln else ln.index("FALTA") for ln in table if ln[:1] != "-"}) == 1
+    assert len({ln.index("Status") if "Status" in ln else ln.index("MISSING") for ln in table if ln[:1] != "-"}) == 1
 
 
 STEEL = cp.Composition([(26, 70.0), (24, 18.0), (28, 12.0)], cp.BY_MASS, 7.9)
@@ -472,10 +472,10 @@ def test_search_finds_the_whole_label_and_skips_personal_summaries(tmp_path):
     carbono o del yodo. Ahora se buscan por su nombre y por sus elementos, enteros («zn» sí encuentra el latón); y con
     las fórmulas de la base de datos, «H2O» encuentra el agua."""
     ents = [mn.personal_entry("Latón 70/30", BRASS.summary())] + mn.penelope_entries(_database_list(tmp_path))
-    assert _texts(mn.search(ents, "Agua líquida (PENELOPE 278)")) == ["Agua líquida (PENELOPE 278)"]
-    assert _texts(mn.search(ents, "Water, liquid (PENELOPE 278)")) == ["Agua líquida (PENELOPE 278)"]
-    assert _texts(mn.search(ents, "penelope 278")) == ["Agua líquida (PENELOPE 278)"]
+    assert _texts(mn.search(ents, "Agua líquida (PENELOPE 278)")) == ["Water, liquid (PENELOPE 278)"]
+    assert _texts(mn.search(ents, "Water, liquid (PENELOPE 278)")) == ["Water, liquid (PENELOPE 278)"]
+    assert _texts(mn.search(ents, "penelope 278")) == ["Water, liquid (PENELOPE 278)"]
     assert "Latón 70/30" not in _texts(mn.search(ents, "C")) + _texts(mn.search(ents, "I"))
     assert _texts(mn.search(ents, "zn"))[:2] == ["Latón 70/30", "Zinc (PENELOPE 30)"]
-    assert _texts(mn.search(ents, "H2O"))[:2] == ["Agua líquida (PENELOPE 278)", "Vapor de agua (PENELOPE 279)"]
+    assert _texts(mn.search(ents, "H2O"))[:2] == ["Water, liquid (PENELOPE 278)", "Water vapour (PENELOPE 279)"]
     assert len(mn.search(ents, "PE")) < 10  # («penelope» no es una palabra de cada material)

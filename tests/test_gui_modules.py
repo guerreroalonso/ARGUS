@@ -112,7 +112,7 @@ def test_container_suggestion_when_it_does_not_fit(qtbot, window, case_dir, monk
     def fill(dlg):
         # Una esfera de r = 100 a 600 cm del centro no cabe en el cubo, pero sí en la esfera grande.
         ok = _set(dlg, cx="600", cy="0", cz="250", radius="100")
-        assert not ok and f"c:{sphere}" in dlg.status.text() and "Cabría dentro de" in dlg.status.text()
+        assert not ok and f"c:{sphere}" in dlg.status.text() and "It would fit inside" in dlg.status.text()
         dlg._on_link(f"c:{sphere}")
         dlg._check()
         assert dlg._ok and dlg.container() == sphere
@@ -138,14 +138,14 @@ def test_convert_and_glue_existing_module(qtbot, window, case_dir, monkeypatch):
     menu = QMenu()
     w._add_edit_actions(menu, cube, None)
     texts = [a.text() for a in menu.actions()]
-    assert any(t.startswith("Convertir Cuerpo «1» en módulo") for t in texts)
+    assert any(t.startswith("Convert Body “1” into a module") for t in texts)
     w.convert_to_module(cube)
     assert w.session.geo.find_body("1").is_module
     # Con el módulo nuevo seleccionado, el menú del cubo ofrece pegarlo.
     w.select_body(w.session.geo.find_body(label).index)
     menu = QMenu()
     w._add_edit_actions(menu, w.session.geo.find_body("1").index, np.array([0.0, 0.0, 250.0]), face="+z")
-    assert any("(el seleccionado) a Módulo «1» por su cara +z (encima)" in a.text() for a in menu.actions())
+    assert any("(the selected one) to Module “1” at its +z (above) face" in a.text() for a in menu.actions())
 
     def glue(dlg):
         assert dlg.target() == w.session.geo.find_body("1").index

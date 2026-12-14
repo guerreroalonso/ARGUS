@@ -92,8 +92,8 @@ def test_clip_planes():
     assert len(corner) == 3 and corner[2] == (0.0, 0.0, 1.0, 3.0)
     sl = clip_planes("slice", [0, 0, 0], slice_normal=[0, 2, 0], slice_origin=[0, -4, 0])
     assert sl == [(0.0, 1.0, 0.0, -4.0)]
-    assert describe_clip(clip_planes("z", [0, 0, 7])) == "oculto: z > 7 cm"
-    assert describe_clip(clip_planes("y", [0, 1, 0], invert=True)) == "oculto: y < 1 cm"
+    assert describe_clip(clip_planes("z", [0, 0, 7])) == "z > 7 cm hidden"
+    assert describe_clip(clip_planes("y", [0, 1, 0], invert=True)) == "y < 1 cm hidden"
 
 
 # -- datos para la GPU ----------------------------------------------------------------------

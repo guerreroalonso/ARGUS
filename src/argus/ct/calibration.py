@@ -153,7 +153,7 @@ class Tissue:
         comp = self.composition or PENELOPE_COMPOSITIONS.get(self.penelope_id or -1)
         if not comp:
             return ""
-        parts = [f"{SYMBOLS[z]} {100 * f:.2f} %".replace(".", ",") for z, f in sorted(comp.items())]
+        parts = [f"{SYMBOLS[z]} {100 * f:.2f}%" for z, f in sorted(comp.items())]
         return " · ".join(parts)
 
     def to_dict(self) -> dict:
@@ -221,33 +221,33 @@ class Calibration:
     def problems(self) -> list[str]:
         out = []
         if len(self.curve) < 2:
-            out.append("La curva HU → densidad necesita al menos dos puntos.")
+            out.append("The HU-to-density curve needs at least two points.")
         hs = [p[0] for p in self.curve]
         if any(b <= a for a, b in zip(hs, hs[1:])):
-            out.append("Los HU de la curva tienen que ir en orden creciente y sin repetirse.")
+            out.append("The HU values of the curve must be in increasing order, without repeats.")
         if any(not (p[1] > 0) for p in self.curve):
-            out.append("Las densidades de la curva tienen que ser positivas.")
+            out.append("The densities of the curve must be positive.")
         if not self.tissues:
-            out.append("Hace falta al menos un tejido.")
+            out.append("At least one tissue is needed.")
         th = [t.hu_min for t in self.tissues[1:]]
         if any(b <= a for a, b in zip(th, th[1:])):
-            out.append("Los tejidos tienen que ir en orden de HU creciente.")
+            out.append("The tissues must be in order of increasing HU.")
         for t in self.tissues:
             if not t.name.strip():
-                out.append("Hay un tejido sin nombre.")
+                out.append("There is a tissue without a name.")
             if not (t.density > 0):
-                out.append(f"«{t.name}»: la densidad nominal tiene que ser positiva.")
+                out.append(f"“{t.name}”: the nominal density must be positive.")
             if t.composition is not None:
                 if not t.composition:
-                    out.append(f"«{t.name}»: la composición está vacía.")
+                    out.append(f"“{t.name}”: the composition is empty.")
                 elif any(z < 1 or z > 99 for z in t.composition):
-                    out.append(f"«{t.name}»: número atómico fuera de 1-99.")
+                    out.append(f"“{t.name}”: atomic number outside 1-99.")
                 elif len(t.composition) > 30:
-                    out.append(f"«{t.name}»: penhmat admite como mucho 30 elementos.")
+                    out.append(f"“{t.name}”: penhmat accepts at most 30 elements.")
                 elif any(not (f > 0) for f in t.composition.values()):
-                    out.append(f"«{t.name}»: las fracciones en masa tienen que ser positivas.")
+                    out.append(f"“{t.name}”: the mass fractions must be positive.")
             elif t.penelope_id is not None and not (1 <= t.penelope_id <= 300):
-                out.append(f"«{t.name}»: los números de la lista de PENELOPE van de 1 a 300.")
+                out.append(f"“{t.name}”: the numbers of the PENELOPE material list go from 1 to 300.")
         return out
 
     def warnings(self) -> list[str]:
@@ -256,22 +256,22 @@ class Calibration:
         if self.curve:
             hs = [p[0] for p in self.curve]
             def es(v: float, fmt: str = "g") -> str:
-                return format(v, fmt).replace(".", ",")
+                return format(v, fmt)
 
             if min(hs) > -950:
-                out.append(f"La curva empieza en {es(min(hs))} HU: por debajo, todos los vóxeles (el aire) tendrán "
-                           f"la densidad de ese punto ({es(self.curve[0][1], '.4g')} g/cm³).")
+                out.append(f"The curve starts at {es(min(hs))} HU; below it, all voxels (the air) will have the "
+                           f"density of that point ({es(self.curve[0][1], '.4g')} g/cm³).")
             if max(hs) < 1000:
-                out.append(f"La curva acaba en {es(max(hs))} HU: por encima (hueso), todos los vóxeles tendrán la "
-                           f"densidad de ese punto ({es(self.curve[-1][1], '.4g')} g/cm³).")
+                out.append(f"The curve ends at {es(max(hs))} HU; above it (bone), all voxels will have the density "
+                           f"of that point ({es(self.curve[-1][1], '.4g')} g/cm³).")
             if any(p[1] > 5.0 for p in self.curve):
-                out.append("Hay densidades de más de 5 g/cm³ en la curva (¿metales?).")
+                out.append("There are densities above 5 g/cm³ in the curve (metals?).")
         for t in self.tissues:
             if t.composition:
                 s = sum(t.composition.values())
                 if abs(s - 1.0) > 0.01:
-                    total = f"{s:.3f}".replace(".", ",")
-                    out.append(f"«{t.name}»: las fracciones en masa suman {total}; penhmat las normaliza.")
+                    total = f"{s:.3f}"
+                    out.append(f"“{t.name}”: the mass fractions add up to {total}; penhmat normalizes them.")
         return out
 
     def isotopes(self, used: list[int] | None = None) -> set[tuple[int, int]]:
@@ -289,7 +289,7 @@ class Calibration:
 
     @classmethod
     def from_dict(cls, d: dict) -> Calibration:
-        return cls(name=str(d.get("nombre", "Calibración")), curve=[(float(h), float(r)) for h, r in d["curva"]],
+        return cls(name=str(d.get("nombre", "Calibration")), curve=[(float(h), float(r)) for h, r in d["curva"]],
                    tissues=[Tissue.from_dict(t) for t in d.get("tejidos", [])], key=str(d.get("clave", "personal")))
 
     def copy(self) -> Calibration:
@@ -310,20 +310,20 @@ def _rep(curve, hu: float) -> float:
 def schneider_tissues() -> Calibration:
     """Cinco tejidos de Schneider (2000) simplificados (17 isótopos ENDF): la calibración por defecto."""
     c = list(SCHNEIDER_CURVE)
-    src = "Schneider et al. 2000 ({}), sin elementos traza"
+    src = "Schneider et al. 2000 ({}), without trace elements"
     tissues = [
-        Tissue("Aire", float("-inf"), "ct_aire.mat", _rep(c, -1000), SCHNEIDER_AIR, None,
+        Tissue("Air", float("-inf"), "ct_air.mat", _rep(c, -1000), SCHNEIDER_AIR, None,
                "Schneider et al. 2000 (Air)", PENELOPE_IVALUE[104]),
-        Tissue("Pulmón", -950.0, "ct_pulmon.mat", _rep(c, -750), SCHNEIDER_LUNG, None,
-               src.format("Lung; HU representativo −750"), PENELOPE_IVALUE[191]),
-        Tissue("Adiposo", -120.0, "ct_adiposo.mat", _rep(c, -100), SCHNEIDER_ADIPOSE, None,
-               src.format("AT_AG_SI1; HU representativo −100"), PENELOPE_IVALUE[103]),
-        Tissue("Tejido blando", -22.0, "ct_blando.mat", _rep(c, 40), SCHNEIDER_SOFT, None,
-               src.format("SoftTissue; HU representativo 40"), PENELOPE_IVALUE[262]),
-        Tissue("Hueso", 120.0, "ct_hueso.mat", _rep(c, 800), SCHNEIDER_BONE, None,
-               src.format("Marrow_Bone08; HU representativo 800"), PENELOPE_IVALUE[119]),
+        Tissue("Lung", -950.0, "ct_lung.mat", _rep(c, -750), SCHNEIDER_LUNG, None,
+               src.format("Lung; representative HU −750"), PENELOPE_IVALUE[191]),
+        Tissue("Adipose", -120.0, "ct_adipose.mat", _rep(c, -100), SCHNEIDER_ADIPOSE, None,
+               src.format("AT_AG_SI1; representative HU −100"), PENELOPE_IVALUE[103]),
+        Tissue("Soft tissue", -22.0, "ct_soft.mat", _rep(c, 40), SCHNEIDER_SOFT, None,
+               src.format("SoftTissue; representative HU 40"), PENELOPE_IVALUE[262]),
+        Tissue("Bone", 120.0, "ct_bone.mat", _rep(c, 800), SCHNEIDER_BONE, None,
+               src.format("Marrow_Bone08; representative HU 800"), PENELOPE_IVALUE[119]),
     ]
-    return Calibration("Schneider 2000 · 5 tejidos (H C N O P Ca)", c, tissues, key="schneider5")
+    return Calibration("Schneider 2000 · 5 tissues (H C N O P Ca)", c, tissues, key="schneider5")
 
 
 def penelope_tissues() -> Calibration:
@@ -331,21 +331,22 @@ def penelope_tissues() -> Calibration:
     c = list(SCHNEIDER_CURVE)
 
     def t(name, hu, fname, pid):
-        return Tissue(name, hu, fname, PENELOPE_DENSITY[pid], None, pid, f"Lista de PENELOPE ({pid})",
+        return Tissue(name, hu, fname, PENELOPE_DENSITY[pid], None, pid, f"PENELOPE material list ({pid})",
                       PENELOPE_IVALUE.get(pid))
 
-    tissues = [t("Aire", float("-inf"), "air.mat", 104), t("Pulmón", -950.0, "lung.mat", 191),
-               t("Adiposo", -120.0, "adipose.mat", 103), t("Tejido blando", -22.0, "softtissue.mat", 262),
-               t("Hueso", 120.0, "bone_cortical.mat", 120)]
-    return Calibration("Tejidos ICRP de la lista de PENELOPE", c, tissues, key="penelope")
+    tissues = [t("Air", float("-inf"), "air.mat", 104), t("Lung", -950.0, "lung.mat", 191),
+               t("Adipose", -120.0, "adipose.mat", 103), t("Soft tissue", -22.0, "softtissue.mat", 262),
+               t("Bone", 120.0, "bone_cortical.mat", 120)]
+    return Calibration("ICRP tissues from the PENELOPE material list", c, tissues, key="penelope")
 
 
 def water_air() -> Calibration:
     """Aire por debajo de −950 HU y agua con densidad variable en el resto."""
     c = list(SCHNEIDER_CURVE)
-    tissues = [Tissue("Aire", float("-inf"), "air.mat", PENELOPE_DENSITY[104], None, 104, "Lista de PENELOPE (104)"),
-               Tissue("Agua", -950.0, "water.mat", 1.0, None, 278, "Lista de PENELOPE (278)")]
-    return Calibration("Agua y aire (densidad variable)", c, tissues, key="agua")
+    tissues = [Tissue("Air", float("-inf"), "air.mat", PENELOPE_DENSITY[104], None, 104,
+                      "PENELOPE material list (104)"),
+               Tissue("Water", -950.0, "water.mat", 1.0, None, 278, "PENELOPE material list (278)")]
+    return Calibration("Water and air (variable density)", c, tissues, key="agua")
 
 
 PRESETS = {"schneider5": schneider_tissues, "penelope": penelope_tissues, "agua": water_air}
@@ -415,10 +416,10 @@ def _parse_rows(rows: list[tuple[int, list[str]]], comma_decimal: bool) -> list[
         vals = [_cell_number(c, comma_decimal) for c in cells]
         idx = [i for i, v in enumerate(vals) if v is not None]
         if len(idx) < 2:
-            return f"línea {lineno}: se esperaban dos números (HU y densidad) y se lee «{';'.join(cells).strip()}»"
+            return f"line {lineno}: two numbers (HU and density) expected, found “{';'.join(cells).strip()}”"
         a, b = idx[0], idx[1]
         if any(not cells[i].strip() or vals[i] is None for i in range(a + 1, b)):
-            return f"línea {lineno}: hay una celda vacía o con texto entre el HU y la densidad"
+            return f"line {lineno}: an empty cell or a cell with text between the HU and the density"
         pts.append((vals[a], vals[b]))
     return pts
 
@@ -459,18 +460,18 @@ def parse_curve_text(text: str) -> list[tuple[float, float]]:
         if good:  # se lee, pero con valores sin sentido (p. ej. «1.964» tomado como 1964 g/cm³)
             pts = next(iter(good.values()))
             h, r = next(q for q in pts if not _plausible([q]))
-            raise ValueError(f"La curva no tiene sentido: sale el punto {h:g} HU → {r:g} g/cm³ (los HU van de "
-                             "−2000 a 60000 y las densidades, de más de 0 a 30 g/cm³). ¿Se mezclan la coma y el "
-                             "punto decimal, o separadores de miles?")
-        raise ValueError("No se entiende la curva: " + next(p for p in parsed.values() if isinstance(p, str)) + ".")
+            raise ValueError(f"The curve makes no sense: it gives the point {h:g} HU → {r:g} g/cm³ (HU go from "
+                             "−2,000 to 60,000 and densities from above 0 to 30 g/cm³). Are decimal commas and "
+                             "points (or thousands separators) mixed?")
+        raise ValueError("Cannot read the curve; " + next(p for p in parsed.values() if isinstance(p, str)) + ".")
     if len(choice) > 1 and choice[True] != choice[False]:
-        amb = next(f"{a[0]:g} / {a[1]:g} o {b[0]:g} / {b[1]:g}" for a, b in zip(choice[False], choice[True])
+        amb = next(f"{a[0]:g} / {a[1]:g} or {b[0]:g} / {b[1]:g}" for a, b in zip(choice[False], choice[True])
                    if a != b)
-        raise ValueError("La curva se puede leer con punto o con coma decimal y sale distinta (p. ej. "
-                         f"{amb}): use la misma marca decimal en todo el fichero.")
+        raise ValueError("The curve reads differently with a decimal point and with a decimal comma (e.g. "
+                         f"{amb}); use the same decimal mark throughout the file.")
     pts = next(iter(choice.values()))
     if len(pts) < 2:
-        raise ValueError("No se han encontrado al menos dos filas con HU y densidad.")
+        raise ValueError("Fewer than two rows with HU and density were found.")
     pts.sort(key=lambda p: p[0])
     return pts
 
@@ -503,8 +504,8 @@ def read_curve_file(path: str | Path) -> list[tuple[float, float]]:
 # Instrucciones para penhmat
 # ---------------------------------------------------------------------------
 
-PENHMAT_FCB = "¿Cambiar Fcb y Wcb (plasmón)? 2 (no)"
-PENHMAT_END = "Pulse Intro (penhmat termina)."
+PENHMAT_FCB = "Change Fcb and Wcb (plasmon)? 2 (no)"
+PENHMAT_END = "Press Enter (penhmat ends)."
 
 
 def penhmat_composition(t: Tissue) -> dict[int, float] | None:
@@ -546,40 +547,40 @@ def _penhmat_dialog(t: Tissue, mat_file: str | None, density: float | None) -> l
     from .elements import RULE_CONDENSED, RULE_GAS
 
     fname = mat_file or t.mat_file
-    end = [(PENHMAT_FCB, "2"), (f"Nombre del fichero de salida: {fname}", fname), (PENHMAT_END, "")]
+    end = [(PENHMAT_FCB, "2"), (f"Output file name: {fname}", fname), (PENHMAT_END, "")]
     comp_map = penhmat_composition(t)
     if not comp_map:
-        return [("Opción 2 (leer la composición de pdcompos.pen).", "2"),
-                (f"Número del material: {t.penelope_id}", str(t.penelope_id))] + end
+        return [("Option 2 (read the composition from pdcompos.pen).", "2"),
+                (f"Material number: {t.penelope_id}", str(t.penelope_id))] + end
     import unicodedata
 
     comp = sorted(comp_map.items())
     ascii_name = unicodedata.normalize("NFKD", t.name).encode("ascii", "ignore").decode()  # consola de penhmat
-    name = f"{ascii_name} (TAC)"
+    name = f"{ascii_name} (CT)"
     steps: list[tuple[str, str | None]] = [
-        ("Opción 1 (composición por teclado).", "1"),
-        (f"Nombre del material: {name}", name),
-        (f"Número de elementos: {len(comp)}", str(len(comp)))]
+        ("Option 1 (composition from the keyboard).", "1"),
+        (f"Material name: {name}", name),
+        (f"Number of elements: {len(comp)}", str(len(comp)))]
     if len(comp) > 1:
-        steps.append(("Opción 2 (fracción en masa de cada elemento).", "2"))
-        steps.append(("Número atómico y fracción en masa de cada elemento (una línea por elemento):", None))
+        steps.append(("Option 2 (mass fraction of each element).", "2"))
+        steps.append(("Atomic number and mass fraction of each element (one line per element):", None))
         for z, f in comp:
             steps.append((f"  {z} {f:.6f}      ({SYMBOLS[z]})", f"{z} {f:.6f}"))
     else:
-        steps.append((f"Número atómico: {comp[0][0]}", str(comp[0][0])))
+        steps.append((f"Atomic number: {comp[0][0]}", str(comp[0][0])))
     rho = t.density if density is None else density
     i_val, rule = excitation_energy(t, rho) or (0.0, "")
     if rule == RULE_CONDENSED:
-        steps.append((f"¿Cambiar la energía media de excitación? 1 (sí) y {_i_text(i_val)} eV (regla de ARGUS "
-                      "para sólidos y líquidos: aditividad de Bragg con los valores atómicos de fase condensada de "
-                      "ICRU 37, con el agua en 78 eV como ICRU 90)", None))
+        steps.append((f"Change the mean excitation energy? 1 (yes) and {_i_text(i_val)} eV (ARGUS rule for solids and "
+                      "liquids: Bragg additivity with the condensed-phase atomic values of ICRU 37, with water at "
+                      "78 eV as in ICRU 90)", None))
         steps.append(("", "1"))
         steps.append(("", _i_text(i_val)))
     else:
-        why = "la de un gas" if rule == RULE_GAS else "la del elemento"
-        steps.append((f"¿Cambiar la energía media de excitación? 2 (no): la que calcula PENELOPE "
-                      f"({_i_text(i_val)} eV) es {why}", "2"))
-    steps.append((f"Densidad: {rho:.6g} g/cm³", f"{rho:.6g}"))
+        why = "that of a gas" if rule == RULE_GAS else "that of the element"
+        steps.append((f"Change the mean excitation energy? 2 (no); the value PENELOPE calculates "
+                      f"({_i_text(i_val)} eV) is {why}", "2"))
+    steps.append((f"Density: {rho:.6g} g/cm³", f"{rho:.6g}"))
     return steps + end
 
 

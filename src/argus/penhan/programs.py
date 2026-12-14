@@ -64,19 +64,19 @@ class ExeInfo:
     @property
     def description(self) -> str:
         if self.system is None:
-            return self.problem or "no es un ejecutable"
+            return self.problem or "not an executable"
         if self.system == "script":
-            return "guion de órdenes (#!)"
-        return f"ejecutable de {SYSTEM_NAMES[self.system]}" + (f" ({self.arch})" if self.arch else "")
+            return "script (#!)"
+        return f"{SYSTEM_NAMES[self.system]} executable" + (f" ({self.arch})" if self.arch else "")
 
 
 def exe_info(path: str | os.PathLike) -> ExeInfo:
     """Sistema y procesador de un ejecutable, por su contenido."""
     p = Path(path)
     if not p.exists():
-        return ExeInfo(p, None, problem="no existe")
+        return ExeInfo(p, None, problem="it does not exist")
     if p.is_dir():
-        return ExeInfo(p, None, problem="es una carpeta")
+        return ExeInfo(p, None, problem="it is a folder")
     try:
         with open(p, "rb") as f:
             head = f.read(4096)
@@ -86,7 +86,7 @@ def exe_info(path: str | os.PathLike) -> ExeInfo:
                     f.seek(off)
                     head = head[:0x40] + b"\0" * max(0, off - 0x40) + f.read(6)
     except OSError as exc:
-        return ExeInfo(p, None, problem=f"no se puede leer ({exc.strerror or exc})")
+        return ExeInfo(p, None, problem=f"it cannot be read ({exc.strerror or exc})")
     return _classify(p, head)
 
 
@@ -95,12 +95,12 @@ def _classify(p: Path, head: bytes) -> ExeInfo:
         off = struct.unpack_from("<I", head, 0x3C)[0]
         if head[off:off + 4] == b"PE\0\0" and len(head) >= off + 6:
             machine = struct.unpack_from("<H", head, off + 4)[0]
-            return ExeInfo(p, "windows", _PE_MACHINES.get(machine, f"máquina 0x{machine:04x}"))
+            return ExeInfo(p, "windows", _PE_MACHINES.get(machine, f"machine 0x{machine:04x}"))
         return ExeInfo(p, "windows")  # un MZ sin cabecera PE (MS-DOS): no se sabe el procesador
     if head[:4] == b"\x7fELF" and len(head) >= 20:
         endian = "<" if head[5] == 1 else ">"
         machine = struct.unpack_from(endian + "H", head, 18)[0]
-        return ExeInfo(p, "linux", _ELF_MACHINES.get(machine, f"máquina {machine}"))
+        return ExeInfo(p, "linux", _ELF_MACHINES.get(machine, f"machine {machine}"))
     magic = head[:4]
     if magic in (b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe", b"\xcf\xfa\xed\xfe") and len(head) >= 8:
         endian = ">" if magic[0] == 0xFE else "<"
@@ -117,7 +117,7 @@ def _classify(p: Path, head: bytes) -> ExeInfo:
             return ExeInfo(p, "macos", "universal (" + ", ".join(cpus) + ")")
     if head[:2] == b"#!":
         return ExeInfo(p, "script")
-    return ExeInfo(p, None, problem="no es un ejecutable de Windows, Linux ni macOS")
+    return ExeInfo(p, None, problem="it is not a Windows, Linux or macOS executable")
 
 
 def _runs_on(arch: str, host: str, h_arch: str) -> bool:
@@ -184,7 +184,7 @@ def wsl_status(refresh: bool = False, timeout: float = 90.0) -> WslStatus:
             return _WSL_CACHE["status"]
         exe = wsl_executable()
         if exe is None:
-            st = WslStatus(False, "WSL (el Linux de Windows) no está instalado")
+            st = WslStatus(False, "WSL (Windows Subsystem for Linux) is not installed")
         else:
             # Sin comillas (wsl.exe las pasaría mal). WSLInterop(-late): WSL ejecuta programas de Windows.
             script = ("echo ARGUS-WSL; . /etc/os-release 2>/dev/null; echo ${PRETTY_NAME:-Linux}; "
@@ -195,17 +195,17 @@ def wsl_status(refresh: bool = False, timeout: float = 90.0) -> WslStatus:
                                    stdin=subprocess.DEVNULL, creationflags=NO_WINDOW)
                 out = decode_output(r.stdout) + decode_output(r.stderr)
             except subprocess.TimeoutExpired:
-                out, r = "WSL no ha contestado a tiempo", None
+                out, r = "WSL did not answer in time", None
             except OSError as exc:
-                out, r = f"no se ha podido ejecutar wsl.exe ({exc.strerror or exc})", None
+                out, r = f"wsl.exe could not be run ({exc.strerror or exc})", None
             lines = [ln.strip() for ln in out.splitlines() if ln.strip()]
             if r is not None and r.returncode == 0 and "ARGUS-WSL" in lines:
                 i = lines.index("ARGUS-WSL")
                 name = lines[i + 1] if i + 1 < len(lines) and lines[i + 1] != "ARGUS-INTEROP" else "Linux"
                 st = WslStatus(True, name, "ARGUS-INTEROP" in lines)
             else:
-                why = " ".join(lines)[:300] or "sin distribución de Linux instalada"
-                st = WslStatus(False, f"WSL no funciona: {why}")
+                why = " ".join(lines)[:300] or "no Linux distribution installed"
+                st = WslStatus(False, f"WSL does not work: {why}")
         _WSL_CACHE["status"] = st
         return st
 
@@ -222,7 +222,7 @@ class Launch:
 
 
 # Mientras se le pregunta a WSL en otro hilo (la primera vez tarda lo que tarde en arrancar): la interfaz no espera.
-WSL_CHECKING = Launch("", "comprobando si funciona WSL (el Linux de Windows)", pending=True)
+WSL_CHECKING = Launch("", "checking whether WSL (Windows Subsystem for Linux) works", pending=True)
 
 
 def needs_wsl(info: ExeInfo | None, host: str = HOST) -> bool:
@@ -235,25 +235,25 @@ def launch_for(info: ExeInfo, *, host: str = HOST, arch: str | None = None,
     """Cómo se ejecutaría ``info`` en este ordenador (``host``, ``arch``: para las pruebas)."""
     h_arch = host_arch() if arch is None else arch
     if info.system is None:
-        return Launch("", info.problem or "no es un ejecutable")
+        return Launch("", info.problem or "it is not an executable")
     if info.system == host or (info.system == "script" and host != "windows"):
         if info.system != "script" and not _runs_on(info.arch, host, h_arch):
-            return Launch("", f"es un {info.description} y este ordenador tiene un procesador {h_arch}: "
-                              "compílelo en este ordenador")
+            return Launch("", f"it is a {info.description} and the processor of this computer is {h_arch}: "
+                              "compile it on this computer")
         if host != "windows" and not os.access(info.path, os.X_OK):
-            return Launch("", f"no tiene permiso de ejecución: en un terminal, chmod +x \"{info.path}\"")
-        return Launch("native", f"{info.description}: se ejecuta directamente")
+            return Launch("", f"it has no execute permission: in a terminal, chmod +x \"{info.path}\"")
+        return Launch("native", f"{info.description}: runs directly")
     if host == "windows" and info.system in ("linux", "script"):
         if info.system == "linux" and not _runs_on(info.arch, "linux", h_arch):
-            return Launch("", f"es un {info.description} y este ordenador tiene un procesador {h_arch}")
+            return Launch("", f"it is a {info.description} and the processor of this computer is {h_arch}")
         st = (wsl or wsl_status)()
         if st.ok:
-            return Launch("wsl", f"{info.description}: se ejecuta con WSL ({st.note})")
-        return Launch("", f"es un {info.description}, que en Windows se ejecuta con WSL: {st.note}. Instale WSL "
-                          "(«wsl --install» en PowerShell) con la distribución donde lo compiló, o compile el "
-                          "programa para Windows (gfortran de MSYS2)")
-    return Launch("", f"es un {info.description} y este ordenador es {SYSTEM_NAMES.get(host, host)}: compílelo en "
-                      "este ordenador (gfortran)")
+            return Launch("wsl", f"{info.description}: runs with WSL ({st.note})")
+        return Launch("", f"it is a {info.description}, which on Windows runs with WSL: {st.note}. Install WSL "
+                          "(“wsl --install” in PowerShell) with the distribution where it was compiled, or compile "
+                          "the program for Windows (gfortran of MSYS2)")
+    return Launch("", f"it is a {info.description} and this computer runs {SYSTEM_NAMES.get(host, host)}: "
+                      "compile it on this computer (gfortran)")
 
 
 def wsl_path(path: str | os.PathLike, timeout: float = 60.0) -> str:
@@ -283,7 +283,7 @@ def command(exe: str | os.PathLike, cwd: str | os.PathLike, launch: Launch,
         inside = os.path.normcase(os.path.abspath(exe.parent)) == os.path.normcase(os.path.abspath(cwd))
         prog = "./" + exe.name if inside else (to_wsl or wsl_path)(exe)
         return [str(wsl_executable() or "wsl.exe"), "--cd", str(cwd), "-e", prog]
-    raise ValueError(launch.note or "no se puede ejecutar")
+    raise ValueError(launch.note or "it cannot be run")
 
 
 @dataclass
@@ -301,18 +301,20 @@ class RunResult:
 
 def run_program(exe: str | os.PathLike, cwd: str | os.PathLike, stdin: str, launch: Launch, *,
                 timeout: float = 900.0, cancel: Callable[[], bool] | None = None,
-                argv: list[str] | None = None) -> RunResult:
+                argv: list[str] | None = None, env: dict[str, str] | None = None) -> RunResult:
     """Ejecuta ``exe`` en ``cwd`` con ``stdin`` como entrada (texto ASCII, una respuesta por línea).
 
     ``cancel()`` se consulta cada décima de segundo; si devuelve True (o se pasa de ``timeout`` segundos) se
-    termina el programa. ``argv``: la orden (por defecto, :func:`command`).
+    termina el programa. ``argv``: la orden (por defecto, :func:`command`). ``env`` (0.23.0): what is added to the
+    environment (PENHAN of ARGUS: its database).
     """
     argv = argv or command(exe, cwd, launch)
     try:
         proc = subprocess.Popen(argv, cwd=str(cwd), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT, creationflags=NO_WINDOW)
+                                stderr=subprocess.STDOUT, creationflags=NO_WINDOW,
+                                env={**os.environ, **env} if env else None)
     except OSError as exc:
-        return RunResult(None, "", error=f"no se ha podido ejecutar ({exc.strerror or exc})")
+        return RunResult(None, "", error=f"it could not be run ({exc.strerror or exc})")
     chunks: list[bytes] = []
     reader = threading.Thread(target=lambda: chunks.append(proc.stdout.read()), name="argus-run", daemon=True)
     reader.start()
@@ -365,6 +367,7 @@ class PenhanSetup:
     penhmain: Path | None = None
     penhmat_off: bool = False  # «No hace falta»: los .mat los genera el usuario
     endf: Path | None = None  # carpeta de los ficheros ENDF que se copian (0.16.0; si no, database/ENDF_data)
+    bundled_penhmat: bool = False  # 0.23.0 (ADR-036): penhmat and database are those of PENHAN of ARGUS
 
     def endf_folder(self) -> Path | None:
         """De dónde se copian los ficheros ENDF a la carpeta donde se simula: la carpeta elegida o, si no se ha
@@ -384,11 +387,12 @@ class PenhanSetup:
         """Por qué no se puede generar con penhmat ('' si se puede intentar; si se ejecuta aquí lo dice
         :func:`launch_for`)."""
         if self.penhmat_off:
-            return "ha elegido generar los .mat usted mismo (Opciones → Programas de penhan…)"
+            return ("you chose to generate the .mat files yourself (Options → “penhan programs (penhmat and "
+                    "penhmain)…”)")
         if self.penhmat is None:
-            return "no se ha dicho dónde está penhmat (Opciones → Programas de penhan…)"
+            return "penhmat has not been chosen (Options → “penhan programs (penhmat and penhmain)…”)"
         if not self.penhmat.is_file():
-            return f"no se encuentra penhmat en {self.penhmat}"
+            return f"penhmat is not found at {self.penhmat}"
         probs = database_problems(self.database)
         return probs[0] if probs else ""
 
@@ -407,11 +411,11 @@ def database_folder(path: str | os.PathLike | None) -> Path | None:
 
 def database_problems(db: str | os.PathLike | None) -> list[str]:
     if not db:
-        return ["no se ha elegido la carpeta de penhan"]
+        return ["the penhan folder has not been chosen"]
     d = Path(db)
     missing = [s for s in DATABASE_PARTS if not (d / s).is_dir()]
     if missing:
-        return [f"a la carpeta {d} le falta {', '.join(missing)}: no es la carpeta database de penhan"]
+        return [f"the folder {d} lacks {', '.join(missing)}: it is not the penhan database folder"]
     return []
 
 
@@ -484,15 +488,15 @@ def run_hint(info: ExeInfo | None, in_name: str, folder: str | os.PathLike | Non
         exe = Path(name).stem if name.lower().endswith(".exe") and not re.search(r"[\s()]", name) else name
         line = f"{q(exe)} < {q(in_name)}"
         if host != "windows":
-            return f"«{line}» (con el penhmain de Windows)"
+            return f"“{line}” (with the Windows penhmain)"
         if '"' in line:  # con comillas, PowerShell las pasaría mal a cmd: solo en cmd
-            return f"en cmd (no en PowerShell): «{line}»"
-        return f"en cmd: «{line}»; en PowerShell: «cmd /c \"{line}\"»"
+            return f"in cmd (not in PowerShell): “{line}”"
+        return f"in cmd: “{line}”; in PowerShell: “cmd /c \"{line}\"”"
     run = f"./{q(name)} < {q(in_name)}"
     if host == "windows" and info.system in ("linux", "script"):
         where = f"cd \"{wsl_style(folder)}\" && " if folder else ""
-        return f"en un terminal de WSL (Linux): «{where}{run}»"
-    return f"en un terminal: «{run}»"
+        return f"in a WSL (Linux) terminal: “{where}{run}”"
+    return f"in a terminal: “{run}”"
 
 
 __all__ = ["DATABASE_PARTS", "ExeInfo", "HOST", "Launch", "PenhanSetup", "RunResult", "SYSTEM_NAMES", "WSL_CHECKING",

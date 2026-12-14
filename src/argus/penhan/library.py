@@ -28,8 +28,12 @@ from ..core.files import new_temp
 from ..core.userdata import user_data_dir
 from .composition import BY_ATOMS, BY_MASS, I_ARGUS, I_PENELOPE, I_VALUE, Composition
 
-FILE_NAME = "materiales_personalizados.json"
-KIND = "argus-materiales-personalizados"
+FILE_NAME = "custom_materials.json"
+KIND = "argus-custom-materials"
+# Before 0.18.0 (Spanish interface): the user's library was «materiales_personalizados.json» and its kind
+# «argus-materiales-personalizados». Both are still read (and exported files of that kind imported).
+LEGACY_FILE_NAME = "materiales_personalizados.json"
+LEGACY_KINDS = ("argus-materiales-personalizados",)
 VERSION = 1
 MAX_NAME = 60  # como el nombre que se le da a penhmat (PEMATW)
 
@@ -61,7 +65,7 @@ class LibraryMaterial:
         try:
             return self.composition.summary()
         except Exception:  # noqa: BLE001 - una composición escrita a mano que no se entiende no rompe la lista
-            return "✖ composición que no se entiende"
+            return "✖ composition not understood"
 
 
 def library_file() -> Path:
@@ -92,10 +96,10 @@ def to_json(m: LibraryMaterial) -> dict:
 def from_json(d: dict) -> LibraryMaterial:
     """Un material de la biblioteca (ValueError si no tiene lo que hace falta)."""
     if not isinstance(d, dict):
-        raise ValueError("no es un material")
+        raise ValueError("not a material")
     name = clean_name(d.get("name", ""))
     if not name:
-        raise ValueError("un material sin nombre")
+        raise ValueError("a material without a name")
     try:
         elements = [(int(z), float(v)) for z, v in d.get("elements", [])]
         by = str(d.get("by", BY_ATOMS))
@@ -104,20 +108,20 @@ def from_json(d: dict) -> LibraryMaterial:
         iv = d.get("i_value")
         i_value = float(iv) if iv is not None else None
     except (TypeError, ValueError, OverflowError):  # (OverflowError: «Z» 1e999, que es infinito)
-        raise ValueError(f"«{name}»: composición ilegible") from None
+        raise ValueError(f"“{name}”: unreadable composition") from None
     if by not in (BY_ATOMS, BY_MASS):
-        raise ValueError(f"«{name}»: cantidades «{by}» desconocidas")
+        raise ValueError(f"“{name}”: unknown amounts “{by}”")
     if i_mode not in (I_ARGUS, I_PENELOPE, I_VALUE):
-        raise ValueError(f"«{name}»: energía media de excitación «{i_mode}» desconocida")
+        raise ValueError(f"“{name}”: unknown mean excitation energy “{i_mode}”")
     comp = Composition(elements, by, density, i_mode, i_value)
     # Lo que no es de esta versión (campos nuevos, o el color, la nota o la fecha con otro tipo) se escribe tal cual.
     extra = {k: v for k, v in d.items() if k not in _KNOWN or (k in _TEXT and v is not None and not isinstance(v, str))}
     text = {k: (d.get(k) if isinstance(d.get(k), str) else "") for k in _TEXT}
     m = LibraryMaterial(name, comp, text["color"] or None, text["note"], text["modified"], extra=extra)
     try:
-        probs = comp.problems() if math.isfinite(density) else ["la densidad no es un número"]
+        probs = comp.problems() if math.isfinite(density) else ["the density is not a number"]
     except Exception:  # noqa: BLE001 - escrito a mano: se lista con su problema y se puede arreglar
-        probs = ["composición que no se entiende"]
+        probs = ["composition not understood"]
     m.problem = "; ".join(probs) if probs else None
     return m
 
@@ -135,9 +139,10 @@ def _parse(text: str) -> _Content:
     try:
         data = json.loads(text)
     except RecursionError:
-        raise ValueError("no es un fichero de materiales personalizados de ARGUS") from None
-    if not isinstance(data, dict) or data.get("kind") != KIND or not isinstance(data.get("materials"), list):
-        raise ValueError("no es un fichero de materiales personalizados de ARGUS")
+        raise ValueError("not an ARGUS custom materials file") from None
+    if not isinstance(data, dict) or data.get("kind") not in (KIND, *LEGACY_KINDS) \
+            or not isinstance(data.get("materials"), list):
+        raise ValueError("not an ARGUS custom materials file")
     out = _Content([], [], [], VERSION, {k: v for k, v in data.items() if k not in ("kind", "version", "materials")})
     v = data.get("version")
     if isinstance(v, int) and not isinstance(v, bool) and v > VERSION:
@@ -156,7 +161,7 @@ def _read(path: str | os.PathLike) -> _Content:
     try:
         return _parse(text)
     except json.JSONDecodeError as exc:
-        raise ValueError(f"no es un fichero JSON válido ({exc.msg}, línea {exc.lineno})") from None
+        raise ValueError(f"not a valid JSON file ({exc.msg}, line {exc.lineno})") from None
 
 
 def read_file(path: str | os.PathLike) -> tuple[list[LibraryMaterial], list[str]]:
@@ -239,10 +244,15 @@ class Library:
         self.items, self.problems, self.unreadable, self._unread, self._version = [], [], None, [], VERSION
         self._extra = {}
         self._stamp = self._signature()
-        if not self.path.is_file():
-            return
+        source = self.path
+        if not source.is_file():
+            # The library of a version before 0.18.0 (it is left as it is: the first save writes the new file).
+            legacy = self.path.with_name(LEGACY_FILE_NAME)
+            if self.path.name != FILE_NAME or not legacy.is_file():
+                return
+            source = legacy
         try:
-            c = _read(self.path)
+            c = _read(source)
         except (OSError, ValueError, OverflowError) as exc:
             self.unreadable = str(exc)
             return
@@ -270,7 +280,7 @@ class Library:
         if self.unreadable is not None and self.path.is_file():
             # No se pisa lo que no se ha podido leer: se guarda aparte («materiales_personalizados.json.dañado»).
             stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-            os.replace(self.path, self.path.with_name(f"{self.path.name}.dañado-{stamp}"))
+            os.replace(self.path, self.path.with_name(f"{self.path.name}.damaged-{stamp}"))
             self.unreadable = None
         self._stamp = write_file(self.path, self.items, self._unread, self._version, self._extra)
 
@@ -304,11 +314,11 @@ class Library:
         self._sync()
         m.name = clean_name(m.name)
         if not m.name:
-            raise ValueError("El material necesita un nombre.")
+            raise ValueError("The material needs a name.")
         other = self.find(m.name)
         old = self.find(replace) if replace is not None else None
         if other is not None and other is not old:
-            raise ValueError(f"Ya hay un material personalizado «{other.name}».")
+            raise ValueError(f"There is already a custom material “{other.name}”.")
         m.modified = _now()
         m.problem = None
         if old is not None:
@@ -336,7 +346,7 @@ class Library:
         if m is None:
             return None
         c = m.composition
-        copy = LibraryMaterial(self.free_name(f"{m.name} (copia)"),
+        copy = LibraryMaterial(self.free_name(f"{m.name} (copy)"),
                                Composition(list(c.elements), c.by, c.density, c.i_mode, c.i_value), m.color, m.note)
         return self.put(copy)
 
@@ -356,7 +366,7 @@ class Library:
                 continue
             new = LibraryMaterial(name, m.composition, m.color, m.note, m.modified or _now(), extra=dict(m.extra))
             if have is not None:
-                new.name = self.free_name(f"{name} (importado)")
+                new.name = self.free_name(f"{name} (imported)")
                 renamed += 1
             else:
                 added += 1

@@ -48,20 +48,20 @@ class UnitsPanel(QWidget):
         f = QFormLayout(self)
         f.setContentsMargins(6, 6, 6, 6)
         self.dose = QComboBox()
-        self.dose.addItem("automática", "auto")
+        self.dose.addItem("automatic", "auto")
         for name, _ in DOSE_SCALES:
             self.dose.addItem(name, name)
-        f.addRow("Dosis:", self.dose)
+        f.addRow("Dose:", self.dose)
         self.energy = QComboBox()
         for name in ("auto", "eV", "keV", "MeV", "GeV"):
-            self.energy.addItem("automática" if name == "auto" else name, name)
-        f.addRow("Energía:", self.energy)
+            self.energy.addItem("automatic" if name == "auto" else name, name)
+        f.addRow("Energy:", self.energy)
         self.norm = QComboBox()
-        for key, text in (("raw", "por partícula primaria"), ("count", "para N partículas"),
-                          ("activity", "para una actividad y un tiempo"), ("max", "% del máximo"),
-                          ("point", "% del valor en un punto"), ("area", "área 1")):
+        for key, text in (("raw", "per primary particle"), ("count", "for N particles"),
+                          ("activity", "for an activity and a time"), ("max", "% of the maximum"),
+                          ("point", "% of the value at a point"), ("area", "unit area")):
             self.norm.addItem(text, key)
-        f.addRow("Normalizar:", self.norm)
+        f.addRow("Normalize:", self.norm)
         self.count = QDoubleSpinBox()
         self.count.setDecimals(3)
         self.count.setRange(1e-30, 1e30)
@@ -72,23 +72,23 @@ class UnitsPanel(QWidget):
         self.activity.setRange(0.0, 1e30)
         self.activity.setDecimals(3)
         self.activity.setValue(1e6)
-        self.activity_row = self._row(f, "Actividad (Bq):", self.activity)
+        self.activity_row = self._row(f, "Activity (Bq):", self.activity)
         self.duration = QDoubleSpinBox()
         self.duration.setRange(0.0, 1e12)
         self.duration.setDecimals(3)
         self.duration.setValue(1.0)
-        self.duration_row = self._row(f, "Tiempo (s):", self.duration)
+        self.duration_row = self._row(f, "Time (s):", self.duration)
         self.point = QDoubleSpinBox()
         self.point.setRange(-1e9, 1e9)
         self.point.setDecimals(4)
-        self.point_row = self._row(f, "En x =", self.point)
+        self.point_row = self._row(f, "At x =", self.point)
         self.sigma = QComboBox()
-        for k, text in ((0.0, "sin bandas"), (1.0, "±1σ (68 %)"), (2.0, "±2σ (95 %)"), (3.0, "±3σ (penhmain)")):
+        for k, text in ((0.0, "no bands"), (1.0, "±1σ (68%)"), (2.0, "±2σ (95%)"), (3.0, "±3σ (penhmain)")):
             self.sigma.addItem(text, k)
         self.sigma.setCurrentIndex(1)
-        f.addRow("Incertidumbre:", self.sigma)
-        f.addRow(_hint("penhmain escribe las incertidumbres a 3σ; aquí se muestran a la que elija. Con una fuente "
-                       "radiactiva todo va por desintegración."))
+        f.addRow("Uncertainty:", self.sigma)
+        f.addRow(_hint("penhmain writes the uncertainties at 3σ; they are shown here at the level you choose. With a "
+                       "radioactive source everything is per decay."))
         for w in (self.dose, self.energy, self.norm, self.sigma):
             w.currentIndexChanged.connect(self._emit)
         for w in (self.count, self.activity, self.duration, self.point):
@@ -129,9 +129,9 @@ class MetricsPanel(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(6, 6, 6, 6)
         row = QHBoxLayout()
-        row.addWidget(QLabel("Medidas de:"))
+        row.addWidget(QLabel("Measurements for:"))
         self.preset = QComboBox()
-        self.preset.addItem("automático", "auto")
+        self.preset.addItem("automatic", "auto")
         for k, t in mt.PRESETS.items():
             self.preset.addItem(t, k)
         self.preset.currentIndexChanged.connect(self.recompute)
@@ -142,20 +142,21 @@ class MetricsPanel(QWidget):
         self.source.setStyleSheet(f"color: {INK_2};")
         lay.addWidget(self.source)
         self.table = QTableWidget(0, 2)
-        self.table.setHorizontalHeaderLabels(["Medida", "Valor (±1σ)"])
+        self.table.setHorizontalHeaderLabels(["Measurement", "Value (±1σ)"])
         self.table.verticalHeader().setVisible(False)
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.table.setWordWrap(True)
         lay.addWidget(self.table, 1)
-        b = QPushButton("Copiar la tabla")
+        b = QPushButton("Copy the table")
         b.clicked.connect(self.copy)
         lay.addWidget(b, 0, Qt.AlignmentFlag.AlignRight)
-        lay.addWidget(_hint("La incertidumbre de cada medida se estima repitiéndola con la curva variada al azar "
-                            "según su incertidumbre."))
+        lay.addWidget(_hint("The uncertainty of each measurement is estimated by repeating it with the curve varied "
+                            "at random within its uncertainty."))
         self._curve = None  # (x, y, err, edges, x_unit, y_unit, kind, x_name, title, discreta, líneas)
         self.primary: int | None = None
+        self.beam: float | None = None  # coseno z del eje del haz del .in (0.22.2: el sentido de las curvas en z)
         self.results: list[mt.Metric] = []
 
     def set_curve(self, x, y, err, edges, x_unit: str, y_unit: str, kind: str, x_name: str, title: str,
@@ -169,7 +170,7 @@ class MetricsPanel(QWidget):
         self._curve = None
         self.results = []
         self.table.setRowCount(0)
-        self.source.setText("Elija una curva o saque un perfil de un mapa (pulse en el mapa).")
+        self.source.setText("Choose a curve or take a profile from a map (click on the map).")
 
     def recompute(self) -> None:
         if self._curve is None:
@@ -185,7 +186,8 @@ class MetricsPanel(QWidget):
             preset = mt.guess_preset(kind, x_name, self.primary, discrete)
         # Sin los NaN (las energías exactas de un espectro, que van aparte en ``lines``, con sus bordes quitados).
         xs, ys, e, ed, lines = mt.usable(x, y, err, edges, lines)
-        self.results = mt.compute(preset, xs, ys, e, ed, lines=lines)
+        self.results = mt.compute(preset, xs, ys, e, ed, lines=lines,
+                                  beam=self.beam if mt.along_z(kind, x_name) else None)
         self.source.setText(f"{title} — {mt.PRESETS[preset]}")
         self.table.setRowCount(len(self.results))
         for i, m in enumerate(self.results):
@@ -221,16 +223,16 @@ class ComparePanel(QWidget):
         super().__init__(parent)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(6, 6, 6, 6)
-        lay.addWidget(QLabel("Comparar con:"))
+        lay.addWidget(QLabel("Compare with:"))
         self.list = QListWidget()
         self.list.itemChanged.connect(lambda _it: self.changed.emit())
         lay.addWidget(self.list, 1)
         row = QHBoxLayout()
-        b1 = QPushButton("Añadir carpeta…")
-        b1.setToolTip("Otra carpeta con resultados de penhmain (otra simulación, otra versión…)")
+        b1 = QPushButton("Add folder…")
+        b1.setToolTip("Another folder with penhmain results (another simulation, another version…)")
         b1.clicked.connect(self.addFolderRequested)
-        b2 = QPushButton("Añadir medidas…")
-        b2.setToolTip("Un fichero de texto o CSV con columnas: posición, valor y, si la tiene, su incertidumbre")
+        b2 = QPushButton("Add measured data…")
+        b2.setToolTip("A text or CSV file with columns: position, value and, if available, its uncertainty")
         b2.clicked.connect(self.addMeasuredRequested)
         row.addWidget(b1)
         row.addWidget(b2)
@@ -239,38 +241,38 @@ class ComparePanel(QWidget):
         self.stats.setWordWrap(True)
         self.stats.setTextFormat(Qt.TextFormat.RichText)
         lay.addWidget(self.stats)
-        g = QGroupBox("Índice gamma")
+        g = QGroupBox("Gamma index")
         gf = QFormLayout(g)
         self.g_dose = QDoubleSpinBox()
         self.g_dose.setRange(0.1, 50.0)
         self.g_dose.setValue(3.0)
-        self.g_dose.setSuffix(" %")
-        gf.addRow("Diferencia de dosis:", self.g_dose)
+        self.g_dose.setSuffix("%")
+        gf.addRow("Dose difference:", self.g_dose)
         self.g_dta = QDoubleSpinBox()
         self.g_dta.setRange(0.01, 50.0)
         self.g_dta.setValue(3.0)
         self.g_dta.setSuffix(" mm")
-        gf.addRow("Distancia (DTA):", self.g_dta)
+        gf.addRow("Distance to agreement (DTA):", self.g_dta)
         self.g_thr = QDoubleSpinBox()
         self.g_thr.setRange(0.0, 99.0)
         self.g_thr.setValue(10.0)
-        self.g_thr.setSuffix(" %")
-        gf.addRow("Umbral:", self.g_thr)
-        self.g_local = QCheckBox("Local (ΔD relativa a cada punto)")
+        self.g_thr.setSuffix("%")
+        gf.addRow("Threshold:", self.g_thr)
+        self.g_local = QCheckBox("Local (ΔD relative to each point)")
         gf.addRow(self.g_local)
         self.g_ref = QComboBox()
-        self.g_ref.addItem("la principal es la referencia", "main")
-        self.g_ref.addItem("la otra es la referencia (p. ej. medidas)", "other")
+        self.g_ref.addItem("the main one is the reference", "main")
+        self.g_ref.addItem("the other one is the reference (e.g. measured data)", "other")
         gf.addRow(self.g_ref)
-        bg = QPushButton("Calcular gamma")
+        bg = QPushButton("Compute gamma")
         bg.clicked.connect(lambda: self.gammaRequested.emit(self.gamma_criteria()))
         gf.addRow(bg)
         self.g_result = QLabel("")
         self.g_result.setWordWrap(True)
         gf.addRow(self.g_result)
         lay.addWidget(g)
-        lay.addWidget(_hint("Para la gamma, normalice antes las dos (p. ej. «% del máximo» en Unidades) si no "
-                            "están en las mismas unidades."))
+        lay.addWidget(_hint("For the gamma index, normalize both first (e.g. “% of the maximum” in “Units”) if they "
+                            "are not in the same units."))
 
     def gamma_criteria(self) -> dict:
         return {"dose": self.g_dose.value() / 100.0, "dta": self.g_dta.value() / 10.0,

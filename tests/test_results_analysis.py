@@ -93,7 +93,7 @@ END      0000000000000000000000000000000000000000000000000000000
     assert kb_semi in v.unbounded and kb_cyl not in v.unbounded
     assert v.volume[kb_cyl] == pytest.approx(math.pi, rel=0.03)
     bd = {b.kb: b for b in body_doses(case, v, {1: 1.0})}
-    assert bd[kb_semi].mass is None and "más allá" in bd[kb_semi].note
+    assert bd[kb_semi].mass is None and "extends beyond" in bd[kb_semi].note
 
 
 def test_ct_mass_and_tissue_dvh(tac):
@@ -111,7 +111,7 @@ def test_ct_mass_and_tissue_dvh(tac):
     w = ref.x[1] - ref.x[0]
     lower = np.round((ref.x - 0.5 * w) / w) * w  # bordes inferiores (el primero, 0 exacto)
     mine = dvh.cumulative(whole.doses, whole.volumes, lower) / 100.0
-    np.testing.assert_allclose(mine - 1.0 / 576, ref.get("acumulado").y, atol=0.5 / 576)
+    np.testing.assert_allclose(mine - 1.0 / 576, ref.get("cumulative").y, atol=0.5 / 576)
 
 
 def test_box_dvh_by_body_splits_partial_voxels(caja):
@@ -122,7 +122,7 @@ def test_box_dvh_by_body_splits_partial_voxels(caja):
     # z = 6 a 6,2: una quinta parte de cada vóxel).
     edges = (np.linspace(-2, 2, 5), np.linspace(-2, 2, 5), np.array([3.0, 4.0, 5.0, 6.0, 7.0]))
     g = Grid("3d-dose-map", "t", "box", ("x", "y", "z"), edges, v * np.arange(1, 5)[None, None, :],
-             np.zeros_like(v), "Dosis", "eV/g")
+             np.zeros_like(v), "Dose", "eV/g")
     st = {s.name: s for s in dvh.box_structures(g, caja.session, caja)}
     assert set(st) == {"SLAB", "PLAN"}
     assert st["SLAB"].volume == pytest.approx(32.0)
@@ -198,7 +198,7 @@ def test_energy_windows_and_conversion():
 
 
 def test_spectrum_series_and_measured_units():
-    c = Curves("spc-impdet", "e", np.array([1.0, 2.0, 3.0]), "E", "eV", "p", "1/(eV·partícula)",
+    c = Curves("spc-impdet", "e", np.array([1.0, 2.0, 3.0]), "E", "eV", "p", "1/(eV·particle)",
                [Series("total", np.array([1.0, 2.0, 1.0]))])
     assert c.get("total") is not None
 
@@ -275,14 +275,14 @@ def test_parabola_fit_far_from_the_origin():
 def test_units_fixed_for_curves_drawn_together():
     from argus.results.display import resolve_units, strip_per_particle
 
-    assert strip_per_particle("1/(keV·partícula)") == "1/keV"
-    assert strip_per_particle("eV/g/partícula") == "eV/g"
-    assert strip_per_particle("1/(eV·sr·desintegración)") == "1/(eV·sr)"
+    assert strip_per_particle("1/(keV·particle)") == "1/keV"
+    assert strip_per_particle("eV/g/particle") == "eV/g"
+    assert strip_per_particle("1/(eV·sr·decay)") == "1/(eV·sr)"
     x = np.linspace(1e4, 2e6, 200)
-    big = Curves("spectrum", "a", x, "E", "eV", "p", "1/(eV·partícula)", [Series("e", np.exp(-x / 5e5), None)],
+    big = Curves("spectrum", "a", x, "E", "eV", "p", "1/(eV·particle)", [Series("e", np.exp(-x / 5e5), None)],
                  histogram=True)
-    small = Curves("spectrum", "b", x / 100, "E", "eV", "p", "1/(eV·partícula)", [Series("e", np.exp(-x / 5e5),
-                                                                                         None)], histogram=True)
+    small = Curves("spectrum", "b", x / 100, "E", "eV", "p", "1/(eV·particle)", [Series("e", np.exp(-x / 5e5),
+                                                                                        None)], histogram=True)
     opts = resolve_units(big, DisplayOptions())
     assert opts.energy_unit == "MeV"
     assert show_curves(small, DisplayOptions()).x_unit == "keV"  # sola, en su escala
@@ -307,7 +307,7 @@ def test_detector_resolution_on_logarithmic_bins():
     ec = 0.5 * (edges[j] + edges[j + 1])
     sigma = 0.4246609 * (float(fwhm(np.array([ec]))[0]) - w[j])
     assert sd == pytest.approx(math.sqrt(sigma ** 2 + 2 * w[j] ** 2 / 12), rel=0.01)
-    with pytest.raises(ValueError, match="canales iguales"):
+    with pytest.raises(ValueError, match="equal channels"):
         spectro.convolve(edges, y, None, fwhm, e0=5500.0)
     tail = spectro.convolve(edges, y, None, fwhm, e0=5500.0, channel=2000.0)
     assert (tail.y * np.diff(tail.edges)).sum() == pytest.approx(1.0, abs=1e-9)

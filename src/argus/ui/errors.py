@@ -40,14 +40,14 @@ def log_path() -> Path:
         base = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation)
     except Exception:  # pragma: no cover - sin Qt
         base = ""
-    return Path(base or tempfile.gettempdir()) / "argus_errores.log"
+    return Path(base or tempfile.gettempdir()) / "argus_errors.log"
 
 
 def error_key(exc_type, tb) -> str:
     """El tipo del error y el sitio del código donde salta (el último marco): «ValueError en view3d.py:120»."""
     frames = traceback.extract_tb(tb) if tb is not None else []
     where = f"{Path(frames[-1].filename).name}:{frames[-1].lineno}" if frames else "?"
-    return f"{getattr(exc_type, '__name__', exc_type)} en {where}"
+    return f"{getattr(exc_type, '__name__', exc_type)} at {where}"
 
 
 def _write(path: Path, text: str) -> bool:
@@ -73,12 +73,12 @@ def _log(path: Path, key: str, exc_type, exc, tb, now: float) -> bool:
         extra = _repeats.pop(key, 0)
         _logged[key] = now
         text = "".join(traceback.format_exception(exc_type, exc, tb))
-        note = f" (antes se repitió {extra} veces más)" if extra > LOG_REPEATS else ""
+        note = f" (it had repeated {extra} more times)" if extra > LOG_REPEATS else ""
         return _write(path, f"--- {stamp}{note}\n{text}\n")
     n = _repeats.get(key, 0) + 1
     _repeats[key] = n
     if n <= LOG_REPEATS:
-        return _write(path, f"--- {stamp} otra vez: {getattr(exc_type, '__name__', exc_type)}: {exc} ({key})\n")
+        return _write(path, f"--- {stamp} again: {getattr(exc_type, '__name__', exc_type)}: {exc} ({key})\n")
     return True
 
 
@@ -104,12 +104,12 @@ def report(exc_type, exc, tb) -> Path | None:
     _last[key] = now
     _last_dialog = now
     _dialogs += 1
-    msg = ("Ha ocurrido un error inesperado; lo que se estaba haciendo puede no haberse completado.\n\n"
+    msg = ("An unexpected error occurred; what was being done may not have been completed.\n\n"
            f"{getattr(exc_type, '__name__', exc_type)}: {exc}")
     if path is not None:
-        msg += f"\n\nEl detalle está en {path}."
+        msg += f"\n\nThe details are in {path}."
     if _dialogs >= MAX_DIALOGS:
-        msg += "\n\n(No se avisará de más errores en esta sesión; se seguirán anotando en el registro.)"
+        msg += "\n\n(No more errors will be reported in this session; they are still written to the log.)"
     QTimer.singleShot(0, lambda: _show(msg))
     return path
 

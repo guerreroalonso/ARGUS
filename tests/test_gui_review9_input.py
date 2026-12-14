@@ -60,7 +60,7 @@ def test_a_source_penhmain_cannot_read_is_neither_shown_nor_edited(window, tmp_p
     m = w.input.doc.model
     assert not m.ok and not m.source_read
     p = w.source_panel
-    assert p.empty.isVisible() and "no puede leer la fuente" in p.empty_label.text()
+    assert p.empty.isVisible() and "cannot read the source" in p.empty_label.text()
     assert not p.g_position.isVisible() and not p.g_particle.isVisible()
     assert w.view.source is None  # sin la estrella de la fuente (estaría en 0, 0, 0)
     before = w.input.doc.text()
@@ -70,7 +70,7 @@ def test_a_source_penhmain_cannot_read_is_neither_shown_nor_edited(window, tmp_p
     w.fit_source_box()
     w.set_source_bodies([1])
     assert not opened and w.input.doc.text() == before
-    assert "no puede leer la fuente" in w.statusBar().currentMessage()
+    assert "cannot read the source" in w.statusBar().currentMessage()
 
 
 def test_source_panel_texts_in_singular(window, tmp_path):
@@ -78,10 +78,10 @@ def test_source_panel_texts_in_singular(window, tmp_path):
     d = _copy(STACK, tmp_path / "caso")
     w.open_file(d / "stack.in")
     w.input.edit("espectro", lambda doc: sc.set_spectrum(doc, [(9e6, 1.0), (1e7, -1.0)]))
-    assert w.source_panel.spectrum_label.text().startswith("1 intervalo entre")
+    assert w.source_panel.spectrum_label.text().startswith("1 bin between")
     w.input.edit("extensa", lambda doc: (se.set_box(doc, [0.01, 0.01, 0.01]),
                                          se.set_active_bodies(doc, w.session.geo, [1])))
-    assert "en el cuerpo marcado (SBODY)" in w.source_panel.bodies_hint.text()
+    assert "in the checked body (SBODY)" in w.source_panel.bodies_hint.text()
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -92,7 +92,7 @@ def test_source_panel_texts_in_singular(window, tmp_path):
 def spectrum(qtbot):
     from argus.ui.spectrum_dialog import SpectrumDialog
 
-    dlg = SpectrumDialog(None, [(1e6, 0.5), (2e6, 0.5), (3e6, -1.0)], False, particle="Fotones.", kparp=2,
+    dlg = SpectrumDialog(None, [(1e6, 0.5), (2e6, 0.5), (3e6, -1.0)], False, particle="Photons.", kparp=2,
                          settings=app_settings())
     qtbot.addWidget(dlg)
     return dlg
@@ -114,7 +114,7 @@ def test_a_row_with_an_invalid_value_is_kept(spectrum, monkeypatch):
     shown = []
     monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: shown.append(a[2]) or SB.Ok)
     dlg._normalize()
-    assert shown and "no válidos" in shown[0] and dlg.table.rowCount() == 3
+    assert shown and "invalid values" in shown[0] and dlg.table.rowCount() == 3
     assert not dlg.buttons.button(dlg.buttons.StandardButton.Ok).isEnabled()
 
 

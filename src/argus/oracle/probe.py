@@ -82,10 +82,10 @@ def build_probe(pengeom_source: str | os.PathLike,
     """
     src = Path(pengeom_source).resolve()
     if not src.is_file():
-        raise ProbeError(f"No se encuentra pengeom.f en {src}")
+        raise ProbeError(f"pengeom.f not found in {src}")
     compiler = shutil.which(gfortran)
     if compiler is None:
-        raise ProbeError("No se encuentra gfortran en el PATH.")
+        raise ProbeError("gfortran not found in the PATH.")
     out = Path(build_dir) if build_dir else DEFAULT_BUILD_DIR
     out.mkdir(parents=True, exist_ok=True)
     steps = [
@@ -116,7 +116,7 @@ def probe_flags(exe: str | os.PathLike | None) -> tuple[str, ...] | None:
 def _run_compiler(cmd: list[str], cwd: str | os.PathLike | None = None) -> None:
     proc = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd)
     if proc.returncode != 0:
-        raise ProbeError("Error de compilación:\n" + " ".join(cmd) + "\n" + proc.stderr)
+        raise ProbeError("Compilation error:\n" + " ".join(cmd) + "\n" + proc.stderr)
 
 
 # ---------------------------------------------------------------------------
@@ -207,7 +207,7 @@ class ProbeResult:
 def _as_rays(points: np.ndarray) -> np.ndarray:
     p = np.asarray(points, dtype=np.float64)
     if p.ndim != 2 or p.shape[1] not in (3, 6):
-        raise ValueError("Se esperan puntos (N,3) o puntos+direcciones (N,6).")
+        raise ValueError("Expected points (N,3) or points+directions (N,6).")
     if p.shape[1] == 3:
         d = np.zeros_like(p)
         d[:, 2] = 1.0
@@ -238,7 +238,7 @@ def run_probe(geo_path: str | os.PathLike, *,
     """
     exe = find_probe(executable)
     if exe is None:
-        raise ProbeError("Sonda PENGEOM no compilada (ver tools/build_probe.py).")
+        raise ProbeError("PENGEOM probe not compiled (see tools/build_probe.py).")
     geo = Path(geo_path).resolve()
     with tempfile.TemporaryDirectory(prefix="argus_probe_") as tmp:
         t = Path(tmp)
@@ -266,10 +266,10 @@ def run_probe(geo_path: str | os.PathLike, *,
             proc = subprocess.run([str(exe)], input="\n".join(cmds) + "\n", cwd=str(geo.parent),
                                   capture_output=True, text=True, timeout=timeout)
         except subprocess.TimeoutExpired as exc:  # pragma: no cover - raro
-            raise ProbeError(f"La sonda no terminó en {timeout} s") from exc
+            raise ProbeError(f"The probe did not finish in {timeout} s") from exc
         status_file = t / "status.txt"
         if not status_file.is_file():
-            raise ProbeError("La sonda no produjo estado.\n" + proc.stdout + proc.stderr)
+            raise ProbeError("The probe wrote no status.\n" + proc.stdout + proc.stderr)
         result = ProbeResult(status=_read_status(status_file), stdout=proc.stdout + proc.stderr)
         rep = t / "geometry.rep"
         if rep.is_file():
@@ -374,7 +374,7 @@ def extract_pmrdr0(penhmain_text: str) -> str:
         for i in range(start, len(lines)):
             if rx.match(lines[i]):
                 return i
-        raise ProbeError(f"No se encuentra '{pattern}' en penhmain.f")
+        raise ProbeError(f"'{pattern}' not found in penhmain.f")
 
     m0 = find(r"^\s+MODULE PENHMAIN_input\b")
     m1 = find(r"^\s+END MODULE PENHMAIN_input", m0)
@@ -396,10 +396,10 @@ def build_reader_probe(penhmain_source: str | os.PathLike, build_dir: str | os.P
     """Compila la sonda del lector de .in con el PMRDR0 del penhmain.f indicado."""
     src = Path(penhmain_source).resolve()
     if not src.is_file():
-        raise ProbeError(f"No se encuentra penhmain.f en {src}")
+        raise ProbeError(f"penhmain.f not found in {src}")
     compiler = shutil.which(gfortran)
     if compiler is None:
-        raise ProbeError("No se encuentra gfortran en el PATH.")
+        raise ProbeError("gfortran not found in the PATH.")
     out = Path(build_dir) if build_dir else DEFAULT_BUILD_DIR
     out.mkdir(parents=True, exist_ok=True)
     extract = out / "pmrdr0_extract.f"
@@ -433,7 +433,7 @@ def run_reader_probe(in_path: str | os.PathLike | None = None, text: str | None 
     """Pasa un .in por el PMRDR0 real de penhmain y devuelve lo que ha leído."""
     exe = Path(executable) if executable else find_reader_probe()
     if exe is None or not exe.is_file():
-        raise ProbeError("Sonda del lector de .in no compilada (tools/build_probe.py --penhmain).")
+        raise ProbeError("The .in reader probe is not compiled (tools/build_probe.py --penhmain).")
     data = text.encode("latin-1") if text is not None else Path(in_path).read_bytes()
     with tempfile.TemporaryDirectory(prefix="argus_inprobe_") as tmp:
         try:
@@ -483,7 +483,7 @@ def prepare_sim_source(penhmain_text: str) -> str:
         p0 = next(i for i, ln in enumerate(lines) if re.match(r"^      SUBROUTINE PMRDR\s*$", ln))
         p1 = next(i for i in range(p0, len(lines)) if re.match(r"^      END\s*$", lines[i]))
     except StopIteration:
-        raise ProbeError("penhmain.f no tiene la estructura esperada (programa principal y PMRDR).") from None
+        raise ProbeError("penhmain.f does not have the expected structure (main program and PMRDR).") from None
     for i in range(p0, p1 + 1):
         ln = lines[i]
         if ln[:1] in ("C", "c", "*", "!"):
@@ -508,14 +508,14 @@ def build_sim_probe(penhmain_source: str | os.PathLike, build_dir: str | os.Path
     """
     src = Path(penhmain_source).resolve()
     if not src.is_file():
-        raise ProbeError(f"No se encuentra penhmain.f en {src}")
+        raise ProbeError(f"penhmain.f not found in {src}")
     missing = [n for n in ("penelope.f", "pengeom.f", "penhan.f", "penvared2.f", "penhfield.f", "rita.f",
                            "timer.f", "pennuca.f") if not (src.parent / n).is_file()]
     if missing:
-        raise ProbeError("Faltan junto a penhmain.f: " + ", ".join(missing))
+        raise ProbeError("Missing next to penhmain.f: " + ", ".join(missing))
     compiler = shutil.which(gfortran)
     if compiler is None:
-        raise ProbeError("No se encuentra gfortran en el PATH.")
+        raise ProbeError("gfortran not found in the PATH.")
     out = Path(build_dir) if build_dir else DEFAULT_BUILD_DIR
     # Carpeta propia: los módulos de las otras sondas (PENERROR_mod de prueba...) no deben mezclarse.
     work = out / "sim"
@@ -556,7 +556,7 @@ def run_sim_probe(text: str, files: dict[str, bytes | str | os.PathLike] | None 
     """
     exe = Path(executable) if executable else find_sim_probe()
     if exe is None or not exe.is_file():
-        raise ProbeError("Sonda de PMRDR no compilada (tools/build_probe.py --penhmain).")
+        raise ProbeError("PMRDR probe not compiled (tools/build_probe.py --penhmain).")
     with tempfile.TemporaryDirectory(prefix="argus_simprobe_") as tmp:
         t = Path(tmp)
         for name, content in (files or {}).items():

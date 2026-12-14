@@ -82,11 +82,11 @@ class AddBodyDialog(QDialog):
         self.form = form
         lay.addLayout(form)
         # Qué se crea.
-        self.rb_body = QRadioButton("Cuerpo")
-        self.rb_module = QRadioButton("Módulo")
-        self.rb_body.setToolTip("Un volumen de un material (puede tener otros cuerpos dentro).")
-        self.rb_module.setToolTip("Un contenedor: puede tener cuerpos dentro y se mueve o se gira con todo lo que "
-                                  "tiene; dos módulos pueden ir pegados uno junto a otro.")
+        self.rb_body = QRadioButton("Body")
+        self.rb_module = QRadioButton("Module")
+        self.rb_body.setToolTip("A volume of one material (it can have other bodies inside).")
+        self.rb_module.setToolTip("A container: it can have bodies inside and moves or rotates with everything it "
+                                  "contains; two modules can be attached side by side.")
         self.mode = QButtonGroup(self)
         self.mode.addButton(self.rb_body)
         self.mode.addButton(self.rb_module)
@@ -96,18 +96,18 @@ class AddBodyDialog(QDialog):
         row.addWidget(self.rb_module)
         row.addStretch(1)
         self.mode_row = _wrap(row)
-        form.addRow("Crear:", self.mode_row)
+        form.addRow("Create:", self.mode_row)
         self.kind = QComboBox()
         for key, text in PRIMITIVES.items():
             self.kind.addItem(text, key)
-        form.addRow("Forma:", self.kind)
+        form.addRow("Shape:", self.kind)
         # Dónde.
         self.container_box = QComboBox()
         for kb in self.chain:
             self.container_box.addItem(self._container_title(kb), kb)
         self.container_box.setCurrentIndex(max(0, self.container_box.findData(
             self.chain[0] if glue_target is not None else container)))
-        form.addRow("Dentro de:", self.container_box)
+        form.addRow("Inside:", self.container_box)
         self.where = QLabel()
         self.where.setWordWrap(True)
         self.where.setStyleSheet("color: #555;")
@@ -115,15 +115,16 @@ class AddBodyDialog(QDialog):
         self.glue_box = QComboBox()
         self.face_box = QComboBox()
         for key, text in FACE_NAMES.items():
-            self.face_box.addItem(f"cara {text}", key)
-        self.btn_center = QPushButton("Centrar en la cara")
-        self.btn_center.setToolTip("Pone el centro del nuevo en el centro de esa cara (en los otros dos ejes)")
+            self.face_box.addItem(f"face {text}", key)
+        self.btn_center = QPushButton("Center on the face")
+        self.btn_center.setToolTip("Places the center of the new element at the center of that face "
+                                   "(along the other two axes)")
         row = QHBoxLayout()
         row.addWidget(self.glue_box, 1)
         row.addWidget(self.face_box)
         row.addWidget(self.btn_center)
         self.glue_row = _wrap(row)
-        form.addRow("Pegado a:", self.glue_row)
+        form.addRow("Attached to:", self.glue_row)
         row = QHBoxLayout()
         self.cx, self.cy, self.cz = (NumberEdit(width=90) for _ in range(3))
         for lab, ed in (("x", self.cx), ("y", self.cy), ("z", self.cz)):
@@ -131,10 +132,10 @@ class AddBodyDialog(QDialog):
             row.addWidget(ed)
         row.addWidget(QLabel("cm"))
         self.center_row = _wrap(row)
-        form.addRow("Centro:", self.center_row)
+        form.addRow("Center:", self.center_row)
         # Medidas.
         self.radius = NumberEdit(minimum=1e-12, width=90)
-        form.addRow("Radio (cm):", self.radius)
+        form.addRow("Radius (cm):", self.radius)
         row = QHBoxLayout()
         self.pmeasure = QComboBox()
         self.psize = NumberEdit(minimum=1e-12, width=90)
@@ -142,9 +143,9 @@ class AddBodyDialog(QDialog):
         row.addWidget(self.psize)
         row.addWidget(QLabel("cm"))
         self.psize_row = _wrap(row)
-        form.addRow("Tamaño:", self.psize_row)
+        form.addRow("Size:", self.psize_row)
         self.height = NumberEdit(minimum=1e-12, width=90)
-        form.addRow("Altura (cm):", self.height)
+        form.addRow("Height (cm):", self.height)
         row = QHBoxLayout()
         self.sx, self.sy, self.sz = (NumberEdit(minimum=1e-12, width=80) for _ in range(3))
         for lab, ed in (("x", self.sx), ("y", self.sy), ("z", self.sz)):
@@ -152,17 +153,18 @@ class AddBodyDialog(QDialog):
             row.addWidget(ed)
         row.addWidget(QLabel("cm"))
         self.sides_row = _wrap(row)
-        form.addRow("Lados:", self.sides_row)
+        form.addRow("Sides:", self.sides_row)
         self.axis = QComboBox()
         for a in "xyz":
-            self.axis.addItem(f"eje {a}", a)
+            self.axis.addItem(f"{a} axis", a)
         self.axis.setCurrentIndex(2)
-        form.addRow("Orientación:", self.axis)
+        form.addRow("Orientation:", self.axis)
         self.angle = NumberEdit(width=90)
         self.angle.set_value(0.0)
-        self.angle.setToolTip("Giro del polígono alrededor de su eje (grados). Con 0, un lado queda abajo (cuadrado "
-                              "con los lados paralelos a los ejes, hexágono con dos caras arriba y abajo).")
-        form.addRow("Giro (°):", self.angle)
+        self.angle.setToolTip("Rotation of the polygon about its axis (degrees). With 0, one side is at the "
+                              "bottom (a square with its sides parallel to the axes, a hexagon with two "
+                              "faces at the top and bottom).")
+        form.addRow("Rotation (°):", self.angle)
         # Material y nombre.
         self.material = QComboBox()
         self.material.setEditable(True)
@@ -175,15 +177,15 @@ class AddBodyDialog(QDialog):
             self.material.addItem(f"{m}" + (f" · {names[m]}" if m in names else ""), m)
         nxt = new_material_number(used)
         if nxt is not None:
-            self.material.addItem(f"{nxt} (material nuevo)", nxt)
-        self.material.addItem("0 (vacío)", 0)
+            self.material.addItem(f"{nxt} (new material)", nxt)
+        self.material.addItem("0 (void)", 0)
         if material is not None:
             idx = self.material.findData(material)
             self.material.setCurrentIndex(idx if idx >= 0 else 0)
         form.addRow("Material:", self.material)
         self.name = QLineEdit()
-        self.name.setPlaceholderText("opcional (comentario del elemento en el .geo)")
-        form.addRow("Nombre:", self.name)
+        self.name.setPlaceholderText("optional (comment of the element in the .geo)")
+        form.addRow("Name:", self.name)
         self.status = QLabel()
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.TextFormat.RichText)
@@ -191,8 +193,8 @@ class AddBodyDialog(QDialog):
         self.status.setMinimumWidth(420)
         lay.addWidget(self.status)
         self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        self.buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Añadir")
-        self.buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancelar")
+        self.buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Add")
+        self.buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancel")
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
         lay.addWidget(self.buttons)
@@ -231,9 +233,9 @@ class AddBodyDialog(QDialog):
     # -- valores -------------------------------------------------------------------
     def _container_title(self, kb: int) -> str:
         if self.geo.enclosure_added and kb == self.geo.nbodys:
-            return "La envolvente (fuera de todo lo demás)"
+            return "The enclosure (outside everything else)"
         if kb > self.geo.nbodys:
-            return "El nivel superior (al lado de lo que hay, fuera de todo)"
+            return "The top level (next to what is there, outside everything)"
         return ge.element_name(self.geo, kb)
 
     def _step(self) -> float:
@@ -279,14 +281,14 @@ class AddBodyDialog(QDialog):
     def primitive(self, kind: str | None = None) -> Primitive:
         vals = [self._num(ed) for ed in (self.cx, self.cy, self.cz)]
         if any(v is None for v in vals):
-            raise EditError("Falta el centro (o no es un número).")
+            raise EditError("The center is missing (or is not a number).")
         k = kind or self.kind.currentData()
         radius = float(self._num(self.radius) or 0.0)
         angle = 0.0
         if k in PRISM_SIDES:
             size = self._num(self.psize)
             if size is None or not size > 0:
-                raise EditError("Falta el tamaño del polígono (o no es un número positivo).")
+                raise EditError("The size of the polygon is missing (or is not a positive number).")
             radius = prism_radius(PRISM_SIDES[k], self.pmeasure.currentData() or "side", size)
             angle = float(self._num(self.angle) or 0.0)
         prim = Primitive(k, center=tuple(float(v) for v in vals), radius=radius,
@@ -334,8 +336,8 @@ class AddBodyDialog(QDialog):
 
     def _on_mode(self) -> None:
         module = self.is_module()
-        self.setWindowTitle("Añadir un módulo" if module else "Añadir un cuerpo")
-        self.buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Añadir")
+        self.setWindowTitle("Add a module" if module else "Add a body")
+        self.buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Add")
         item = self.kind.model().item(self.kind.findData("slab"))
         if item is not None:
             item.setEnabled(not module)
@@ -353,7 +355,7 @@ class AddBodyDialog(QDialog):
         self._updating = True
         try:
             self.glue_box.clear()
-            self.glue_box.addItem("nada (centro libre)", 0)
+            self.glue_box.addItem("nothing (free center)", 0)
             cands = ge.children_of(self.geo, self.container())
             if keep and keep not in cands:
                 cands.insert(0, keep)
@@ -390,7 +392,7 @@ class AddBodyDialog(QDialog):
             self._fill_measures(PRISM_SIDES[k])
         label = form.labelForField(self.height)
         if label is not None:
-            label.setText("Espesor (cm):" if k == "slab" else "Altura (cm):")
+            label.setText("Thickness (cm):" if k == "slab" else "Height (cm):")
         self._changed()
 
     def _fill_measures(self, n: int) -> None:
@@ -414,7 +416,7 @@ class AddBodyDialog(QDialog):
         axis, _sign = FACES[self.glue_face()]
         for i, ed in enumerate(eds):
             ed.setEnabled(i != axis)
-            ed.setToolTip("Se calcula para que toque la cara elegida" if i == axis else "")
+            ed.setToolTip("Calculated so that it touches the chosen face" if i == axis else "")
         prim = self._primitive_or_none()
         if prim is None:
             return
@@ -450,49 +452,51 @@ class AddBodyDialog(QDialog):
             return
         cont = self.container()
         if prim.kind == "slab" and (ge.is_top_level(self.geo, cont) or self.geo.body(cont).is_module):
-            self._set_status(False, "Una lámina es la parte de un <b>cuerpo</b> entre dos planos: elija como "
-                                    "contenedor un cuerpo (no un módulo ni la envolvente).")
+            self._set_status(False, "A slab is the part of a <b>body</b> between two planes: choose a body as the "
+                                    "container (not a module or the enclosure).")
             return
         chk = check_placement(self.geo, self.session.locator, prim, cont, self.bounds)
-        what = "el módulo" if self.is_module() else "el cuerpo"
+        what = "the module" if self.is_module() else "the body"
         if chk.ok:
             msg = html.escape(chk.message)
             target = self.glue_target()
             if target is not None and prim.kind != "slab":
                 face = html.escape(self.face_box.currentText())
-                msg += f" Tocará la {face} de {html.escape(body_title(self.geo, target))}."
+                msg += f" It will touch {face} of {html.escape(body_title(self.geo, target))}."
             self._set_status(True, msg)
             return
         if chk.offenders and all(f > 0 for f in chk.offenders.values()):
-            msg = (f"No cabe entero en {html.escape(self._container_title(cont))}: {self._offenders_text(chk)}. "
-                   "Tiene que quedar entero dentro del contenedor, porque PENGEOM no admite volúmenes que se solapen.")
+            msg = (f"It does not fit entirely in {html.escape(in_sentence(self._container_title(cont)))}: "
+                   f"{self._offenders_text(chk)}. It must lie entirely inside the container, because PENGEOM does not "
+                   "allow overlapping volumes.")
         else:  # lo que no sale de las muestras (un cuerpo pequeño o fino dentro, fuera de la envolvente...)
-            msg = f"No cabe en {html.escape(self._container_title(cont))}: {html.escape(chk.message)}"
+            msg = (f"It does not fit in {html.escape(in_sentence(self._container_title(cont)))}: "
+                   f"{html.escape(chk.message)}")
         # ¿Dónde cabría?
         others = [kb for kb in self.chain if kb != cont]
         for kb in others:
             if check_placement(self.geo, self.session.locator, prim, kb, self.bounds, n=4000).ok:
-                msg += (f"<br>Cabría dentro de {html.escape(self._container_title(kb))}: "
-                        f"<a href='c:{kb}'>poner {what} ahí</a>.")
+                msg += (f"<br>It would fit inside {html.escape(in_sentence(self._container_title(kb)))}: "
+                        f"<a href='c:{kb}'>put {what} there</a>.")
                 break
         else:
-            msg += "<br>No cabe en ninguno de los contenedores posibles: hágalo más pequeño o cambie el centro."
+            msg += "<br>It does not fit in any of the possible containers: make it smaller or change the center."
         self._set_status(False, msg)
 
     def _offenders_text(self, chk) -> str:
         """«el 17,5 % de su volumen caería en Cuerpo «2»» (o varios, de mayor a menor)."""
         def where(kb: int) -> str:
             if kb > self.geo.nbodys:
-                return "fuera de la geometría"
-            return html.escape(self._container_title(kb) if self.geo.enclosure_added and kb == self.geo.nbodys
-                               else body_title(self.geo, kb))
+                return "outside the geometry"
+            return "in " + html.escape(in_sentence(self._container_title(kb)) if self.geo.enclosure_added
+                                       and kb == self.geo.nbodys else body_title(self.geo, kb))
 
         parts = sorted(chk.offenders.items(), key=lambda kv: -kv[1])
         if len(parts) == 1:
             kb, f = parts[0]
-            return f"el {_pct(f)} de su volumen caería en {where(kb)}"
-        detail = ", ".join(f"{_pct(f)} en {where(kb)}" for kb, f in parts[:3])
-        return f"el {_pct(chk.outside_fraction)} de su volumen caería fuera ({detail})"
+            return f"{_pct(f)} of its volume would fall {where(kb)}"
+        detail = ", ".join(f"{_pct(f)} {where(kb)}" for kb, f in parts[:3])
+        return f"{_pct(chk.outside_fraction)} of its volume would fall outside ({detail})"
 
     def _set_status(self, ok: bool, message: str) -> None:
         self._ok = ok
@@ -530,8 +534,13 @@ class AddBodyDialog(QDialog):
         super().accept()
 
 
+def in_sentence(title: str) -> str:
+    """A container title inside a sentence: "The enclosure (…)" → "the enclosure (…)"; element names stay."""
+    return title[:1].lower() + title[1:] if title.startswith("The ") else title
+
+
 def _pct(f: float) -> str:
-    return f"{100 * f:.1f} %".replace(".", ",")
+    return f"{100 * f:.1f}%"
 
 
 def _wrap(layout) -> QWidget:
@@ -558,7 +567,7 @@ def combo_material(combo: QComboBox) -> int:
     else:
         m = re.match(r"(\d+)(\D|$)", text)
         if m is None:
-            raise EditError("Escriba el número del material (0 = vacío), no su nombre.")
+            raise EditError("Type the material number (0 = void), not its name.")
         number = int(m.group(1))
     ge.check_material(number)
     return number

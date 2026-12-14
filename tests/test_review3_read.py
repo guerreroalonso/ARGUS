@@ -205,7 +205,7 @@ def test_in_lone_cr_ends_a_record_like_penhmain():
     assert _codes(parse_in_text(IN_CR_CASES["title_cr_col_50"]).diagnostics) == [3013]
     assert parse_in_text(IN_CR_CASES["title_cr_col_80"]).ok
     doc = parse_in_text(IN_CR_CASES["cr_at_col_7"])  # SENERG sin valores: error de lectura
-    assert doc.diagnostics.errors and "faltan valores" in doc.diagnostics.errors[0].message
+    assert doc.diagnostics.errors and "missing values" in doc.diagnostics.errors[0].message
     for text in IN_CR_CASES.values():
         assert write_in_text(parse_in_text(text)) == text
 
@@ -319,7 +319,7 @@ def test_format_e22_15_refuses_non_finite_values_with_a_clear_error():
     for v in (float("inf"), float("-inf"), float("nan")):
         with pytest.raises(NonFiniteValueError) as exc:
             format_e22_15(v)
-        assert isinstance(exc.value, ValueError) and "finito" in str(exc.value)
+        assert isinstance(exc.value, ValueError) and "finite" in str(exc.value)
 
 
 @pytest.mark.parametrize("field", ["Z-SHIFT=(", "X-SCALE=(", "    AXX=(", "X-SHIFT=("])
@@ -356,7 +356,7 @@ X-SHIFT=({ok},   0)
     lines[i] = f"{field}{value:>22},   0)"
     doc = parse_geo_text("\n".join(lines), "i.geo")
     errs = doc.diagnostics.errors
-    assert len(errs) == 1 and errs[0].line == i and "finito" in errs[0].message
+    assert len(errs) == 1 and errs[0].line == i and "finite" in errs[0].message
     assert parse_geo_text(text, "i.geo").ok
 
 
@@ -365,13 +365,13 @@ X-SHIFT=({ok},   0)
 # ---------------------------------------------------------------------------------------------------------------------
 
 def test_format_line_refuses_a20_names_longer_than_20_characters():
-    with pytest.raises(ValueError, match="20 caracteres"):
+    with pytest.raises(ValueError, match="20 characters"):
         format_line(InLine(kw="GEOMFN", text="un_nombre_de_geometria_largo.geo", modified=True))
     assert format_line(InLine(kw="GEOMFN", text="12345678901234567890", modified=True)).startswith(
         "GEOMFN 12345678901234567890")
     doc = parse_in_text(MINIMAL)
     before = write_in_text(doc)
-    with pytest.raises(ValueError, match="20 caracteres"):
+    with pytest.raises(ValueError, match="20 characters"):
         doc.set("GEOMFN", text="un_nombre_de_geometria_largo.geo")
     assert write_in_text(doc) == before and doc.ok  # el documento no ha cambiado
 
@@ -678,7 +678,7 @@ def test_the_summary_panel_shows_a_bounded_parinp_list(qtbot):
     panel = PropertiesPanel()
     qtbot.addWidget(panel)
     html = panel._summary(session)
-    assert len(html) < 3000 and "50 valores" in html
+    assert len(html) < 3000 and "50 values" in html
 
 
 @pytest.mark.oracle
@@ -700,7 +700,7 @@ def test_a20_names_keep_trailing_tabs_like_penhmain(line, name):
     doc = parse_in_text(MINIMAL.replace("GEOMFN a.geo                          [Geometry file, up to 20 chars]", line))
     assert doc.model.geomfn == name
     ln = doc.first("GEOMFN")
-    assert ln.error and "columnas 8-27" in ln.error
+    assert ln.error and "columns 8-27" in ln.error
     assert doc.diagnostics.errors
 
 
@@ -716,7 +716,7 @@ def test_a20_name_longer_than_20_is_a_warning_not_an_error():
     doc = parse_in_text(MINIMAL.replace("GEOMFN a.geo                          [Geometry file, up to 20 chars]",
                                         "GEOMFN geometria_muy_larga_2.geo"))
     assert doc.ok and doc.model.geomfn == "geometria_muy_larga_"
-    assert any("columna 27" in (d.message or "") for d in doc.diagnostics if d.severity.name == "WARNING")
+    assert any("column 27" in (d.message or "") for d in doc.diagnostics if d.severity.name == "WARNING")
 
 
 def test_quickscan_trims_only_blanks(tmp_path):
@@ -793,7 +793,7 @@ def test_null_seed_keeps_the_previous_rseed_value():
 
     doc = parse_in_text(MINIMAL + "RSEED  5 6\nRSEED  , 7\n")
     assert doc.ok and sc.seeds(doc) == [(5, 6), (5, 7)]
-    assert any("anterior" in d.message for d in doc.diagnostics if d.severity.name == "WARNING")
+    assert any("previous" in d.message for d in doc.diagnostics if d.severity.name == "WARNING")
     assert sc.seeds(parse_in_text(MINIMAL + "RSEED  , 7\n")) == [(1, 7)]  # sin línea anterior: el valor inicial
 
 
@@ -816,7 +816,7 @@ def test_the_null_value_warning_survives_a_new_analysis():
     doc = parse_in_text(MINIMAL + "RSEED  5 6\nRSEED  , 7\n")
 
     def notes():
-        return [d.message for d in doc.diagnostics if d.severity.name == "WARNING" and "valor nulo" in d.message]
+        return [d.message for d in doc.diagnostics if d.severity.name == "WARNING" and "null value" in d.message]
 
     assert len(notes()) == 1 and "5, 7" in notes()[0]
     doc.analyze()
@@ -902,11 +902,11 @@ def test_decimal_comma_warning(line, warn):
     key = line[:6]
     text = "\n".join(line if ln.startswith(key) else ln for ln in MINIMAL.split("\n"))
     doc = parse_in_text(text)
-    msgs = [d.message for d in doc.diagnostics if d.severity.name == "WARNING" and "coma decimal" in d.message]
+    msgs = [d.message for d in doc.diagnostics if d.severity.name == "WARNING" and "decimal comma" in d.message]
     assert bool(msgs) == warn, msgs
     if line == "SPOSIT 0,5 0 -10":
         assert doc.model.source.position == (0.0, 5.0, 0.0)
-        assert "0 y 5" in msgs[0] and "punto" in msgs[0]
+        assert "0 and 5" in msgs[0] and "point" in msgs[0]
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -922,7 +922,7 @@ BALL = (f"Ball\n{Z}\nSURFACE (   1)   plano z=0\nINDICES=( 0, 0, 0, 1, 0)\n{Z}\n
 
 
 def _zero_warnings(geo):
-    return [d for d in geo.diagnostics if d.severity.name == "WARNING" and "coeficientes" in d.message]
+    return [d for d in geo.diagnostics if d.severity.name == "WARNING" and "coefficients" in d.message]
 
 
 def test_an_implicit_surface_with_all_coefficients_zero_is_warned():
@@ -1053,8 +1053,8 @@ def test_ct_list_directed_forms_are_read(name):
 
 @pytest.mark.parametrize("text, message", [
     ("titulo\n 0*2.0 2.0 2.0\n 2 2 2\n", "Zero repeat count"),
-    ("titulo\n 2.0,,2.0\n 2 2 2\n", "nulo"),
-    ("titulo\n 2.0 2.0 2.0\n 2 2 2\n1 1.0\n1 1.0\n2*\n", "nulo"),
+    ("titulo\n 2.0,,2.0\n 2 2 2\n", "null value"),
+    ("titulo\n 2.0 2.0 2.0\n 2 2 2\n1 1.0\n1 1.0\n2*\n", "null value"),
     ("titulo\n 2.0 2.0 Inf\n 2 2 2\n", "finit"),
 ])
 def test_ct_values_gfortran_would_not_define_are_errors(text, message):

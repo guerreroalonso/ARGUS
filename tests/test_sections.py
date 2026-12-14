@@ -129,7 +129,7 @@ def test_analyze_spectrum_like_penhmain():
     info = sc.analyze_spectrum(rows)
     zero = [b for b in info.bins if b[0] == b[1]]
     assert len(zero) == 1 and abs(zero[0][2] - 0.9 / 2.7) < 1e-12
-    assert any("anchura cero" in p for p in info.problems)
+    assert any("zero width" in p for p in info.problems)
     # Una sola línea: penhmain se detiene (IRETRN 3040).
     assert sc.analyze_spectrum([(1e6, -1)]).errors
 

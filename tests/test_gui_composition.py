@@ -28,7 +28,7 @@ def test_add_a_material_with_its_own_composition(qtbot, window, case_dir, monkey
         assert not dlg.buttons.button(dlg.buttons.StandardButton.Ok).isEnabled()  # falta la densidad
         dlg.density.setText("1,19")
         assert dlg.buttons.button(dlg.buttons.StandardButton.Ok).isEnabled()
-        assert dlg.fname() == "pmma.mat" and "73,4 eV" in dlg.rb_i_argus.text()
+        assert dlg.fname() == "pmma.mat" and "73.4 eV" in dlg.rb_i_argus.text()
         return True
 
     fake_exec(w, monkeypatch, fill)
@@ -48,7 +48,7 @@ def test_edit_the_composition_and_go_back_to_the_list(qtbot, window, case_dir, m
     n = 1
 
     def own(dlg):
-        assert dlg.edit and dlg.windowTitle() == f"Composición del material {n}"
+        assert dlg.edit and dlg.windowTitle() == f"Composition of material {n}"
         dlg.rb_own.setChecked(True)
         dlg.formula.setText("H 0.111894 O 0.888106")
         assert dlg.rb_mass.isChecked()  # suman 1: fracciones en masa
@@ -68,7 +68,7 @@ def test_edit_the_composition_and_go_back_to_the_list(qtbot, window, case_dir, m
         assert not dlg.material_changed()
         dlg.rb_list.setChecked(True)
         dlg.name.setText("Water, liquid (PENELOPE 278)")
-        assert "n.º 278" in dlg.list_state.text()
+        assert "No. 278" in dlg.list_state.text()
         return True
 
     fake_exec(w, monkeypatch, check_prefilled)
@@ -89,12 +89,12 @@ def test_panel_menu_and_choosing_from_the_list_in_the_table(qtbot, window, case_
     t = w.materials.table
     row = next(r for r in range(t.rowCount()) if t.item(r, 0).data(ROLE_NUMBER) == 1)
     tip = t.item(row, COL_NAME).toolTip()
-    assert "Composición propia" in tip and "H2O" in tip
+    assert "Custom composition" in tip and "H2O" in tip
     seen = []
     w.materials.compositionRequested.connect(seen.append)
     opened = fake_exec(w, monkeypatch, lambda dlg: False)  # la ventana abre el diálogo: se cierra sin aceptar
     menu = w.materials.build_menu(t.visualItemRect(t.item(row, COL_NAME)).center())
-    action = next(a for a in menu.actions() if a.text() == "Composición del material 1…")
+    action = next(a for a in menu.actions() if a.text() == "Composition of material 1…")
     action.trigger()
     assert seen == [1] and len(opened) == 1 and opened[0].rb_own.isChecked()
     menu.deleteLater()
@@ -119,6 +119,6 @@ def test_existing_mat_with_another_composition_offers_another_name(qtbot, tmp_pa
     qtbot.addWidget(dlg)
     assert not dlg.btn_newfile.isVisibleTo(dlg)  # el que hay es esta composición
     dlg.density.setText("1.19")
-    assert dlg.btn_newfile.isVisibleTo(dlg) and "otra densidad" in dlg.status.text()
+    assert dlg.btn_newfile.isVisibleTo(dlg) and "different density" in dlg.status.text()
     dlg.propose_new_file()
     assert dlg.fname() == "pmma2.mat" and not dlg.btn_newfile.isVisibleTo(dlg)

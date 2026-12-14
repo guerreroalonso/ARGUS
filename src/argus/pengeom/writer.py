@@ -408,7 +408,7 @@ def write_geo_text(doc: GeoDocument, newline: str | None = None) -> str:
     if doc.header_end is not None:
         emit_original(lines[:doc.header_end + 1])
     else:
-        emit_generated([doc.title or "Geometría creada con ARGUS", SEPARATOR_LINE])
+        emit_generated([doc.title or "Geometry created with ARGUS", SEPARATOR_LINE])
     has_end = False
     for el in doc.elements:
         original = el.lead_line is not None and el.first_line is not None and lines

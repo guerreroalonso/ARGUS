@@ -6,18 +6,15 @@ import argparse
 import os
 import sys
 
-REPORT_NAME = "argus_comprobacion.txt"  # el de argus.comprobar (aquí sin importarlo: la ayuda no debe cargar Qt)
+REPORT_NAME = "argus_check.txt"  # the one of argus.comprobar (not imported here: the help must not load Qt)
 
 
-def _install_translations(app) -> None:
-    """Botones y diálogos estándar de Qt en español («Guardar», «Cancelar», el diálogo de abrir...)."""
-    from PySide6.QtCore import QLibraryInfo, QLocale, QTranslator
+def _english_numbers() -> None:
+    """Numbers in Qt widgets with a decimal point and without thousands separators, whatever the language of the
+    system (0.18.0: the interface is in English; on a Spanish Windows a spin box would show "12,5")."""
+    from PySide6.QtCore import QLocale
 
-    tr = QTranslator(app)
-    folder = QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)
-    if tr.load(QLocale("es_ES"), "qtbase", "_", folder):
-        app.installTranslator(tr)
-        app._argus_translator = tr  # que no lo recoja el recolector de basura
+    QLocale.setDefault(QLocale.c())
 
 
 def frozen_setup() -> None:
@@ -44,20 +41,29 @@ def clean_argv(argv: list[str]) -> list[str]:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="argus",
-        description="ARGUS: visor y editor de geometrías PENGEOM (.geo) y ficheros de entrada de penhmain (.in)")
-    parser.add_argument("fichero", nargs="?", help="fichero .in o geometría .geo que abrir")
+        description="ARGUS: viewer and editor of PENGEOM geometry definition files (.geo) and penhmain input files "
+                    "(.in)")
+    parser.add_argument("file", nargs="?", help=".in input file or .geo geometry file to open")
     parser.add_argument("--cpu3d", action="store_true",
-                        help="vista 3D sin la tarjeta gráfica (trazado de rayos en la CPU, más lento)")
-    parser.add_argument("--comprobar", nargs="?", const="", default=None, metavar="INFORME",
-                        help="comprueba la instalación (abre ARGUS sin preguntar nada, prueba Numba, la lectura de "
-                             f"TACs, las gráficas...) y escribe un informe (por omisión, {REPORT_NAME} en la "
-                             "carpeta actual)")
+                        help="3D view without the graphics card (ray tracing on the CPU, slower)")
+    parser.add_argument("--check", "--comprobar", dest="check", nargs="?", const="", default=None, metavar="REPORT",
+                        help="checks the installation (opens ARGUS without asking anything, tests Numba, reading CT "
+                             f"series, plots...) and writes a report (by default, {REPORT_NAME} in the current "
+                             "folder)")
+    # 0.23.1 (ADR-037): the installer of Windows runs it at the end (ARGUS also does it by itself when needed).
+    parser.add_argument("--machine", "--equipo", dest="machine", nargs="?", const="", default=None, metavar="REPORT",
+                        help="examines this computer for PENHAN of ARGUS (processors, NVIDIA card, a short test of "
+                             "each), saves what it found for the Run window and writes it (also to REPORT)")
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     frozen_setup()  # antes de importar Numba
     args = build_parser().parse_args(clean_argv(argv if argv is not None else sys.argv[1:]))
+    if args.machine is not None:  # (without Qt: the installer waits for it)
+        from .penhan.machine import main as machine_main
+
+        return machine_main(args.machine or None)
     if args.cpu3d:
         os.environ["ARGUS_3D"] = "cpu"
     if sys.platform == "win32":  # que la barra de tareas muestre el icono de ARGUS y no el de Python
@@ -68,7 +74,7 @@ def main(argv: list[str] | None = None) -> int:
         except (AttributeError, OSError):  # pragma: no cover - solo Windows
             pass
 
-    from PySide6.QtCore import QCoreApplication, Qt
+    from PySide6.QtCore import QCoreApplication, Qt, QTimer
     from PySide6.QtGui import QSurfaceFormat
     from PySide6.QtWidgets import QApplication
 
@@ -83,17 +89,17 @@ def main(argv: list[str] | None = None) -> int:
     app.setApplicationName("ARGUS")
     app.setOrganizationName("ARGUS")
     app.setStyle("Fusion")
-    _install_translations(app)
+    _english_numbers()
     from .ui.errors import install_excepthook
 
     install_excepthook()  # los errores inesperados se anotan y se avisan (en Windows la consola no se ve)
     from .ui.icons import argus_icon
 
     app.setWindowIcon(argus_icon())
-    if args.comprobar is not None:
+    if args.check is not None:
         from .comprobar import run_checks
 
-        return run_checks(app, args.comprobar or None)
+        return run_checks(app, args.check or None)
     # Compilar LOCATE y el trazador de rayos (Numba) en segundo plano mientras se abre la ventana.
     import threading
 
@@ -105,13 +111,23 @@ def main(argv: list[str] | None = None) -> int:
         raytrace.warmup()
 
     threading.Thread(target=warmup, name="argus-warmup", daemon=True).start()
+    # 0.23.1 (ADR-037): PENHAN of ARGUS prepared for this computer again if PENHAN, the processors, the NVIDIA cards
+    # or their driver changed since it was examined (on Linux, the first time: it has no installer).
+    from .penhan.machine import ensure_profile_in_background
+
+    ensure_profile_in_background()
     win = MainWindow()
     win.show()
     requests = getattr(app, "file_open_requests", None)  # macOS: lo que se abre desde el Finder
     if requests is not None:
-        requests.set_opener(win.open_file)
-    if args.fichero:
-        win.open_file(args.fichero)
+        requests.set_opener(win.open_in_tab)  # (0.20.0: each one in its tab)
+    if args.file:
+        win.open_in_tab(args.file)
+    # The simulations launched from ARGUS that kept running while it was closed (0.19.0), looked for in another thread
+    # and shown in their Terminal, and the files of the last session (0.20.0): not offered when ARGUS was opened to
+    # open a file (the command line, or the Finder on macOS).
+    QTimer.singleShot(300, lambda: win.start_session(
+        opened=bool(args.file) or bool(getattr(requests, "requested", None))))
     return app.exec()
 
 

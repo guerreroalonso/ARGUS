@@ -279,7 +279,7 @@ def test_save_geometry_as_the_same_file_keeps_the_work_folder(qtbot, window, tmp
     w._msgs.clear()
     assert w.save_geometry_as()
     assert w.geo_ctrl.work_dir == work and not (d / "sub/part.geo").exists()
-    assert not any("no encontrar" in m for _k, m in w._msgs)
+    assert not any("not find" in m for _k, m in w._msgs)  # (“penhmain will not find it”…)
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -324,7 +324,7 @@ def test_duplicating_a_clone_as_copies_is_refused_in_the_dialog(qtbot, window, t
         _type(ed, v)
     dlg.rb_copy.setChecked(True)
     dlg.accept()
-    assert dlg.result() == 0 and "clon" in dlg.status.text()
+    assert dlg.result() == 0 and "clone" in dlg.status.text()
     dlg.deleteLater()
 
 

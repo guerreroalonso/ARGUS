@@ -31,7 +31,7 @@ from ..flow_layout import FlowLayout, group
 from .canvas import PlotCanvas
 from .style import BAND_ALPHA, CATEGORICAL, INK_2, MUTED, dataset_color, particle_color
 
-COMPARE_MODES = {"overlay": "Superponer", "diff": "Diferencia", "ratio": "Cociente", "z": "Diferencia / σ (z)"}
+COMPARE_MODES = {"overlay": "Overlay", "diff": "Difference", "ratio": "Ratio", "z": "Difference / σ (z)"}
 
 
 @dataclass
@@ -88,9 +88,9 @@ class CurvesView(QWidget):
         for k, t in COMPARE_MODES.items():
             self.mode.addItem(t, k)
         self.mode.currentIndexChanged.connect(self.redraw)
-        top.addWidget(group(QLabel("Comparar:"), self.mode))
-        self.table_toggle = QCheckBox("Tabla")
-        self.table_toggle.setToolTip("Ver los números en una tabla")
+        top.addWidget(group(QLabel("Compare:"), self.mode))
+        self.table_toggle = QCheckBox("Table")
+        self.table_toggle.setToolTip("Show the numbers in a table")
         self.table_toggle.toggled.connect(self._toggle_table)
         top.addWidget(self.table_toggle)
         lay.addLayout(top)
@@ -191,7 +191,7 @@ class CurvesView(QWidget):
                              f"background: {color}; border: 1px solid {color}; }}")
             cb.setChecked(s.name in self.visible)
             if s.empty:
-                cb.setToolTip("Todo ceros: penhmain no ha registrado ninguna")
+                cb.setToolTip("All zeros: penhmain has not recorded any")
                 cb.setStyleSheet(f"color: {MUTED};")
             cb.toggled.connect(lambda on, n=s.name: self._toggle_series(n, on))
             self._checks[s.name] = cb
@@ -335,7 +335,7 @@ class CurvesView(QWidget):
         ref = self.active_series()
         if ref is None:
             return
-        ylabel = {"diff": "Diferencia", "ratio": "Cociente", "z": "z"}.get(mode, "")
+        ylabel = {"diff": "Difference", "ratio": "Ratio", "z": "z"}.get(mode, "")
         for j, (o, so) in enumerate(self.shown_overlays, start=1):
             other = next((s for s in so.series if s.name == ref.name), so.series[0] if so.series else None)
             if other is None:
@@ -344,10 +344,10 @@ class CurvesView(QWidget):
             x, a, ea, b, eb = paired(ref.x, ref.y, ref.err, other.x, other.y, other.err, at_b=o.measured)
             if mode == "diff":
                 y, e = difference(b, eb, a, ea)
-                ylabel = "Diferencia"
+                ylabel = "Difference"
             elif mode == "ratio":
                 y, e = ratio(b, eb, a, ea)
-                ylabel = "Cociente"
+                ylabel = "Ratio"
             else:
                 y, e = zscores(b, eb, a, ea), None
                 ylabel = "z"
@@ -362,7 +362,7 @@ class CurvesView(QWidget):
             if e is not None and k > 0:
                 ax.fill_between(x, y - k * e, y + k * e, color=color, alpha=BAND_ALPHA, lw=0, step="mid")
         ax.axhline(1.0 if mode == "ratio" else 0.0, color=INK_2, lw=0.8)
-        ax.set_ylabel(f"{ylabel} (frente a {self.title})" if len(self.title) < 30 else ylabel)
+        ax.set_ylabel(f"{ylabel} (vs. {self.title})" if len(self.title) < 30 else ylabel)
 
     # -- lectura con el ratón -------------------------------------------------------------
     def _on_hover(self, axes, x: float, y: float) -> None:
@@ -425,7 +425,7 @@ class CurvesView(QWidget):
         data = [series[0].x]
         single = len(self.shown.series) == 1
         mode = self.shown_opts.norm.mode
-        who = "desintegraciones" if self.shown_opts.per_decay else "partículas"
+        who = "decays" if self.shown_opts.per_decay else "particles"
         for k, s in enumerate(series):
             name = s.label
             if self.shown_overlays and single and k == 0 and self.primary_label:
@@ -439,11 +439,11 @@ class CurvesView(QWidget):
             if s.lines:
                 # Las energías exactas (intervalos de anchura cero): su probabilidad, no una densidad.
                 f = s.scale if mode in ("count", "activity", "area") else 1.0
-                what = who if mode in ("count", "activity") else "probabilidad"
+                what = who if mode in ("count", "activity") else "probability"
                 col = np.full(len(s.x), np.nan)
                 for ln in s.lines:
                     col[ln.index] = ln.p * f
-                cols.append(f"{name} · energía exacta ({what})")
+                cols.append(f"{name} · discrete line ({what})")
                 data.append(col)
         if overlays:
             for o, so in self.shown_overlays:

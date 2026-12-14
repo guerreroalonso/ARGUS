@@ -155,30 +155,30 @@ def test_the_launcher_says_penhmain_stopped_with_the_real_penhmain(tmp_path):
     shutil.copy(REAL, folder / "penhmain.x")
     script = rn.write_launcher(folder, "sh", "caja.in", "penhmain.x")
     res = subprocess.run(["sh", str(script)], input="\n", capture_output=True, text=True, timeout=900)
-    assert "IRETRN = 3112" in res.stdout and "se ha detenido" in res.stdout, res.stdout[-1500:]
-    assert "los resultados estan en esta carpeta" not in res.stdout
+    assert "IRETRN = 3112" in res.stdout and "has stopped" in res.stdout, res.stdout[-1500:]
+    assert "the results are in this folder" not in res.stdout
 
 
 @pytest.mark.skipif(not SUM or sys.platform == "win32", reason="ARGUS_PENHMAIN_SUM: un penhmain-sum de verdad")
 def test_combine_with_the_real_penhmain_sum(tmp_path):
-    """combinar.sh combina dos ejecuciones de verdad y, con el volcado de una a medio escribir, no combina ni dice
-    «Combinadas» (penhmain-sum acaba con el código 0 sin haber combinado nada)."""
+    """combine.sh combina dos ejecuciones de verdad y, con el volcado de una a medio escribir, no combina ni dice
+    «Combined» (penhmain-sum acaba con el código 0 sin haber combinado nada)."""
     from argus.penhan import batch as bt
 
     base = real_case(tmp_path / "caso", ipsf=0)
     b = bt.make_parallel(parse_in_file(base), base, tmp_path / "par", 2, total_showers=600)
     (tmp_path / "par").mkdir()
-    script = tmp_path / "par" / "combinar.sh"
-    script.write_text(bt.combine_scripts(b)["combinar.sh"])
+    script = tmp_path / "par" / "combine.sh"
+    script.write_text(bt.combine_scripts(b)["combine.sh"])
     for k, r in enumerate(b.runs, start=1):
         runp = real_case(tmp_path / "par" / r.folder, seeds=(-k, 0), ipsf=0)
         assert penhmain(runp).returncode == 0
     res = subprocess.run(["sh", str(script), SUM], capture_output=True, text=True, timeout=300)
-    assert "Combinadas en suma" in res.stdout, res.stdout + res.stderr
-    assert read_dump(tmp_path / "par" / "suma" / "all-dump.dat").showers == 600
-    shutil.rmtree(tmp_path / "par" / "suma")
+    assert "Combined in sum" in res.stdout, res.stdout + res.stderr
+    assert read_dump(tmp_path / "par" / "sum" / "all-dump.dat").showers == 600
+    shutil.rmtree(tmp_path / "par" / "sum")
     dump2 = tmp_path / "par" / b.runs[1].folder / "dump.dmp"
     dump2.write_text("\n".join(dump2.read_text(encoding="latin-1").split("\n")[:50]) + "\n", encoding="latin-1")
     res = subprocess.run(["sh", str(script), SUM], capture_output=True, text=True, timeout=300)
-    assert "Combinadas" not in res.stdout and "Aun no hay un volcado completo" in res.stdout, res.stdout
-    assert not (tmp_path / "par" / "suma").exists()
+    assert "Combined" not in res.stdout and "There is no complete dump file yet" in res.stdout, res.stdout
+    assert not (tmp_path / "par" / "sum").exists()

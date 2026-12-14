@@ -131,7 +131,7 @@ class MaterialPicker(QWidget):
         self.edit = QLineEdit()
         self.button = QToolButton()
         self.button.setText("▾")
-        self.button.setToolTip("Ver todos los materiales (también con ↓)")
+        self.button.setToolTip("See all the materials (also with ↓)")
         self.button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         lay.addWidget(self.edit, 1)
         lay.addWidget(self.button)
@@ -257,23 +257,23 @@ class CompositionEditor(QWidget):
         of = QFormLayout()
         ov.addLayout(of)
         self.formula = QLineEdit()
-        self.formula.setPlaceholderText("C5H8O2, H2O, Ca10(PO4)6(OH)2… o H 0.111894 O 0.888106")
-        self.formula.setToolTip("Una fórmula química (átomos por molécula) o pares «elemento cantidad»: el elemento "
-                                "con su símbolo o su número atómico y la cantidad en átomos por molécula o en "
-                                "fracción en masa (también en %)")
-        of.addRow("Fórmula o elementos:", self.formula)
-        self.rb_atoms = QRadioButton("átomos por molécula")
-        self.rb_mass = QRadioButton("fracción en masa")
+        self.formula.setPlaceholderText("C5H8O2, H2O, Ca10(PO4)6(OH)2… or H 0.111894 O 0.888106")
+        self.formula.setToolTip("A chemical formula (atoms per molecule) or “element amount” pairs: the element with "
+                                "its symbol or its atomic number, and the amount in atoms per molecule or as a mass "
+                                "fraction (also in %)")
+        of.addRow("Formula or elements:", self.formula)
+        self.rb_atoms = QRadioButton("atoms per molecule")
+        self.rb_mass = QRadioButton("mass fraction")
         g = QButtonGroup(self)
         g.addButton(self.rb_atoms)
         g.addButton(self.rb_mass)
         self.rb_atoms.setChecked(True)
-        of.addRow("Cantidades:", _radio_row(self.rb_atoms, self.rb_mass))
+        of.addRow("Amounts:", _radio_row(self.rb_atoms, self.rb_mass))
         self.table = QTableWidget(0, 4)
         ov.addWidget(self.table)
         of = QFormLayout()
         ov.addLayout(of)
-        self.table.setHorizontalHeaderLabels(["Elemento", "Z", "Átomos/molécula", "% en masa"])
+        self.table.setHorizontalHeaderLabels(["Element", "Z", "Atoms/molecule", "Mass %"])
         self.table.verticalHeader().setVisible(False)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
@@ -281,7 +281,7 @@ class CompositionEditor(QWidget):
         self.table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.table.verticalHeader().setDefaultSectionSize(self.fontMetrics().height() + 8)
         self.density = QLineEdit()
-        self.density.setPlaceholderText("p. ej. 1.19")
+        self.density.setPlaceholderText("e.g. 1.19")
         self.density.setMaximumWidth(110)
         dens_row = QWidget()
         dl = QHBoxLayout(dens_row)
@@ -289,20 +289,19 @@ class CompositionEditor(QWidget):
         dl.addWidget(self.density)
         dl.addWidget(QLabel("g/cm³"))
         dl.addStretch(1)
-        of.addRow("Densidad:", dens_row)
-        self.rb_i_argus = QRadioButton("regla de ARGUS")
-        self.rb_i_argus.setToolTip("Sólidos y líquidos: aditividad de Bragg con los valores atómicos de fase "
-                                   "condensada de ICRU 37, escalada para que el agua líquida dé 78 eV (ICRU 90); gases "
-                                   "y elementos: la que calcula PENELOPE. La misma regla que para los tejidos de un "
-                                   "TAC.")
-        self.rb_i_pen = QRadioButton("la que calcula PENELOPE")
-        self.rb_i_pen.setToolTip("Regla de Bragg con los valores de los elementos de PENELOPE (los de fase gaseosa): "
-                                 "en sólidos y líquidos sale un 10 % más baja que la de ICRU")
-        self.rb_i_val = QRadioButton("otra:")
+        of.addRow("Density:", dens_row)
+        self.rb_i_argus = QRadioButton("ARGUS rule")
+        self.rb_i_argus.setToolTip("Solids and liquids: Bragg additivity with the condensed-phase atomic values of "
+                                   "ICRU 37, scaled so that liquid water gives 78 eV (ICRU 90); gases and elements: "
+                                   "the value calculated by PENELOPE. The same rule as for the tissues of a CT.")
+        self.rb_i_pen = QRadioButton("calculated by PENELOPE")
+        self.rb_i_pen.setToolTip("Bragg rule with the PENELOPE values of the elements (those of the gas phase): "
+                                 "for solids and liquids it is about 10% lower than the ICRU value")
+        self.rb_i_val = QRadioButton("other:")
         self.i_value = QLineEdit()
-        self.i_value.setPlaceholderText("p. ej. 74")
+        self.i_value.setPlaceholderText("e.g. 74")
         self.i_value.setMaximumWidth(80)
-        self.i_value.setToolTip("Energía media de excitación en eV (p. ej. la de ICRU 37 o ICRU 90 de este material)")
+        self.i_value.setToolTip("Mean excitation energy in eV (e.g. the ICRU 37 or ICRU 90 value of this material)")
         g = QButtonGroup(self)
         for b in (self.rb_i_argus, self.rb_i_pen, self.rb_i_val):
             g.addButton(b)
@@ -310,7 +309,7 @@ class CompositionEditor(QWidget):
         i_row = _radio_row(self.rb_i_argus, self.rb_i_pen, self.rb_i_val)
         i_row.layout().insertWidget(3, self.i_value)
         i_row.layout().insertWidget(4, QLabel("eV"))
-        of.addRow("Energía media de excitación:", i_row)
+        of.addRow("Mean excitation energy:", i_row)
         self.state = QLabel()
         self.state.setWordWrap(True)
         self.state.setTextFormat(Qt.TextFormat.RichText)
@@ -358,19 +357,19 @@ class CompositionEditor(QWidget):
         """(composición, por qué no vale) de lo que hay escrito."""
         text = self.formula.text().strip()
         if not text:
-            return None, "escriba la fórmula química o los elementos con su cantidad"
+            return None, "enter the chemical formula or the elements with their amounts"
         try:
             elements, _kind = cp.parse_elements(text)
         except ValueError as exc:
             return None, str(exc)
         rho = _number(self.density.text())
         if rho is None:
-            return None, "falta la densidad" if not self.density.text().strip() else "la densidad no es un número"
+            return None, "the density is missing" if not self.density.text().strip() else "the density is not a number"
         by = cp.BY_MASS if self.rb_mass.isChecked() else cp.BY_ATOMS
         if self.rb_i_val.isChecked():
             i_mode, i_value = cp.I_VALUE, _number(self.i_value.text())
             if i_value is None:
-                return None, "falta la energía media de excitación (o elija otra opción)"
+                return None, "the mean excitation energy is missing (or choose another option)"
         else:
             i_mode, i_value = (cp.I_PENELOPE if self.rb_i_pen.isChecked() else cp.I_ARGUS), None
         comp = cp.Composition([(int(z), float(v)) for z, v in elements], by, float(rho), i_mode, i_value)
@@ -421,7 +420,7 @@ class CompositionEditor(QWidget):
         mass = comp.mass_fractions() if comp is not None else {}
         for i, (z, _v) in enumerate(rows):
             vals = [cp.symbol(z), str(z), fmt_num(atoms[z], 6) if z in atoms else "",
-                    f"{100 * mass[z]:.4f}".replace(".", ",") if z in mass else ""]
+                    f"{100 * mass[z]:.4f}" if z in mass else ""]
             for k, v in enumerate(vals):
                 it = QTableWidgetItem(v)
                 it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -450,11 +449,11 @@ class CompositionEditor(QWidget):
         if probe is not None:
             argus = cp.Composition(probe.elements, probe.by, probe.density).excitation()[0]
             pen = cp.Composition(probe.elements, probe.by, probe.density, cp.I_PENELOPE).excitation()[0]
-            self.rb_i_argus.setText(f"regla de ARGUS ({argus:.1f} eV)".replace(".", ","))
-            self.rb_i_pen.setText(f"la que calcula PENELOPE ({pen:.1f} eV)".replace(".", ","))
+            self.rb_i_argus.setText(f"ARGUS rule ({argus:.1f} eV)")
+            self.rb_i_pen.setText(f"calculated by PENELOPE ({pen:.1f} eV)")
         else:
-            self.rb_i_argus.setText("regla de ARGUS")
-            self.rb_i_pen.setText("la que calcula PENELOPE")
+            self.rb_i_argus.setText("ARGUS rule")
+            self.rb_i_pen.setText("calculated by PENELOPE")
         notes = []
         if err:
             notes.append(_span("✖ " + html.escape(err[:1].upper() + err[1:]) + ".", BAD_COLOR))
@@ -462,16 +461,16 @@ class CompositionEditor(QWidget):
             notes.append(_span(html.escape(f"✔ {comp.summary()}."), OK_COLOR))
             total = comp.mass_sum()
             if total is not None and "%" not in text and abs(total - 1.0) > 0.01:
-                notes.append(_span(html.escape(f"Las fracciones en masa suman {fmt_num(total, 6)}: penhmat las "
-                                               "normaliza."), WARN_COLOR))
+                notes.append(_span(html.escape(f"The mass fractions add up to {fmt_num(total, 6)}: penhmat "
+                                               "normalizes them."), WARN_COLOR))
             _i, _yes, why = comp.excitation()
             if comp.i_mode == cp.I_ARGUS and "gas" in why:
-                notes.append(html.escape("Menos de 0,02 g/cm³: es un gas y la regla de ARGUS usa la que calcula "
-                                         "PENELOPE (la de fase gaseosa)."))
+                notes.append(html.escape("Below 0.02 g/cm³ it is a gas: the ARGUS rule uses the value calculated "
+                                         "by PENELOPE (that of the gas phase)."))
             n_iso = len(comp.isotopes())
             if n_iso > MNIS:
-                notes.append(_span(html.escape(f"Con protones o alfas, este material tiene {n_iso} isótopos con datos "
-                                               f"ENDF y penhmain admite {MNIS} entre todos los materiales."),
+                notes.append(_span(html.escape(f"With protons or alphas, this material has {n_iso} isotopes with "
+                                               f"ENDF data and penhmain accepts {MNIS} among all the materials."),
                                    WARN_COLOR))
         self.state.setText("<br>".join(notes))
         return err

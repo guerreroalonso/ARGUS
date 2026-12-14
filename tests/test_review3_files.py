@@ -125,7 +125,7 @@ def test_closing_asks_once_for_the_geometry_and_the_in_that_follows_it(qtbot, wi
     w._answers["questions"] = list(answers)
     assert w.maybe_save()
     q = _asked(w)
-    assert len(q) == 1 and "los dos" in q[0]
+    assert len(q) == 1 and "Save both?" in q[0]
     saved = answers[0] == SB.Save
     new = _bytes(stack_dir, "3discs.geo", "stack.in")
     assert [a != b for a, b in zip(old, new)] == [saved, saved]
@@ -170,7 +170,7 @@ def test_the_pair_question_has_its_own_spanish_buttons(qtbot, window, stack_dir,
             return
         texts = [b.text() for b in box.buttons()]
         tries["n"] += 1
-        if "Guardar los dos" in texts or tries["n"] > 20:  # sin esos textos (el fallo) también se contesta
+        if "Save both" in texts or tries["n"] > 20:  # sin esos textos (el fallo) también se contesta
             boxes.append(texts)
             tries["n"] = 0
             box.button(SB.Discard).click()
@@ -183,7 +183,7 @@ def test_the_pair_question_has_its_own_spanish_buttons(qtbot, window, stack_dir,
     finally:
         timer.stop()
         monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: SB.Discard)  # al cerrar la ventana
-    assert len(boxes) == 1 and {"Guardar los dos", "No guardar ninguno"} <= set(boxes[0])
+    assert len(boxes) == 1 and {"Save both", "Save neither"} <= set(boxes[0])
 
 
 def test_save_input_as_also_saves_the_geometry_it_follows(qtbot, window, stack_dir, monkeypatch):
@@ -199,7 +199,7 @@ def test_save_input_as_also_saves_the_geometry_it_follows(qtbot, window, stack_d
     w._answers["questions"] = [SB.Save, SB.Cancel]  # los dos, pero no con el original roto
     assert not w.save_input_as()
     q = _asked(w)[-1]
-    assert "stack.in" in q and "DSMAX" in q and "otros cuerpos" in q
+    assert "stack.in" in q and "DSMAX" in q and "other bodies" in q
     assert _bytes(stack_dir, "3discs.geo", "stack.in") == old and not target.exists()
     w._answers["questions"] = [SB.Save, SB.Save]  # «Guardar de todos modos»
     assert w.save_input_as()
@@ -261,7 +261,7 @@ def test_save_as_that_geomfn_cannot_follow_waits_for_the_pair(qtbot, window, sta
     for target in (stack_dir / "tres-discos-version2.geo", other / "3discs.geo"):
         monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, t=target, **k: (str(t), ""))
         assert not w.save_geometry_as() and not target.exists()
-        assert "Guarde antes los dos" in _asked(w, "warning")[-1]
+        assert "Save both first" in _asked(w, "warning")[-1]
     # Con un nombre que GEOMFN sigue, sí; al cerrar, solo se pregunta por el .in (los dos casan de las dos maneras).
     new = stack_dir / "tres.geo"
     monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: (str(new), ""))
@@ -269,7 +269,7 @@ def test_save_as_that_geomfn_cannot_follow_waits_for_the_pair(qtbot, window, sta
     w._msgs.clear()
     w._answers["questions"] = [SB.Discard]
     assert w.maybe_save()
-    assert _asked(w) == ["¿Guardar los cambios en stack.in?"]
+    assert _asked(w) == ["Save the changes to stack.in?"]
     assert _disk_refs(stack_dir) == before  # stack.in, sin guardar, sigue con 3discs.geo (sin cambios)
 
 
@@ -297,7 +297,7 @@ def test_save_all_writes_nothing_if_the_in_is_read_only(qtbot, window, stack_dir
     assert _bytes(stack_dir, "3discs.geo", "stack.in") == old
     assert w.geo_ctrl.dirty and w.input.dirty
     msg = _asked(w, "critical")
-    assert msg and "stack.in" in msg[-1] and "solo lectura" in msg[-1]
+    assert msg and "stack.in" in msg[-1] and "read-only" in msg[-1]
 
 
 def test_a_failed_second_replace_puts_the_first_file_back(qtbot, window, stack_dir, monkeypatch):
@@ -318,7 +318,7 @@ def test_a_failed_second_replace_puts_the_first_file_back(qtbot, window, stack_d
     assert not w.save_all()
     assert _bytes(stack_dir, "3discs.geo", "stack.in") == old
     msg = _asked(w, "critical")[-1]
-    assert "stack.in" in msg and "3discs.geo" in msg and "versión anterior" in msg
+    assert "stack.in" in msg and "3discs.geo" in msg and "previous version" in msg
     assert w.geo_ctrl.dirty and w.input.dirty
     assert not [p for p in stack_dir.iterdir() if p.name.endswith(files.TMP_SUFFIX)]
 
@@ -368,7 +368,7 @@ def test_write_files_puts_back_a_hard_linked_file_left_half_written(tmp_path, mo
     with pytest.raises(files.SaveError) as info:
         files.write_files([(a, b"A1"), (b, b"B1")])
     assert [p.read_bytes() for p in (a, b, tmp_path / "b2.in")] == [b"A0", b"B0", b"B0"]
-    assert "a.geo ya se había guardado" in info.value.strerror and "No ha cambiado ningún fichero" in \
+    assert "a.geo had already been saved" in info.value.strerror and "No file has changed" in \
         info.value.strerror
 
 
@@ -416,7 +416,7 @@ def test_saving_over_an_in_changed_by_another_program_asks(qtbot, window, case_d
     w._answers["questions"] = [SB.Cancel]
     assert not w.save_all()
     q = _asked(w)
-    assert len(q) == 1 and "otro programa" in q[0] and "maniqui.in" in q[0]
+    assert len(q) == 1 and "another program" in q[0] and "maniqui.in" in q[0]
     assert b"NSIMSH 5.E7" in p.read_bytes() and w.input.dirty
     w._answers["questions"] = [SB.Save]  # «Sobrescribir»: la versión del otro programa queda en el .bak
     assert w.save_all()
@@ -462,10 +462,10 @@ def test_coming_back_to_the_window_tells_about_changes_made_by_another_program(q
     w.changeEvent(QEvent(QEvent.Type.ActivationChange))
     w.statusBar().clearMessage()
     w._notice_external_changes()
-    assert "otro programa" not in w.statusBar().currentMessage()
+    assert "another program" not in w.statusBar().currentMessage()
     p.write_bytes(p.read_bytes().replace(b"NSIMSH 1.E6", b"NSIMSH 5.E7"))
     w._notice_external_changes()
-    assert "maniqui.in" in w.statusBar().currentMessage() and "otro programa" in w.statusBar().currentMessage()
+    assert "maniqui.in" in w.statusBar().currentMessage() and "another program" in w.statusBar().currentMessage()
     w.statusBar().clearMessage()
     w._notice_external_changes()  # el mismo cambio se dice una vez
     assert w.statusBar().currentMessage() == ""
@@ -596,7 +596,7 @@ def test_an_in_with_a_reader_error_still_follows_the_geometry(qtbot, window, sta
     # Eliminar un cuerpo que nombra el .in: se avisa de las líneas que se quitarán.
     w._answers["questions"] = [SB.No]
     w.delete_body(w.session.geo.find_body("1").index)
-    assert "El .in lo nombra" in _asked(w)[-1]
+    assert "The .in names it" in _asked(w)[-1]
 
 
 def test_unreadable_body_lines_are_warned_before_renumbering(qtbot, window, stack_dir):
@@ -664,7 +664,7 @@ def test_includes_are_read_from_the_in_folder_like_penhmain(tmp_path):
     d = _subfolder_case(tmp_path / "a", ".")  # penhmain la lee (IRETRN 0)
     s = open_case(d / "case.in").session
     assert s.ok, [x.message for x in s.diagnostics]
-    assert any("INCLUDE" in x.message and "carpeta" in x.message for x in s.diagnostics)
+    assert any("included files" in x.message and "folder" in x.message for x in s.diagnostics)
     d = _subfolder_case(tmp_path / "b", "sub")  # penhmain se para (fin de fichero en pengeom.f)
     s = open_case(d / "case.in").session
     assert not s.ok
@@ -701,7 +701,7 @@ def test_the_simulation_folder_takes_includes_from_the_in_folder(tmp_path):
     d = _subfolder_case(tmp_path, "sub")  # solo junto a la geometría: penhmain no lo encontraría
     plan = plan_folder(d / "case.in", parse_in_file(d / "case.in"), tmp_path / "destino")
     items = {i.name: i for i in plan.items}
-    assert items["part.geo"].status == "missing" and "carpeta del .in" in items["part.geo"].note
+    assert items["part.geo"].status == "missing" and "folder of the .in" in items["part.geo"].note
     d = _subfolder_case(tmp_path / "otra", ".")
     plan = plan_folder(d / "case.in", parse_in_file(d / "case.in"), tmp_path / "destino2")
     assert {i.name: i for i in plan.items}["part.geo"].source == d / "part.geo"
@@ -750,7 +750,7 @@ def test_ctrl_s_after_undoing_the_geomfn_that_followed_save_as_asks(qtbot, windo
     w._msgs.clear()
     w._answers["questions"] = [SB.Cancel]
     assert not w.save_all()
-    assert len(_asked(w)) == 1 and "3discs.geo" in _asked(w)[0] and "otros cuerpos" in _asked(w)[0]
+    assert len(_asked(w)) == 1 and "3discs.geo" in _asked(w)[0] and "other bodies" in _asked(w)[0]
     assert _disk_refs(stack_dir) == before
     w._answers["questions"] = [SB.Save]  # «Guardar de todos modos»: es su decisión
     assert w.save_all() and not w.input.dirty

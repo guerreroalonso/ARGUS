@@ -93,7 +93,7 @@ class InputController(QObject):
 
     @property
     def name(self) -> str:
-        return self.path.name if self.path is not None else "sin título.in"
+        return self.path.name if self.path is not None else "untitled.in"
 
     @property
     def folder(self) -> Path | None:
@@ -164,7 +164,7 @@ class InputController(QObject):
 
     def encoded(self) -> tuple[bytes, str]:
         """Lo que se escribiría (Latin-1) y los caracteres que no caben y se escribirían como «?»."""
-        self.commit_live("Editar la fuente")
+        self.commit_live("Edit the source")
         text, bad = latin1_text(write_in_text(self.doc))
         return text.encode("latin-1", errors="replace"), bad
 
@@ -176,7 +176,7 @@ class InputController(QObject):
         """
         target = Path(path) if path is not None else self.path
         if target is None:
-            raise ValueError("El fichero de entrada no tiene nombre")
+            raise ValueError("The input file has no name")
         if not force and self.path is not None and path_key(target) == path_key(self.path) and self.changed_on_disk():
             raise FileChangedError(target)
         data, bad = self.encoded()

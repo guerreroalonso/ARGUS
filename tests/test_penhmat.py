@@ -70,15 +70,16 @@ def _write(path: Path, data: bytes, executable=True) -> Path:
     (_macho(), "macos", "arm64"), (_macho(0x01000007), "macos", "x86-64"),
     (_fat(0x01000007, 0x0100000C), "macos", "universal (x86-64, arm64)"),
     (b"#!/bin/sh\necho hola\n", "script", ""),
-])
+], ids=["pe-x86-64", "pe-arm64", "pe-x86", "elf-x86-64", "elf-arm64", "elf-ppc64", "macho-arm64", "macho-x86-64",
+        "macho-universal", "script"])  # (0.22.1: without names, Windows refuses the 8 kB of the third one)
 def test_executables_are_recognised_by_their_content(tmp_path, data, system, arch):
     info = pg.exe_info(_write(tmp_path / "prog.x", data))
     assert (info.system, info.arch) == (system, arch)
 
 
 def test_what_is_not_an_executable(tmp_path):
-    assert pg.exe_info(tmp_path / "nada").problem == "no existe"
-    assert pg.exe_info(tmp_path).problem == "es una carpeta"
+    assert pg.exe_info(tmp_path / "nada").problem == "it does not exist"
+    assert pg.exe_info(tmp_path).problem == "it is a folder"
     assert pg.exe_info(_write(tmp_path / "t.txt", b"hola\n")).system is None
     java = b"\xca\xfe\xba\xbe" + struct.pack(">I", 52) + bytes(16)  # un .class de Java empieza igual
     assert pg.exe_info(_write(tmp_path / "A.class", java)).system is None
@@ -89,13 +90,13 @@ def test_how_each_executable_runs_on_each_system(tmp_path):
     win = pg.exe_info(_write(tmp_path / "penhmat.exe", _pe()))
     mac = pg.exe_info(_write(tmp_path / "penhmat_mac", _macho(0x01000007)))
     ok = lambda: pg.WslStatus(True, "Ubuntu 24.04")  # noqa: E731
-    no = lambda: pg.WslStatus(False, "WSL (el Linux de Windows) no está instalado")  # noqa: E731
+    no = lambda: pg.WslStatus(False, "WSL (Windows Subsystem for Linux) is not installed")  # noqa: E731
     assert pg.launch_for(lin, host="linux", arch="x86-64").how == "native"
     assert pg.launch_for(win, host="windows", arch="x86-64").how == "native"
     assert pg.launch_for(lin, host="windows", arch="x86-64", wsl=ok) == pg.Launch(
-        "wsl", "ejecutable de Linux (x86-64): se ejecuta con WSL (Ubuntu 24.04)")
+        "wsl", "Linux executable (x86-64): runs with WSL (Ubuntu 24.04)")
     none = pg.launch_for(lin, host="windows", arch="x86-64", wsl=no)
-    assert not none.ok and "wsl --install" in none.note and "no está instalado" in none.note
+    assert not none.ok and "wsl --install" in none.note and "is not installed" in none.note
     assert not pg.launch_for(win, host="linux", arch="x86-64").ok
     assert "macOS" in pg.launch_for(lin, host="macos", arch="arm64").note
     assert pg.launch_for(mac, host="macos", arch="arm64").ok  # Rosetta 2
@@ -129,11 +130,11 @@ def test_output_of_wsl_and_of_programs_is_decoded():
 def test_how_to_launch_penhmain(tmp_path):
     lin = pg.exe_info(_write(tmp_path / "penhmain.x", _elf()))
     win = pg.exe_info(_write(tmp_path / "penhmain.exe", _pe()))
-    assert pg.run_hint(win, "caso.in", host="windows") == ("en cmd: «penhmain < caso.in»; en PowerShell: «cmd /c "
-                                                           "\"penhmain < caso.in\"»")
+    assert pg.run_hint(win, "caso.in", host="windows") == ("in cmd: “penhmain < caso.in”; in PowerShell: “cmd /c "
+                                                           "\"penhmain < caso.in\"”")
     hint = pg.run_hint(lin, "caso.in", r"C:\Users\Rafa\caso_sim", host="windows")
     assert "WSL" in hint and 'cd "/mnt/c/Users/Rafa/caso_sim" && ./penhmain.x < caso.in' in hint
-    assert pg.run_hint(lin, "caso.in", host="linux") == "en un terminal: «./penhmain.x < caso.in»"
+    assert pg.run_hint(lin, "caso.in", host="linux") == "in a terminal: “./penhmain.x < caso.in”"
 
 
 def _penhan_tree(root: Path) -> Path:
@@ -246,9 +247,9 @@ def test_what_can_be_generated(fake):
     assert list(jobs) == ["agua.mat", "raro.mat", "sub/otro.mat"]  # agua.mat, una vez aunque salga dos veces
     assert jobs["agua.mat"].possible and "278" in jobs["agua.mat"].what
     assert jobs["agua.mat"].answers("x.mat") == "2\n278\n2\nx.mat\n\n"
-    assert not jobs["raro.mat"].possible and "no sabe de qué está hecho" in jobs["raro.mat"].reason
+    assert not jobs["raro.mat"].possible and "does not know what it is made of" in jobs["raro.mat"].reason
     assert jobs["raro.mat"].unknown and not jobs["sub/otro.mat"].unknown  # (0.16.0: «Asignar materiales…»)
-    assert not jobs["sub/otro.mat"].possible and "carpeta" in jobs["sub/otro.mat"].reason
+    assert not jobs["sub/otro.mat"].possible and "folder" in jobs["sub/otro.mat"].reason
     (case / "agua.mat").write_text("ya está\n")
     assert [j.fname for j in mg.plan_materials(doc, None, case, db).mats] == ["raro.mat", "sub/otro.mat"]
 
@@ -293,13 +294,13 @@ def test_generate_puts_the_mat_and_its_endf_beside_the_in(fake):
     assert not [p.name for p in db.iterdir() if p.name.startswith(mg.TEMP_PREFIX)]
     answers = (db / "fake-answers.txt").read_text().split("|")
     assert answers[:3] == ["2", "278", "2"] and answers[3].startswith(mg.TEMP_PREFIX)  # sin ruta: vale en WSL
-    assert mg.summary(plan)[:2] == ["Generado con penhmat: agua.mat.", "Copiados 2 ficheros ENDF."]
+    assert mg.summary(plan)[:2] == ["Generated with penhmat: agua.mat.", "Copied 2 ENDF files."]
 
 
 @POSIX
 @pytest.mark.parametrize("mode, text", [("iretrn", "declared twice. (IRETRN 1101)"),
-                                        ("crash", "End of file"), ("nofile", "no ha escrito el .mat"),
-                                        ("garbage", "no es un fichero de material")])
+                                        ("crash", "End of file"), ("nofile", "did not write the .mat"),
+                                        ("garbage", "is not a PENELOPE material data file")])
 def test_what_goes_wrong_in_penhmat_is_told(fake, mode, text):
     db, exe, case, doc = fake
     _mode(db, mode)
@@ -348,9 +349,9 @@ def test_endf_without_penhmat(fake):
     mg.copy_endf_files(plan)
     assert {e.name: e.status for e in plan.endf} == {"pO16_ICRU63.endf": "done", "pO17_TENDL.endf": "done",
                                                       "pO18_TENDL.endf": "missing"}
-    assert any("pO18_TENDL.endf" in line and "no está en la carpeta de los ENDF" in line for line in mg.summary(plan))
+    assert any("pO18_TENDL.endf" in line and "not in the ENDF folder" in line for line in mg.summary(plan))
     assert mg.plan_endf(parse_in_text(IN.replace("SKPAR  4", "SKPAR  1")), case, db) == []
-    assert "Programas de penhan" in mg.plan_endf(doc, tmp_path_like(case), None)[0].message
+    assert "penhan programs" in mg.plan_endf(doc, tmp_path_like(case), None)[0].message
 
 
 def tmp_path_like(case: Path) -> Path:

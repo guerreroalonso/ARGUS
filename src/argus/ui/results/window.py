@@ -21,11 +21,11 @@ import html
 import os
 import queue
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QObject, Qt, QTimer, Signal
+from PySide6.QtCore import QObject, QSignalBlocker, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
@@ -37,10 +37,13 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QSplitter,
     QStackedWidget,
+    QTabBar,
     QTabWidget,
     QToolBar,
     QTreeWidget,
     QTreeWidgetItem,
+    QVBoxLayout,
+    QWidget,
 )
 
 from ...results.case import CaseGeometry, is_current, load_case_geometry
@@ -63,23 +66,24 @@ from .panels import ComparePanel, MetricsPanel, UnitsPanel
 from .shower_view import CASCADE_KEY, CascadeData
 from .spectro_panel import SpectroPanel
 from .summary_view import SummaryView, TextView
+from .terminal_view import TERMINAL_KEY, TERMINAL_TIP, TERMINAL_TITLE, TerminalView, has_terminal
 
 POLL_MS = 2000
 ROLE = Qt.ItemDataRole.UserRole
 
 # Resultados que calcula ARGUS (clave, nombre, familia, resultado de penhmain del que salen).
-DERIVED = [("dvh-bodies", "Histogramas dosis-volumen por cuerpo", "dosis", "3d-dose-map"),
-           ("dvh-tissues", "Histogramas dosis-volumen por tejido", "tac", "ct-3d-dose")]
+DERIVED = [("dvh-bodies", "Dose-volume histograms by body", "dosis", "3d-dose-map"),
+           ("dvh-tissues", "Dose-volume histograms by tissue", "tac", "ct-3d-dose")]
 DERIVED_KEYS = {d[0] for d in DERIVED}
 CAMPAIGN_KEY = "campaign-metrics"
 GRID_KINDS = {"3d-dose-map", "2d-dose-map", "radial-dose", "ct-3d-dose", "angle", "p3d-map", "p3d-map-cyl",
               "p3d-sphere"}
 DERIVED_TITLES = {d[0]: d[1] for d in DERIVED}
 DERIVED_TIPS = {
-    "dvh-bodies": "Calculado por ARGUS con el mapa 3D de dosis y la geometría: cada vóxel se reparte entre los "
-                  "cuerpos que corta.",
-    "dvh-tissues": "Calculado por ARGUS con la dosis de los vóxeles del TAC y sus materiales (los tejidos partidos "
-                   "por densidad, juntos).",
+    "dvh-bodies": "Computed by ARGUS from the 3D dose map and the geometry: each voxel is shared among the "
+                  "bodies it intersects.",
+    "dvh-tissues": "Computed by ARGUS from the dose in the CT voxels and their materials (tissues split by "
+                   "density are merged).",
 }
 
 
@@ -89,6 +93,38 @@ class Dataset:
     folder: ResultsFolder
     label: str
     primary: bool = False
+
+
+@dataclass
+class SimTab:
+    """A simulation (a folder) open in a tab of the window, while another one is shown (0.20.0, ADR-029): its
+    folders (the main one and those added to compare), what was chosen in its tree and what was open in it."""
+
+    datasets: list = field(default_factory=list)
+    current: object = None  # Ref
+    compare_checked: set = field(default_factory=set)
+    measured: list = field(default_factory=list)
+    expansion: dict = field(default_factory=dict)
+
+    @property
+    def primary(self):
+        return next((d for d in self.datasets if d.primary), self.datasets[0] if self.datasets else None)
+
+
+EMPTY_SIM_TAB = "No simulation"
+
+
+def _same_input(folder: ResultsFolder, input_path: str | Path) -> bool:
+    """Whether the folder was opened with that .in (the one asked for, or the one it found by itself)."""
+    from ..case_tabs import same_file
+
+    chosen = folder.forced_input or (folder.input.path if folder.input is not None else None)
+    return same_file(chosen, input_path)
+
+
+def _folder_input(f: ResultsFolder):
+    """El .in leído de una carpeta o, si no tiene, el de la primera de sus ejecuciones que lo tenga."""
+    return f.input if f.input is not None else next((r.input for r in f.leaves() if r.input is not None), None)
 
 
 @dataclass(frozen=True)
@@ -168,10 +204,15 @@ class ResultsWindow(QMainWindow):
     showOnGeometry = Signal(object)  # DoseOverlay (o None) para superponer en los cortes de la ventana principal
     showTracksOnGeometry = Signal(object)  # lista de Tracks (o None) para dibujar sobre la geometría
 
-    def __init__(self, parent=None, settings=None):
+    def __init__(self, parent=None, settings=None, runs=None):
         super().__init__(parent)
-        self.setWindowTitle("ARGUS · Resultados")
+        self.setWindowTitle("ARGUS · Results")
         self.settings = settings or app_settings()
+        if runs is None:
+            from ..runs import RunManager
+
+            runs = RunManager(self.settings, self)
+        self.runs = runs  # the runs of penhmain launched from ARGUS (the Terminal)
         self.store = ResultsStore()
         self.datasets: list[Dataset] = []
         self.measured: list[Overlay] = []
@@ -201,32 +242,35 @@ class ResultsWindow(QMainWindow):
         self.timer.setInterval(POLL_MS)
         self.timer.timeout.connect(self.poll)
         self.timer.start()
+        self.runs.ticked.connect(self._tick)
+        self.runs.changed.connect(self._update_state)  # (it has ended, or has been stopped: at once)
+        self.runs.changed.connect(self._update_sim_tabs)
         fit_to_screen(self, 1400, 860)
 
     # -- construcción ---------------------------------------------------------------------
     def _build(self) -> None:
-        tb = QToolBar("Resultados")
+        tb = QToolBar("Results")
         tb.setMovable(False)
         self.addToolBar(tb)
-        self.act_open = QAction("Abrir carpeta…", self)
+        self.act_open = QAction("Open folder…", self)
         self.act_open.setShortcut(QKeySequence.StandardKey.Open)
         self.act_open.triggered.connect(self.open_folder_dialog)
-        self.act_add = QAction("Añadir carpeta para comparar…", self)
+        self.act_add = QAction("Add folder to compare…", self)
         self.act_add.triggered.connect(self.add_folder_dialog)
-        self.act_refresh = QAction("Actualizar", self)
+        self.act_refresh = QAction("Refresh", self)
         self.act_refresh.setShortcut(QKeySequence("F5"))
         self.act_refresh.triggered.connect(lambda: self.poll(force=True))
-        self.act_follow = QAction("Seguir la simulación", self, checkable=True)
+        self.act_follow = QAction("Follow the simulation", self, checkable=True)
         self.act_follow.setChecked(True)
-        self.act_follow.setToolTip("Volver a leer los resultados cuando penhmain los escribe (cada DUMPP segundos)")
+        self.act_follow.setToolTip("Read the results again when penhmain writes them (every DUMPP seconds)")
         self.act_follow.toggled.connect(lambda on: self.timer.start() if on else self.timer.stop())
-        self.act_fig = QAction("Exportar figura…", self)
+        self.act_fig = QAction("Export figure…", self)
         self.act_fig.triggered.connect(self.export_figure)
-        self.act_csv = QAction("Exportar datos (CSV)…", self)
+        self.act_csv = QAction("Export data (CSV)…", self)
         self.act_csv.triggered.connect(self.export_csv)
-        self.act_geo = QAction("Ver sobre la geometría", self, checkable=True)
-        self.act_geo.setToolTip("Superponer este mapa (con isolíneas) en los cortes 2D de la ventana principal, o "
-                                "dibujar las trayectorias sobre la geometría en 2D y en 3D")
+        self.act_geo = QAction("View on the geometry", self, checkable=True)
+        self.act_geo.setToolTip("Overlay this map (with isolines) on the 2D slices of the main window, or draw "
+                                "the particle tracks on the geometry in 2D and 3D")
         self.act_geo.toggled.connect(self._toggle_geometry)
         for a in (self.act_open, self.act_add, None, self.act_refresh, self.act_follow, None, self.act_fig,
                   self.act_csv, None, self.act_geo):
@@ -234,6 +278,17 @@ class ResultsWindow(QMainWindow):
                 tb.addSeparator()
             else:
                 tb.addAction(a)
+        # The tabs of the simulations (0.20.0), with the keys of the main window.
+        self.act_close_tab = QAction("Close tab", self)
+        self.act_close_tab.setShortcut(QKeySequence("Ctrl+W"))
+        self.act_close_tab.triggered.connect(lambda: self.close_sim_tab())
+        self.act_next_tab = QAction("Next tab", self)
+        self.act_next_tab.setShortcuts([QKeySequence("Ctrl+Tab"), QKeySequence("Ctrl+PgDown")])
+        self.act_next_tab.triggered.connect(lambda: self.next_sim_tab(1))
+        self.act_prev_tab = QAction("Previous tab", self)
+        self.act_prev_tab.setShortcuts([QKeySequence("Ctrl+Shift+Tab"), QKeySequence("Ctrl+PgUp")])
+        self.act_prev_tab.triggered.connect(lambda: self.next_sim_tab(-1))
+        self.addActions([self.act_close_tab, self.act_next_tab, self.act_prev_tab])
         split = QSplitter(Qt.Orientation.Horizontal)
         self.tree = QTreeWidget()
         self.tree.setHeaderHidden(True)
@@ -241,14 +296,16 @@ class ResultsWindow(QMainWindow):
         self.tree.currentItemChanged.connect(self._on_tree)
         split.addWidget(self.tree)
         self.views = QStackedWidget()
-        self.empty = QLabel("Abra la carpeta donde ha simulado con penhmain (Resultados → Abrir carpeta…).")
+        self.empty = QLabel("Open the folder where you ran penhmain (“Open folder…”).")
         self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.empty.setWordWrap(True)
         self.curves_view = CurvesView()
         self.map_view = MapView()
         self.summary_view = SummaryView()
         self.text_view = TextView()
-        for w in (self.empty, self.curves_view, self.map_view, self.summary_view, self.text_view):
+        self.terminal_view = TerminalView(self.runs)
+        for w in (self.empty, self.curves_view, self.map_view, self.summary_view, self.text_view,
+                  self.terminal_view):
             self.views.addWidget(w)
         split.addWidget(self.views)
         self.side = QTabWidget()
@@ -256,10 +313,10 @@ class ResultsWindow(QMainWindow):
         self.metrics = MetricsPanel()
         self.compare = ComparePanel()
         self.spectro = SpectroPanel(settings=self.settings)
-        self.side.addTab(self.metrics, "Medidas")
-        self.side.addTab(self.compare, "Comparar")
-        self.side.addTab(self.spectro, "Espectro")
-        self.side.addTab(self.units, "Unidades")
+        self.side.addTab(self.metrics, "Measurements")
+        self.side.addTab(self.compare, "Compare")
+        self.side.addTab(self.spectro, "Spectrum")
+        self.side.addTab(self.units, "Units")
         self.side.setMinimumWidth(340)
         self.side.setUsesScrollButtons(False)
         split.addWidget(self.side)
@@ -267,7 +324,27 @@ class ResultsWindow(QMainWindow):
         split.setStretchFactor(1, 1)
         split.setStretchFactor(2, 0)
         split.setSizes([270, 800, 360])
-        self.setCentralWidget(split)
+        # 0.20.0: a tab for each simulation (folder), above; each one keeps what was chosen in it.
+        self.tabs: list[SimTab] = [SimTab()]
+        self.tab_index = 0
+        self.sim_bar = QTabBar()
+        self.sim_bar.setDocumentMode(True)
+        self.sim_bar.setTabsClosable(True)
+        self.sim_bar.setMovable(True)
+        self.sim_bar.setExpanding(False)
+        self.sim_bar.setUsesScrollButtons(True)
+        self.sim_bar.setElideMode(Qt.TextElideMode.ElideMiddle)
+        self.sim_bar.addTab(EMPTY_SIM_TAB)
+        self.sim_bar.currentChanged.connect(self._on_sim_tab)
+        self.sim_bar.tabCloseRequested.connect(self.close_sim_tab)
+        self.sim_bar.tabMoved.connect(self._on_sim_moved)
+        holder = QWidget()
+        hl = QVBoxLayout(holder)
+        hl.setContentsMargins(0, 0, 0, 0)
+        hl.setSpacing(0)
+        hl.addWidget(self.sim_bar)
+        hl.addWidget(split, 1)
+        self.setCentralWidget(holder)
         self.units.changed.connect(self._on_units)
         self.curves_view.activeCurveChanged.connect(self._on_active_curve)
         self.map_view.profileChanged.connect(self._on_profile)
@@ -294,9 +371,182 @@ class ResultsWindow(QMainWindow):
         self._next_key += 1
         return f"d{self._next_key}"
 
+    # -- the tabs of the simulations (0.20.0) --------------------------------------------------------------------
+    def tab_of(self, path: str | Path) -> int | None:
+        """The tab whose main folder is ``path``."""
+        key = os.path.normcase(os.path.abspath(path))
+        for i, t in enumerate(self.tabs):
+            ds = (self.primary() if i == self.tab_index else t.primary)
+            if ds is not None and os.path.normcase(os.path.abspath(ds.folder.path)) == key:
+                return i
+        return None
+
+    def _store_tab(self) -> None:
+        t = self.tabs[self.tab_index]
+        t.datasets, t.current = self.datasets, self.current
+        t.compare_checked, t.measured = self._compare_checked, self.measured
+        t.expansion = self._expansion()
+
+    def _load_tab(self, t: SimTab) -> None:
+        self.datasets = t.datasets
+        self._compare_checked = t.compare_checked
+        self.measured = t.measured
+        self._token += 1  # what was being read for the other tab is no longer shown
+        self.loaded_token = self._token
+        self._end_busy()
+        self.current = None
+        self.current_data = None
+        self.shown_ref = None
+        self._retry_ref = None
+        if self.act_geo.isChecked():
+            self.act_geo.setChecked(False)  # (what was on the geometry was of the other simulation)
+        for ds in self.datasets:  # (it was not followed while another tab was shown)
+            ds.folder.scan()
+            self._signatures[ds.key] = ds.folder.signature()
+        want = t.current
+        primary = self.primary()
+        with QSignalBlocker(self.tree):
+            self.tree.clear()  # (the tree of the other tab: nothing of it is kept)
+        self._rebuild_tree(select=primary if want is None else None)
+        self._restore_expansion(t.expansion)
+        item = self._find_item(want) if want is not None else None
+        if item is not None:
+            self.tree.setCurrentItem(item)
+            if self.current != want:
+                self.select(want)
+        elif want is not None and primary is not None:
+            self._rebuild_tree(select=primary)
+        if not self.datasets:
+            self._show_empty()
+        self._refresh_compare()
+        self._update_state()
+        self._update_sim_tabs()
+
+    def _on_sim_tab(self, index: int) -> None:
+        if index == self.tab_index or not (0 <= index < len(self.tabs)):
+            return
+        self._store_tab()
+        self.tab_index = index
+        self._load_tab(self.tabs[index])
+
+    def show_sim_tab(self, index: int) -> None:
+        if index != self.tab_index:
+            self.sim_bar.setCurrentIndex(index)
+
+    def new_sim_tab(self) -> None:
+        """An empty tab, shown (the simulation shown stays in its tab)."""
+        self._store_tab()
+        self.tabs.append(SimTab())
+        with QSignalBlocker(self.sim_bar):
+            self.sim_bar.addTab(EMPTY_SIM_TAB)
+            self.sim_bar.setCurrentIndex(len(self.tabs) - 1)
+        self.tab_index = len(self.tabs) - 1
+        self._load_tab(self.tabs[-1])
+
+    def close_sim_tab(self, index: int | None = None) -> None:
+        """Closes a tab (what it shows; penhmain, if it runs there, goes on)."""
+        index = self.tab_index if index is None else index
+        if not (0 <= index < len(self.tabs)):
+            return
+        if index == self.tab_index:
+            self._store_tab()
+        for d in self.tabs[index].datasets:
+            self._forget(d.key)
+        if len(self.tabs) == 1:
+            self.tabs[0] = SimTab()
+            self._load_tab(self.tabs[0])
+            return
+        del self.tabs[index]
+        with QSignalBlocker(self.sim_bar):
+            self.sim_bar.removeTab(index)
+        if index == self.tab_index:
+            self.tab_index = min(index, len(self.tabs) - 1)
+            with QSignalBlocker(self.sim_bar):
+                self.sim_bar.setCurrentIndex(self.tab_index)
+            self._load_tab(self.tabs[self.tab_index])
+        else:
+            if index < self.tab_index:
+                self.tab_index -= 1
+            self._update_sim_tabs()
+
+    def _on_sim_moved(self, frm: int, to: int) -> None:
+        self.tabs.insert(to, self.tabs.pop(frm))
+        self.tab_index = self.sim_bar.currentIndex()
+
+    def next_sim_tab(self, step: int = 1) -> None:
+        if len(self.tabs) > 1:
+            self.show_sim_tab((self.tab_index + step) % len(self.tabs))
+
+    def _update_sim_tabs(self) -> None:
+        """The name of each tab (its folder), with «●» if penhmain runs there."""
+        for i, t in enumerate(self.tabs):
+            ds = self.primary() if i == self.tab_index else t.primary
+            text = ds.label if ds is not None else EMPTY_SIM_TAB
+            tip = str(ds.folder.path) if ds is not None else ""
+            if ds is not None:
+                leaves = ds.folder.leaves() if i == self.tab_index else [ds.folder]
+                running = [e for e in (self.runs.find(leaf.path) for leaf in leaves) if e is not None and e.alive()]
+                if not running and ds.folder.runs:
+                    b = self.runs.find_batch(ds.folder.path)
+                    running = [b] if b is not None and b.alive() else []
+                if running:
+                    text = "● " + text
+                    tip += "\npenhmain is running here (its Terminal)"
+            if self.sim_bar.tabText(i) != text:
+                self.sim_bar.setTabText(i, text)
+            self.sim_bar.setTabToolTip(i, tip)
+
+    def session_state(self) -> dict:
+        """The simulations open (their folders, in order), the one shown and whether the window was open."""
+        if self.tabs:
+            self._store_tab()
+        folders = []
+        active = 0
+        for i, t in enumerate(self.tabs):
+            ds = t.primary
+            if ds is None:
+                continue
+            if i == self.tab_index:
+                active = len(folders)
+            folders.append(str(ds.folder.path))
+        return {"tabs": folders, "active": active, "visible": self.isVisible()}
+
+    def restore_session(self, state: dict) -> None:
+        """Opens again the simulations of ``session_state`` (each one in its tab)."""
+        folders = [f for f in state.get("tabs") or [] if os.path.isdir(f)]
+        for f in folders:
+            self.show_folder(f)
+        if folders:
+            i = self.tab_of(folders[min(max(int(state.get("active", 0)), 0), len(folders) - 1)])
+            if i is not None:
+                self.show_sim_tab(i)
+
+    def show_folder(self, path: str | Path, input_path: str | Path | None = None) -> Dataset:
+        """The tab of this simulation as it was left (what was chosen in it stays), read again; if it is not open
+        (or it was opened with another .in), ``open_folder``."""
+        found = self.tab_of(path)
+        if found is not None:
+            self.show_sim_tab(found)
+            ds = self.primary()
+            if ds is not None and found == self.tab_index and (input_path is None or _same_input(ds.folder,
+                                                                                                  input_path)):
+                ds.folder.scan()
+                self._signatures[ds.key] = ds.folder.signature()
+                self._rebuild_tree()
+                self._update_state()
+                self._update_sim_tabs()
+                return ds
+        return self.open_folder(path, input_path)
+
     def open_folder(self, path: str | Path, input_path: str | Path | None = None) -> Dataset:
-        """Abre una carpeta como principal (la que se analiza), en lugar de la que lo era. Las carpetas añadidas
-        para comparar se quedan."""
+        """Abre una carpeta como principal (la que se analiza). Desde 0.20.0, en su pestaña: la que ya la tiene, la
+        que se ve si está vacía o una nueva (las demás simulaciones se quedan en las suyas). Las carpetas añadidas
+        para comparar son de su pestaña."""
+        found = self.tab_of(path)
+        if found is not None:
+            self.show_sim_tab(found)
+        elif self.datasets:
+            self.new_sim_tab()
         folder = ResultsFolder(path, input_path)
         keep = [d for d in self.datasets if not d.primary and d.folder.path != folder.path]
         for d in self.datasets:
@@ -316,6 +566,7 @@ class ResultsWindow(QMainWindow):
         self._rebuild_tree(select=ds)
         self._refresh_compare()
         self._update_state()  # la barra de estado, de la carpeta nueva (aunque no se esté siguiendo)
+        self._update_sim_tabs()
         return ds
 
     def _forget(self, key: str) -> None:
@@ -344,21 +595,21 @@ class ResultsWindow(QMainWindow):
 
     def open_folder_dialog(self) -> None:
         start = str(self.settings.value("resultados/carpeta", "") or "")
-        d = QFileDialog.getExistingDirectory(self, "Carpeta con los resultados de penhmain", start)
+        d = QFileDialog.getExistingDirectory(self, "Folder with the penhmain results", start)
         if d:
             self.settings.setValue("resultados/carpeta", d)
             self.open_folder(d)
 
     def add_folder_dialog(self) -> None:
         start = str(self.settings.value("resultados/carpeta", "") or "")
-        d = QFileDialog.getExistingDirectory(self, "Otra carpeta con resultados para comparar", start)
+        d = QFileDialog.getExistingDirectory(self, "Another folder with results to compare", start)
         if d:
             self.add_folder(d)
 
     def add_measured_dialog(self) -> None:
         start = str(self.settings.value("resultados/medidas", "") or "")
-        path, _ = QFileDialog.getOpenFileName(self, "Datos medidos (texto o CSV)", start,
-                                              "Texto o CSV (*.txt *.csv *.dat *.tsv);;Todos (*)")
+        path, _ = QFileDialog.getOpenFileName(self, "Measured data (text or CSV)", start,
+                                              "Text or CSV files (*.txt *.csv *.dat *.tsv);;All files (*)")
         if path:
             self.settings.setValue("resultados/medidas", str(Path(path).parent))
             self.add_measured(path)
@@ -367,7 +618,7 @@ class ResultsWindow(QMainWindow):
         try:
             table = read_table(path)
         except (OSError, ValueError) as exc:
-            QMessageBox.warning(self, "ARGUS", f"No se pueden leer los datos de {Path(path).name}: {exc}")
+            QMessageBox.warning(self, "ARGUS", f"Cannot read the data of {Path(path).name}: {exc}")
             return None
         if x_scale is None:
             # La unidad de la posición, por el título de su columna (solo esa: «gamma» o «incert. (mm)» de otra
@@ -376,14 +627,14 @@ class ResultsWindow(QMainWindow):
             if x_scale is None:
                 units = {"cm": 1.0, "mm": 0.1, "m": 100.0}
                 unit, ok = QInputDialog.getItem(
-                    self, "ARGUS", f"¿En qué unidad está la posición (primera columna, «{table.columns[0]}») de "
-                    f"{Path(path).name}?", list(units), 0, False)
+                    self, "ARGUS", f"Which unit does the position (first column, “{table.columns[0]}”) of "
+                    f"{Path(path).name} use?", list(units), 0, False)
                 if not ok:
                     return None
                 x_scale = units[unit]
         err_col = 2 if table.data.shape[1] >= 3 else None
         c = measured_curve(path, 0, 1, err_col, x_scale=x_scale, table=table)
-        ov = Overlay(f"medidas: {Path(path).name}", c, measured=True)
+        ov = Overlay(f"measured: {Path(path).name}", c, measured=True)
         self.measured.append(ov)
         self._compare_checked.add(f"m{len(self.measured) - 1}")
         self._refresh_compare()
@@ -425,21 +676,21 @@ class ResultsWindow(QMainWindow):
             self.tree.addTopLevelItem(top)
             f = ds.folder
             if f.is_campaign:
-                comp = QTreeWidgetItem([f"Comparar las {len(f.runs)} variantes"])
-                comp.setToolTip(0, "Cada resultado de todas las variantes a la vez, y una medida frente al parámetro")
+                comp = QTreeWidgetItem([f"Compare the {len(f.runs)} variants"])
+                comp.setToolTip(0, "Each output of all variants at once, and a measurement against the parameter")
                 top.addChild(comp)
                 # Sin los histogramas dosis-volumen que calcula ARGUS: se ven en cada variante (cada una con su
                 # geometría), no todos a la vez; tampoco el del TAC si alguna variante tiene varias ejecuciones.
                 replicas = any(r.combines for r in f.runs)
                 keys = [k for k in self._union_outputs(f, copies=False) if not (replicas and k[0] == "ct-dvh")]
                 t = self._add_outputs(comp, ds, keys, None, combined=True, derived=False)
-                it = QTreeWidgetItem(["Medidas frente al parámetro"])
+                it = QTreeWidgetItem(["Measurements vs. parameter"])
                 it.setData(0, ROLE, Ref(ds.key, CAMPAIGN_KEY, None, True))
-                it.setToolTip(0, "Una medida de cada variante (alcance, energía media, anchura…) frente al parámetro, "
-                                 "con un ajuste")
+                it.setToolTip(0, "A measurement of each variant (range, mean energy, width…) against the parameter, "
+                                 "with a fit")
                 comp.insertChild(1, it)
                 target = target or t
-                var_node = QTreeWidgetItem(["Cada variante"])
+                var_node = QTreeWidgetItem(["Each variant"])
                 top.addChild(var_node)
                 for i, r in enumerate(f.runs):
                     vit = QTreeWidgetItem([r.label or r.path.name])
@@ -450,12 +701,12 @@ class ResultsWindow(QMainWindow):
                     self._add_outputs(vit, ds, outs, i)
                 comp.setExpanded(True)
             elif f.combines:
-                comb = QTreeWidgetItem([f"Todas las ejecuciones combinadas ({len(f.runs)})"])
+                comb = QTreeWidgetItem([f"All runs combined ({len(f.runs)})"])
                 top.addChild(comb)
                 keys = self._union_outputs(f, copies=False)
                 t = self._add_outputs(comb, ds, keys, None, combined=True)
                 target = target or t
-                runs = QTreeWidgetItem(["Cada ejecución"])
+                runs = QTreeWidgetItem(["Each run"])
                 top.addChild(runs)
                 for i, r in enumerate(f.runs):
                     it = QTreeWidgetItem([r.path.name])
@@ -464,8 +715,8 @@ class ResultsWindow(QMainWindow):
                 comb.setExpanded(True)
             elif f.is_group:
                 # Casos distintos (o copias con las mismas semillas): cada uno por separado, sin combinarlos.
-                cases = QTreeWidgetItem([f"Cada caso por separado ({len(f.runs)})"])
-                cases.setToolTip(0, f"No se combinan: {f.not_replicas}.")
+                cases = QTreeWidgetItem([f"Each case separately ({len(f.runs)})"])
+                cases.setToolTip(0, f"Not combined: {f.not_replicas}.")
                 top.addChild(cases)
                 for i, r in enumerate(f.runs):
                     it = QTreeWidgetItem([r.path.name])
@@ -478,6 +729,7 @@ class ResultsWindow(QMainWindow):
                 t = self._add_outputs(top, ds, [(o.key, o.label, o.family) for o in f.visible()], None)
                 target = target or t
                 self._add_cascade_item(top, ds)
+            self._add_terminal_item(top, ds)
             top.setExpanded(ds.primary)
         self._restore_expansion(expanded)
         item = self._find_item(cur) if cur is not None else None
@@ -504,21 +756,69 @@ class ResultsWindow(QMainWindow):
             return
         it = QTreeWidgetItem([CASCADE_TITLE])
         it.setData(0, ROLE, Ref(ds.key, CASCADE_KEY))
-        it.setToolTip(0, "Las trayectorias reales de las primeras lluvias del caso, simuladas con su penhmain, en 3D "
-                         "sobre la geometría y animadas en el tiempo")
+        it.setToolTip(0, "The real particle tracks of the first showers of the case, simulated with its penhmain, "
+                         "in 3D on the geometry and animated in time")
         first = top.child(0) if top.childCount() else None
         ref0 = first.data(0, ROLE) if first is not None else None
         top.insertChild(1 if isinstance(ref0, Ref) and ref0.output == "res" else 0, it)
+
+    def _terminal_targets(self, f: ResultsFolder) -> list[Path]:
+        """The folders whose penhmain the Terminal shows: the folder, or each of its runs (in parallel, or of each
+        variant of a campaign) that has been launched."""
+        return [leaf.path for leaf in f.leaves() if has_terminal(leaf.path)]
+
+    def _add_terminal_item(self, top: QTreeWidgetItem, ds: Dataset) -> None:
+        """«Terminal» (the first one) if penhmain has been launched in the folder or in its runs."""
+        if not self._terminal_targets(ds.folder):
+            return
+        it = QTreeWidgetItem([TERMINAL_TITLE])
+        it.setData(0, ROLE, Ref(ds.key, TERMINAL_KEY))
+        it.setToolTip(0, TERMINAL_TIP)
+        top.insertChild(0, it)
+
+    def show_terminal(self, folder: str | Path, input_path: str | Path | None = None,
+                      run: str | Path | None = None) -> None:
+        """Opens the folder (if it is not already the main one) and shows its Terminal (``run``: the run shown
+        first, in a folder with parallel runs)."""
+        folder = Path(folder)
+        ds = self.show_folder(folder, input_path)
+        self._terminal_select = Path(run) if run is not None else None
+        item = self._find_item(Ref(ds.key, TERMINAL_KEY))
+        if item is not None:
+            if self.tree.currentItem() is item:
+                self._show_terminal(Ref(ds.key, TERMINAL_KEY))
+            else:
+                self.tree.setCurrentItem(item)
+        self._update_state()
+
+    def _show_terminal(self, ref: Ref) -> None:
+        ds = self.dataset(ref.dataset)
+        if ds is None:
+            self._show_problem("The folder is no longer open")
+            return
+        self._token += 1  # what was being read is no longer shown
+        self.loaded_token = self._token
+        self._end_busy()
+        self._retry_ref = None
+        self.current_data = None
+        self.shown_ref = ref
+        self.side.setVisible(False)
+        if self.act_geo.isChecked():
+            self.act_geo.setChecked(False)
+        self.act_geo.setEnabled(False)
+        self.metrics.clear()
+        self.spectro.clear()
+        targets = self._terminal_targets(ds.folder) or [ds.folder.path]
+        self.terminal_view.show_folders(targets, select=getattr(self, "_terminal_select", None))
+        self._terminal_select = None
+        self.views.setCurrentWidget(self.terminal_view)
 
     def show_cascade(self, in_path: str | Path) -> None:
         """Abre la carpeta del .in (si no es ya la principal) y enseña su cascada."""
         from .shower_view import CASCADE_KEY
 
         in_path = Path(in_path)
-        ds = self.primary()
-        if ds is None or os.path.normcase(os.path.abspath(ds.folder.path)) != os.path.normcase(
-                os.path.abspath(in_path.parent)):
-            ds = self.open_folder(in_path.parent, in_path)
+        ds = self.show_folder(in_path.parent, in_path)
         item = self._find_item(Ref(ds.key, CASCADE_KEY))
         if item is not None:
             self.tree.setCurrentItem(item)
@@ -597,12 +897,15 @@ class ResultsWindow(QMainWindow):
     def select(self, ref: Ref) -> None:
         changed = ref != self.current
         self.current = ref
+        if ref.output == TERMINAL_KEY:
+            self._show_terminal(ref)  # (it follows penhmain by itself; nothing to read in another thread)
+            return
         self._load(ref, keep_view=not changed)
 
     def _source(self, ref: Ref):
         ds = self.dataset(ref.dataset)
         if ds is None:
-            raise ValueError("La carpeta ya no está abierta")
+            raise ValueError("The folder is no longer open")
         f = ds.folder
         if ref.output == CASCADE_KEY:
             return self._cascade_source(ds)
@@ -625,7 +928,7 @@ class ResultsWindow(QMainWindow):
         folder = f.runs[ref.run] if ref.run is not None and ref.run < len(f.runs) else f
         out = folder.find(ref.output)
         if out is None:
-            raise ValueError("Ese resultado ya no está en la carpeta")
+            raise ValueError("That output is no longer in the folder")
         writing = folder.writing
         res = folder.find("res")
         summary = res.path if res is not None and res is not out else None  # para saber si está entero
@@ -661,8 +964,10 @@ class ResultsWindow(QMainWindow):
             return store.get(f.runs[i], key)
 
         summary = self._summary_of(ds, Ref(ds.key, "res", 0))
+        # El sentido del haz de cada variante (0.22.2: una campaña puede cambiar SCONE).
+        beams = [getattr(_folder_input(r), "beam_cos", None) for r in f.runs]
         return CampaignData([r.label or r.path.name for r in f.runs], [f.variant_values(i) for i in range(len(f.runs))],
-                            f.parameters, outs, load, summary.kparp if summary else None)
+                            f.parameters, outs, load, summary.kparp if summary else None, beams)
 
     def _derived_source(self, ds: Dataset, ref: Ref):
         """Resultados que ARGUS calcula con los de penhmain y la geometría del caso: los histogramas dosis-volumen
@@ -676,21 +981,21 @@ class ResultsWindow(QMainWindow):
         case_key = self._case_key(ds, ref)[0]
         cached = self.cases.get(case_key)
         vols = self.volumes.get(case_key)
-        title = DERIVED_TITLES.get(ref.output, "Histograma dosis-volumen del TAC")
+        title = DERIVED_TITLES.get(ref.output, "Dose-volume histogram of the CT")
 
         def job():
             grid = grid_fn()
             if not isinstance(grid, Grid):
-                raise ValueError("No se ha podido leer el mapa de dosis")
+                raise ValueError("Could not read the dose map")
             case = cached if cached is not None and is_current(cached) else (
                 load_case_geometry(in_path) if in_path is not None else None)
             if ref.output == "ct-dvh" and (case is None or case.geo is None or case.geo.ct is None):
                 return dvh.dvh_curves([dvh.whole_ct(grid)], "dvh-ct", title)
             if case is None or case.geo is None or not case.ok:
-                why = case.problem if case is not None and case.problem else "no se ha encontrado el .in en la carpeta"
-                raise ValueError(f"Hace falta la geometría del caso: {why}")
+                why = case.problem if case is not None and case.problem else "the .in was not found in the folder"
+                raise ValueError(f"The geometry of the case is needed: {why}")
             if case.mismatch:
-                raise ValueError(f"No se puede calcular con la geometría de ahora: {case.mismatch}.")
+                raise ValueError(f"Cannot be computed with the current geometry: {case.mismatch}.")
             if ref.output == "dvh-bodies":
                 from ...results.bodies import sample_volumes
 
@@ -700,12 +1005,12 @@ class ResultsWindow(QMainWindow):
                 partial = dvh.mark_partial(st, v)
                 out = dvh.dvh_curves(st, "dvh-bodies", title)
                 if partial:
-                    out.meta["note"] = ("La rejilla de dosis (GRIDX/Y/Z) solo cubre una parte de algunos cuerpos: su "
-                                        "histograma es el de la parte cubierta.")
+                    out.meta["note"] = ("The dose grid (GRIDX/Y/Z) covers only part of some bodies: their "
+                                        "histogram is that of the covered part.")
                 return out
             ct = case.geo.ct
             if ct is None:
-                raise ValueError("La geometría del caso no tiene TAC")
+                raise ValueError("The geometry of the case has no CT")
             if ref.output == "ct-dvh":
                 return dvh.dvh_curves([dvh.whole_ct(grid, ct)], "dvh-ct", title)
             names = {m: case.material_name(m) for m in ct.materials()}
@@ -750,9 +1055,9 @@ class ResultsWindow(QMainWindow):
             if err.startswith("incompleto") and self.current_data is not None and ref == self.shown_ref:
                 return  # penhmain lo está reescribiendo: se queda lo anterior y se vuelve a leer en la próxima vuelta
             if err.startswith("incompleto"):
-                self._show_problem("penhmain está escribiendo este resultado: se leerá en cuanto termine.")
+                self._show_problem("penhmain is writing this output; it will be read as soon as it finishes.")
             else:
-                self._show_problem(f"No se ha podido leer: {err}")
+                self._show_problem(f"Could not read the output: {err}")
             return
         self.current_data = data
         self.shown_ref = ref
@@ -775,9 +1080,11 @@ class ResultsWindow(QMainWindow):
             return ""
         f = ds.folder
         if ref.output == CAMPAIGN_KEY:
-            return f"Medidas frente al parámetro · {ds.label}"
+            return f"Measurements vs. parameter · {ds.label}"
         if ref.output == CASCADE_KEY:
-            return f"Cascada de partículas · {ds.label}"
+            return f"Showers · {ds.label}"
+        if ref.output == TERMINAL_KEY:
+            return f"Terminal · {ds.label}"
         if f.is_campaign:
             label = DERIVED_TITLES.get(ref.output) or next(
                 (lab for k, lab, _f in self._union_outputs(f) if k == ref.output), ref.output)
@@ -786,13 +1093,13 @@ class ResultsWindow(QMainWindow):
                 if ref.output == "res" or (kind is not None and kind.shows == "curves") or not f.runs:
                     return f"{label} · {ds.label}"  # todas las variantes a la vez
                 r = f.runs[self._campaign_main(f, ref.output)]
-                return f"{label} · {r.label or r.path.name} (las demás variantes, en «Cada variante»)"
+                return f"{label} · {r.label or r.path.name} (the other variants, in “Each variant”)"
             r = f.runs[min(ref.run, len(f.runs) - 1)]
             return f"{label} · {r.label or r.path.name}"
         if ref.combined:
             label = DERIVED_TITLES.get(ref.output) or next(
                 (lab for k, lab, _f in self._union_outputs(f) if k == ref.output), ref.output)
-            return f"{label} · {ds.label} (combinadas)"
+            return f"{label} · {ds.label} (combined)"
         folder = f.runs[ref.run] if ref.run is not None else f
         o = folder.find(ref.output)
         label = o.label if o else DERIVED_TITLES.get(ref.output, ref.output)
@@ -811,6 +1118,8 @@ class ResultsWindow(QMainWindow):
         self.units.per_decay = bool(summary and summary.per_decay)
         opts.per_decay = self.units.per_decay
         self.metrics.primary = summary.kparp if summary else None
+        info = self._input_info_of(ds, ref) if ds is not None and ref is not None else None
+        self.metrics.beam = info.beam_cos if info is not None else None  # 0.22.2: el sentido del haz del .in
         cascade = isinstance(data, CascadeData)
         self.side.setVisible(not cascade)  # la cascada tiene sus propios controles: más sitio para la vista 3D
         spatial = (isinstance(data, Grid) and data.geometry in ("box", "ct", "cylinder", "sphere")) \
@@ -896,7 +1205,7 @@ class ResultsWindow(QMainWindow):
         dose: dict[int, str] = {}
         mass: dict[int, str] = {}
         if case is not None and case.mismatch:
-            note = f"Sin los nombres, la masa ni la dosis de los cuerpos: {case.mismatch}."
+            note = f"Without the names, mass and dose of the bodies: {case.mismatch}."
         elif case is not None and case.geo is not None:
             for kb in data.body_energy:
                 names[kb] = case.body_name(kb)
@@ -914,18 +1223,18 @@ class ResultsWindow(QMainWindow):
                         mass[bd.kb] = f"{bd.mass:.4g} g"
                     if bd.dose is not None:
                         f, unit = grid_scale("eV/g", abs(bd.dose), opts)
-                        rel = f" <span class='muted'>({100 * bd.dose_err / abs(bd.dose):.2g} %)</span>" \
+                        rel = f" <span class='muted'>({100 * bd.dose_err / abs(bd.dose):.2g}%)</span>" \
                             if bd.dose and bd.dose_err else ""
                         dose[bd.kb] = f"{bd.dose * f:.4g} ± {(bd.dose_err or 0) * f:.2g} {unit}{rel}"
                     elif bd.note:
                         dose[bd.kb] = f"<span class='muted'>{html.escape(bd.note)}</span>"
-                note = ("Masa: volumen de cada cuerpo medido con LOCATE (puntos al azar por celdas) por la densidad de "
-                        "su material; en el TAC, la de sus vóxeles. Dosis media = energía / masa, "
+                note = ("Mass: volume of each body measured with LOCATE (random points in cells) times the density "
+                        "of its material; in the CT, that of its voxels. Mean dose = energy / mass, "
                         + opts.norm.label(data.per_decay) + ".")
         elif case is not None and case.problem:
-            note = f"Sin los nombres de los cuerpos: {case.problem}"
+            note = f"Without the names of the bodies: {case.problem}"
         elif ds is not None and self._input_of(ds, ref) is None:
-            note = "Sin los nombres de los cuerpos: no se ha encontrado el .in de la simulación en la carpeta."
+            note = "Without the names of the bodies: the .in of the simulation was not found in the folder."
         self.summary_view.set_summary(data, state, names, dose or None, mats, note, mass or None)
 
     # -- geometría del caso ----------------------------------------------------------------------------------
@@ -940,9 +1249,13 @@ class ResultsWindow(QMainWindow):
         return ds.key, f
 
     def _input_of(self, ds: Dataset, ref: Ref | None = None) -> Path | None:
-        _key, f = self._case_key(ds, ref)
-        info = f.input if f.input is not None else next((r.input for r in f.leaves() if r.input is not None), None)
+        info = self._input_info_of(ds, ref)
         return info.path if info is not None else None
+
+    def _input_info_of(self, ds: Dataset, ref: Ref | None = None):
+        """Lo que se ha leído del .in de la carpeta (o de una variante de una campaña), o None."""
+        _key, f = self._case_key(ds, ref)
+        return _folder_input(f)
 
     def case_of(self, ds: Dataset, ref: Ref | None = None) -> CaseGeometry | None:
         """La geometría del caso de una carpeta (o de una variante de una campaña): None mientras se lee; se pide
@@ -1082,7 +1395,7 @@ class ResultsWindow(QMainWindow):
             ctx["showers"] = s.showers if s is not None and s.showers else None
         return ctx
 
-    EMPTY_TEXT = "Abra la carpeta donde ha simulado con penhmain (Resultados → Abrir carpeta…)."
+    EMPTY_TEXT = "Open the folder where you ran penhmain (“Open folder…”)."
 
     def _show_empty(self) -> None:
         self.empty.setText(self.EMPTY_TEXT)
@@ -1237,7 +1550,7 @@ class ResultsWindow(QMainWindow):
         if sp.fwhm_function() is None or sp._curves is None or sp._curves is not self.curves_view.curves:
             return None
         c = sp.resolution_curves()
-        return Overlay(f"con {sp.detector_name()}", c, resolution=True) if c is not None else None
+        return Overlay(f"with {sp.detector_name()}", c, resolution=True) if c is not None else None
 
     def _resolution_stale(self) -> bool:
         """¿La curva convolucionada que se dibuja (o su falta) no es la que toca con el panel «Espectro»?"""
@@ -1276,11 +1589,11 @@ class ResultsWindow(QMainWindow):
             with np.errstate(divide="ignore", invalid="ignore"):
                 rel = np.where(np.abs(ya[ok]) > 0, (yb[ok] - ya[ok]) / np.abs(ya[ok]), np.nan)
             if np.isfinite(rel).any():
-                txt += f"diferencia media {100 * np.nanmean(rel):+.2g} % (máx. {100 * np.nanmax(np.abs(rel)):.2g} %)"
+                txt += f"mean difference {100 * np.nanmean(rel):+.2g}% (max. {100 * np.nanmax(np.abs(rel)):.2g}%)"
             if both:
                 ch = chi2_test(ya[ok], None if ea is None else ea[ok], yb[ok], None if eb is None else eb[ok])
                 if ch.ndf > 0:
-                    pts = "punto" if ch.ndf == 1 else "puntos"
+                    pts = "point" if ch.ndf == 1 else "points"
                     txt += f"; χ²/n = {ch.reduced:.3g} ({ch.ndf} {pts}, p = {ch.p_value:.2g})"
             rows.append(txt)
         self.compare.stats.setText("<br>".join(rows))
@@ -1295,13 +1608,13 @@ class ResultsWindow(QMainWindow):
 
         others = self.compare.checked()
         if not others or self.current is None or self.current_data is None:
-            self.compare.g_result.setText("Marque en la lista con qué comparar.")
+            self.compare.g_result.setText("Check in the list what to compare with.")
             return
         data = self.current_data
         labels = {k: t for k, t, _c in self._compare_candidates()}
         other_label = labels.get(others[0], others[0])
         ds = self.dataset(self.current.dataset)
-        main_label = ds.label if ds else "principal"
+        main_label = ds.label if ds else "main"
         try:
             other = self._load_other(others[0], self.current.output)
             if isinstance(data, Grid) and isinstance(other, Grid) and self.views.currentWidget() is self.map_view:
@@ -1311,8 +1624,8 @@ class ResultsWindow(QMainWindow):
             elif isinstance(other, Curves) or (isinstance(other, Grid) and self.views.currentWidget() is
                                                 self.curves_view):
                 if not isinstance(other, Curves):
-                    raise ValueError("Para comparar un perfil, marque una curva (otra carpeta con ese perfil o "
-                                     "medidas)")
+                    raise ValueError("To compare a profile, check a curve (another folder with that profile, or "
+                                     "measured data)")
                 (rx, ry), (ex, ey), name, note = self._gamma_curves(data, other, measured=others[0].startswith("m"))
                 ref_label = main_label
                 if crit["reference"] == "other":
@@ -1321,10 +1634,10 @@ class ResultsWindow(QMainWindow):
                 order = np.argsort(ex)
                 res = gamma_index([rx], ry, [ex[order]], ey[order], dose=crit["dose"], dta=crit["dta"],
                                   threshold=crit["threshold"], local=crit["local"])
-                GammaDialog.show_1d(self, res, rx, ry, name=name, ref_label=f"Referencia: {ref_label}")
+                GammaDialog.show_1d(self, res, rx, ry, name=name, ref_label=f"Reference: {ref_label}")
             else:
-                raise ValueError("Se comparan curvas con curvas (o con el perfil de un mapa) y mapas con mapas del "
-                                 "mismo tipo.")
+                raise ValueError("Curves are compared with curves (or with the profile of a map) and maps with maps "
+                                 "of the same type.")
         except (OSError, ValueError, Incompatible) as exc:
             self.compare.g_result.setText(str(exc))
             return
@@ -1337,7 +1650,7 @@ class ResultsWindow(QMainWindow):
         if self.views.currentWidget() is self.curves_view and self.curves_view.shown is not None:
             a = self.curves_view.active_series()
             if a is None:
-                raise ValueError("No hay ninguna curva visible")
+                raise ValueError("No curve is visible")
             sc = self.curves_view.shown
             ax_, ay, a_name, x_unit, y_unit, name = a.x, a.y, a.name, sc.x_unit, sc.y_unit, sc.x_label
         elif isinstance(data, Grid) and self.map_view.profile is not None:
@@ -1345,27 +1658,27 @@ class ResultsWindow(QMainWindow):
             ax_, ay, a_name, x_unit, y_unit = p.x, p.series[0].y, p.series[0].name, p.x_unit, p.y_unit
             name = f"{p.x_name} ({p.x_unit})"
         else:
-            raise ValueError("Pulse en el mapa para sacar el perfil que quiere comparar")
+            raise ValueError("Click on the map to take the profile to compare")
         if x_unit != "cm":
-            raise ValueError("El índice gamma compara distribuciones en función de la posición (cm)")
+            raise ValueError("The gamma index compares distributions as a function of position (cm)")
         if self.views.currentWidget() is self.curves_view:
             opts = self.curves_view.shown_opts  # las mismas unidades que la curva principal
         so = show_curves(other, opts, None)
         b = next((s for s in so.series if s.name == a_name), None) or next(iter(so.series), None)
         if b is None:
-            raise ValueError("La otra curva está vacía")
+            raise ValueError("The other curve is empty")
         ax_, ay = np.asarray(ax_, dtype=np.float64), np.asarray(ay, dtype=np.float64)
         bx, by = np.asarray(b.x, dtype=np.float64), np.asarray(b.y, dtype=np.float64)
         oka, okb = np.isfinite(ay), np.isfinite(by)
         ax_, ay, bx, by = ax_[oka], ay[oka], bx[okb], by[okb]
         if len(ay) < 2 or len(by) < 2:
-            raise ValueError("Hacen falta al menos dos puntos en cada curva")
+            raise ValueError("Each curve needs at least two points")
         note = ""
         already = opts.norm.mode in ("max", "point")
         if not already and (measured or so.y_unit != y_unit):
             ay = 100.0 * ay / max(float(np.max(np.abs(ay))), 1e-300)
             by = 100.0 * by / max(float(np.max(np.abs(by))), 1e-300)
-            note = " (cada curva, normalizada a su máximo)"
+            note = " (each curve normalized to its maximum)"
         return (ax_, ay), (bx, by), name, note
 
     def _gamma_maps(self, a: Grid, b: Grid, crit: dict):
@@ -1374,7 +1687,7 @@ class ResultsWindow(QMainWindow):
         from ...results.profiles import layer
 
         if a.geometry != b.geometry or a.geometry == "angles":
-            raise ValueError("Los dos mapas deben ser del mismo tipo (caja, cilindro, esfera o TAC)")
+            raise ValueError("The two maps must be of the same type (box, cylinder, sphere or CT)")
         mv = self.map_view
         name = mv.layer.currentData()
         if name == REL:
@@ -1390,7 +1703,7 @@ class ResultsWindow(QMainWindow):
             pos = ca[k][idx]
             kb = int(np.argmin(np.abs(cb[k] - pos)))
             if abs(cb[k][kb] - pos) > 0.5 * float(np.max(b.steps(k))) + 1e-9:
-                raise ValueError(f"El otro mapa no llega a {'xyz'[k]} = {pos:.4g} cm")
+                raise ValueError(f"The other map does not reach {'xyz'[k]} = {pos:.4g} cm")
             sla: list = [slice(None)] * 3
             slb: list = [slice(None)] * 3
             sla[k], slb[k] = idx, kb
@@ -1477,12 +1790,42 @@ class ResultsWindow(QMainWindow):
         if rebuild:
             self._rebuild_tree()
         retry = self._retry_ref is not None and self._retry_ref == self.current and self.loaded_token >= self._token
-        if (changed_current or retry) and self.current is not None and self.current.output != CASCADE_KEY:
+        if self.current is not None and self.current.output == TERMINAL_KEY:
+            if rebuild:  # (it follows penhmain by itself; there may be new runs to show)
+                self._show_terminal(self.current)
+        elif (changed_current or retry) and self.current is not None and self.current.output != CASCADE_KEY:
             # (la vista de la cascada sigue sola a la cascada; lo que escribe penhmain en la carpeta no la cambia)
             self._load(self.current, keep_view=True)  # al llegar, se dibuja con lo que se compara ya releído
         elif changed_other and self.current is not None:
             self._update_overlays()
         self._update_state()
+
+    def _live(self, f: ResultsFolder) -> tuple[str, float | None] | None:
+        """With penhmain launched from ARGUS running in the folder (or in its runs): what the status bar says, with
+        its clock, and the progress; None if none is running."""
+        from ...penhan.execution import fmt_clock
+
+        runs = [e for e in (self.runs.find(leaf.path) for leaf in f.leaves()) if e is not None and e.alive()]
+        if not runs:
+            return None
+        clocks = [e.clock() for e in runs]
+        lefts = [c.left for c in clocks if c.left is not None]
+        if len(runs) == 1:
+            c = clocks[0]
+            text = f"penhmain is running ({fmt_clock(c.elapsed)})"
+        else:
+            text = f"{len(runs)} runs of penhmain are running"
+        if lefts:
+            bound = any(c.bound for c in clocks if c.left is not None)
+            text += f"; {'at most' if bound else 'about'} {fmt_clock(max(lefts))} left"
+        progs = [c.progress for c in clocks if c.progress is not None]
+        return text + " (Terminal).", (sum(progs) / len(progs) if progs else None)
+
+    def _tick(self) -> None:
+        """Every second while penhmain runs: the clock of the status bar."""
+        ds = self.primary()
+        if ds is not None and self._live(ds.folder) is not None:
+            self._update_state()
 
     def _update_state(self) -> None:
         ds = self.primary()
@@ -1491,13 +1834,22 @@ class ResultsWindow(QMainWindow):
             self.progress.setVisible(False)
             return
         f = ds.folder
+        live = self._live(f)
+        if live is not None:
+            text, prog = live
+            self.state_label.setText(f"{ds.label}: {text}")
+            self.progress.setVisible(prog is not None)
+            if prog is not None:
+                self.progress.setValue(int(1000 * min(max(prog, 0.0), 1.0)))
+                self.progress.setFormat(f"{100 * prog:.1f}%")
+            return
         state = aggregate_state(f)
         text = f"{ds.label}: {state.text}"
         self.state_label.setText(text)
         if state.progress is not None and state.status in ("simulando", "parada", "terminada"):
             self.progress.setVisible(True)
             self.progress.setValue(int(1000 * min(max(state.progress, 0.0), 1.0)))
-            self.progress.setFormat(f"{100 * state.progress:.1f} %")
+            self.progress.setFormat(f"{100 * state.progress:.1f}%")
         else:
             self.progress.setVisible(False)
 
@@ -1513,12 +1865,12 @@ class ResultsWindow(QMainWindow):
             return
         pc = self._current_canvas()
         if pc is None:
-            QMessageBox.information(self, "ARGUS", "Esta vista no tiene figura.")
+            QMessageBox.information(self, "ARGUS", "This view has no figure.")
             return
         start = str(self.settings.value("resultados/exportar", "") or "")
-        name = (self._title(self.current) if self.current else "figura").split(" · ")[0]
-        safe = "".join(ch if ch.isalnum() or ch in "-_ " else "_" for ch in name).strip() or "figura"
-        path, flt = QFileDialog.getSaveFileName(self, "Exportar figura", str(Path(start) / f"{safe}.pdf"),
+        name = (self._title(self.current) if self.current else "figure").split(" · ")[0]
+        safe = "".join(ch if ch.isalnum() or ch in "-_ " else "_" for ch in name).strip() or "figure"
+        path, flt = QFileDialog.getSaveFileName(self, "Export figure", str(Path(start) / f"{safe}.pdf"),
                                                 "PDF (*.pdf);;SVG (*.svg);;PNG (*.png)")
         if not path:
             return
@@ -1526,15 +1878,15 @@ class ResultsWindow(QMainWindow):
             path += ".svg" if "svg" in flt.lower() else ".png" if "png" in flt.lower() else ".pdf"
         self.settings.setValue("resultados/exportar", str(Path(path).parent))
         if Path(path).suffix.lower() not in (".pdf", ".svg", ".png"):
-            QMessageBox.warning(self, "ARGUS", "La figura se guarda en PDF, SVG o PNG: ponga una de esas extensiones "
-                                               f"(«{Path(path).name}»).")
+            QMessageBox.warning(self, "ARGUS", "The figure is saved as PDF, SVG or PNG; use one of those extensions "
+                                               f"(“{Path(path).name}”).")
             return
         try:
             pc.export(path)
         except (OSError, ValueError) as exc:
-            QMessageBox.warning(self, "ARGUS", f"No se ha podido guardar: {exc}")
+            QMessageBox.warning(self, "ARGUS", f"Could not save: {exc}")
             return
-        self.statusBar().showMessage(f"Figura guardada en {path}", 8000)
+        self.statusBar().showMessage(f"Figure saved to {path}", 8000)
 
     def export_csv(self) -> None:
         w = self.views.currentWidget()
@@ -1547,10 +1899,10 @@ class ResultsWindow(QMainWindow):
         else:
             cols, data = [], []
         if not cols:
-            QMessageBox.information(self, "ARGUS", "No hay datos que exportar en esta vista.")
+            QMessageBox.information(self, "ARGUS", "This view has no data to export.")
             return
         start = str(self.settings.value("resultados/exportar", "") or "")
-        path, _ = QFileDialog.getSaveFileName(self, "Exportar datos", str(Path(start) / "datos.csv"),
+        path, _ = QFileDialog.getSaveFileName(self, "Export data", str(Path(start) / "data.csv"),
                                               "CSV (*.csv)")
         if not path:
             return
@@ -1558,9 +1910,9 @@ class ResultsWindow(QMainWindow):
         try:
             write_csv(path, cols, data)
         except OSError as exc:
-            QMessageBox.warning(self, "ARGUS", f"No se ha podido guardar: {exc}")
+            QMessageBox.warning(self, "ARGUS", f"Could not save: {exc}")
             return
-        self.statusBar().showMessage(f"Datos guardados en {path}", 8000)
+        self.statusBar().showMessage(f"Data saved to {path}", 8000)
 
     def _toggle_geometry(self, on: bool) -> None:
         if on:

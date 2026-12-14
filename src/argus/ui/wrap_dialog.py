@@ -39,13 +39,13 @@ class WrapDialog(QDialog):
         self.extent_fn = extent_fn
         self._ok = False
         self.container, cands = wrap_candidates(geo, kb)
-        self.setWindowTitle("Envolver en un módulo")
+        self.setWindowTitle("Wrap in a module")
         lay = QVBoxLayout(self)
-        cont = ("la envolvente" if geo.enclosure_added and self.container == geo.nbodys
+        cont = ("the enclosure" if geo.enclosure_added and self.container == geo.nbodys
                 else ge.element_name(geo, self.container))
-        head = QLabel(f"Un módulo nuevo dentro de <b>{html.escape(cont)}</b> alrededor de los elementos marcados "
-                      "(pasan a ser sus hijas). Así se pueden mover, girar o duplicar juntos. El hueco del módulo "
-                      "se llena del material del contenedor: lo que se simula no cambia.")
+        head = QLabel(f"A new module inside <b>{html.escape(cont)}</b> around the checked elements (they become its "
+                      "daughters), so that they can be moved, rotated or duplicated together. The space left in the "
+                      "module is filled with the material of the container: what is simulated does not change.")
         head.setWordWrap(True)
         lay.addWidget(head)
         self.items = QListWidget()
@@ -63,9 +63,9 @@ class WrapDialog(QDialog):
         row = QHBoxLayout()
         self.margin = NumberEdit(width=70, minimum=0.0)
         self.margin.set_value(0.0)
-        self.margin.setToolTip("Espacio (cm) entre los elementos y las caras del módulo (con 0 se deja 1e-5 cm: "
-                               "una pared en el mismo sitio que una cara confundiría a PENGEOM al transportar)")
-        self.btn_fit = QPushButton("Ajustar a los elementos")
+        self.margin.setToolTip("Space (cm) between the elements and the faces of the module (with 0, 1e-5 cm is left: "
+                               "a wall in the same place as a face would confuse PENGEOM during transport)")
+        self.btn_fit = QPushButton("Fit to the elements")
         self.btn_fit.clicked.connect(self._fit)
         row.addWidget(self.margin)
         row.addWidget(QLabel("cm"))
@@ -74,7 +74,7 @@ class WrapDialog(QDialog):
         w = QWidget()
         row.setContentsMargins(0, 0, 0, 0)
         w.setLayout(row)
-        form.addRow("Margen:", w)
+        form.addRow("Margin:", w)
         self.shape = PrimitiveForm()
         self.shape.kind.currentIndexChanged.connect(lambda _i: self._fit())
         self.shape.axis.currentIndexChanged.connect(lambda _i: self._fit())
@@ -85,24 +85,24 @@ class WrapDialog(QDialog):
         self.material.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
         names = material_names or {}
         cm = 0 if ge.is_top_level(geo, self.container) else geo.body(self.container).material
-        self.material.addItem(f"{cm} (el del contenedor)" + (f" · {names[cm]}" if cm in names else ""), cm)
+        self.material.addItem(f"{cm} (the container's)" + (f" · {names[cm]}" if cm in names else ""), cm)
         for m in sorted(set(geo.materials()) | set(names) | {0}):
             if m != cm:
-                self.material.addItem(f"{m}" + (" (vacío)" if m == 0 else "") + (f" · {names[m]}" if m in names
+                self.material.addItem(f"{m}" + (" (void)" if m == 0 else "") + (f" · {names[m]}" if m in names
                                                                                   else ""), m)
-        self.material.setToolTip("Material del hueco del módulo (lo que no ocupan sus hijas)")
+        self.material.setToolTip("Material of the space in the module (what its daughters do not occupy)")
         form.addRow("Material:", self.material)
         self.name = QLineEdit()
-        self.name.setPlaceholderText("opcional (comentario del módulo en el .geo)")
-        form.addRow("Nombre:", self.name)
+        self.name.setPlaceholderText("optional (comment of the module in the .geo)")
+        form.addRow("Name:", self.name)
         self.status = QLabel()
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.TextFormat.RichText)
         self.status.setMinimumWidth(460)
         lay.addWidget(self.status)
         self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        self.buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Envolver")
-        self.buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancelar")
+        self.buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Wrap")
+        self.buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancel")
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
         lay.addWidget(self.buttons)
@@ -132,7 +132,7 @@ class WrapDialog(QDialog):
     def _fit(self) -> None:
         kbs = self.chosen()
         if not kbs:
-            self._set(False, "Marque al menos un elemento.")
+            self._set(False, "Check at least one element.")
             return
         # Con lo que asoman sus cuerpos limitantes (van dentro del módulo).
         bounds = getattr(self.session, "bounds", None)
@@ -167,7 +167,7 @@ class WrapDialog(QDialog):
     def _check(self) -> None:
         kbs = self.chosen()
         if not kbs:
-            self._set(False, "Marque al menos un elemento.")
+            self._set(False, "Check at least one element.")
             return
         try:
             prim = self.primitive()

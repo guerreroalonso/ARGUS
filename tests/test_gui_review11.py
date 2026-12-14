@@ -115,7 +115,7 @@ def test_tracks_on_the_geometry_are_whole_showers_and_say_which(qtbot):
     first = int(np.sum(s.lengths()[s.shower == 0]))
     tracks = v.visible_tracks(first + 1)
     assert sum(len(t.points) for t in tracks) == first  # (la lluvia 1, entera; la 2 no cabe)
-    assert "la lluvia 1 de las 2" in tracks.note
+    assert "shower 1 of the 2" in tracks.note
     assert not v.visible_tracks(10 ** 6).note
     v.shutdown()
 
@@ -126,11 +126,11 @@ def test_the_main_window_says_how_many_tracks_with_thousands_and_what_is_left(qt
     pts = np.zeros((20000, 4))
     pts[:, 0] = np.arange(20000) * 1e-3
     tracks = TrackList([Tracks(2, pts, np.arange(0, 20001, 2))])
-    tracks.note = "las lluvias 1–3 de las 9 que se ven en la cascada (no caben más)"
+    tracks.note = "showers 1–3 of the 9 shown in the shower viewer (no more fit)"
     window.show_tracks_on_geometry(tracks)
     msg = window.statusBar().currentMessage()
-    assert "10 000" in msg or "10 000" in msg.replace(" ", " ")
-    assert "lluvias 1–3 de las 9" in msg
+    assert "10,000" in msg
+    assert "showers 1–3 of the 9" in msg
 
 
 @sh_only
@@ -148,14 +148,14 @@ def test_cascade_texts_follow_the_number_and_a_cascade_without_tracks_says_so(qt
         assert job.wait(60) and job.status.stage == "terminada"
     infos = {i.showers: i for i in cs.find_cascades(in_path.parent)}
     v = _shower_view(qtbot, load_cascade_data(in_path.parent, in_path, prefer=infos[1].path))
-    assert "1 de 1 lluvia simulada" in v.status.text()
-    assert any("(1 lluvia," in v.which.itemText(i) for i in range(v.which.count()))
+    assert "1 of 1 shower simulated" in v.status.text()
+    assert any("(1 shower," in v.which.itemText(i) for i in range(v.which.count()))
     v.shutdown()
     for p in infos[5].run_paths[0].glob("*.trk"):
         p.unlink()
     v = _shower_view(qtbot, load_cascade_data(in_path.parent, in_path, prefer=infos[5].path))
-    assert "0 de 5" in v.status.text() and "ningún .trk" in v.status.text()
-    assert v.pages.currentWidget() is v.msg_page and "ningún .trk" in v.msg.text()
+    assert "0 of 5" in v.status.text() and "no .trk file" in v.status.text()
+    assert v.pages.currentWidget() is v.msg_page and "no .trk file" in v.msg.text()
     v.shutdown()
 
 
@@ -185,7 +185,7 @@ def test_with_resume_the_views_draw_the_grid_of_the_dump_without_handles(qtbot, 
     w = window
     w.open_file(in_path)
     qtbot.waitUntil(lambda: w.view.dose_grid is not None and w.view.dose_grid != {}, timeout=10000)
-    assert w.view.dose_grid["GRIDZ"][2] == 25 and not w.view.grid_editable and "volcado" in w.view.grid_label
+    assert w.view.dose_grid["GRIDZ"][2] == 25 and not w.view.grid_editable and "dump file" in w.view.grid_label
     assert w.view3d.dose_grid["GRIDZ"][2] == 25 and not w.view3d.grid_editable
 
 
@@ -310,7 +310,7 @@ def test_the_crop_of_a_ct_is_at_its_scale_and_too_much_memory_is_said(qtbot, tmp
     import argus.ui.ct_import_dialog as cid
 
     monkeypatch.setattr(cid, "available_memory", lambda: 1000)
-    assert any("memoria" in p for p in dlg.problems())
+    assert any("memory" in p for p in dlg.problems())
 
 
 def test_a_micro_ct_of_half_a_micron_is_read_and_its_voxel_can_be_kept(qtbot, tmp_path):
@@ -325,7 +325,7 @@ def test_a_micro_ct_of_half_a_micron_is_read_and_its_voxel_can_be_kept(qtbot, tm
                  origin=(-7.5 * sp, -7.5 * sp, 0.0), description="Micro")
     series = scan_folder(tmp_path / "dcm")
     vol = read_series(series[0])
-    assert not any("repetidos" in p for p in series[0].problems) and vol is not None
+    assert not any("repeated" in p for p in series[0].problems) and vol is not None
     dlg = _ct_dialog(qtbot, tmp_path / "dcm")
     spin = dlg.voxel["x"]
     assert spin.minimum() <= sp / 10 and spin.decimals() >= 5

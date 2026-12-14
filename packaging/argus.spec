@@ -115,7 +115,7 @@ def windows_version_info():
     nums = tuple(([int(n) for n in re.findall(r"\d+", VERSION)] + [0, 0, 0, 0])[:4])
     strings = [
         StringStruct("CompanyName", "Rafael Guerrero Alonso"),
-        StringStruct("FileDescription", "ARGUS: geometrías PENGEOM y ficheros de penhan"),
+        StringStruct("FileDescription", "ARGUS: PENGEOM geometries and penhan files"),
         StringStruct("FileVersion", VERSION),
         StringStruct("InternalName", NAME),
         StringStruct("LegalCopyright", "Rafael Guerrero Alonso"),
@@ -126,8 +126,8 @@ def windows_version_info():
     return VSVersionInfo(
         ffi=FixedFileInfo(filevers=nums, prodvers=nums, mask=0x3F, flags=0x0, OS=0x40004, fileType=0x1,
                           subtype=0x0, date=(0, 0)),
-        kids=[StringFileInfo([StringTable("0C0A04B0", strings)]),  # español (España), Unicode
-              VarFileInfo([VarStruct("Translation", [0x0C0A, 1200])])],
+        kids=[StringFileInfo([StringTable("040904B0", strings)]),  # English (United States), Unicode
+              VarFileInfo([VarStruct("Translation", [0x0409, 1200])])],
     )
 
 
@@ -151,7 +151,7 @@ exe = EXE(  # noqa: F821
 coll = COLLECT(exe, a.binaries, a.datas, upx=False, strip=False, name=NAME)  # noqa: F821
 
 if is_mac:
-    folders = "ARGUS abre y guarda geometrías, ficheros .in y resultados de penhan en {}."
+    folders = "ARGUS opens and saves geometries, .in files and penhan results in {}."
     app = BUNDLE(  # noqa: F821
         coll,
         name=f"{NAME}.app",
@@ -163,22 +163,22 @@ if is_mac:
             "CFBundleDisplayName": NAME,
             "CFBundleShortVersionString": VERSION,
             "CFBundleVersion": VERSION,
-            "CFBundleDevelopmentRegion": "es",
+            "CFBundleDevelopmentRegion": "en",
             "LSMinimumSystemVersion": "13.0",  # el mínimo de Qt 6.11 (PySide6)
             "NSHighResolutionCapable": True,
             "NSRequiresAquaSystemAppearance": False,
             "NSHumanReadableCopyright": "Rafael Guerrero Alonso",
             # «Abrir con» ARGUS en el Finder (sin quitarle los .in ni los .geo a la aplicación que los abra ya)
             "CFBundleDocumentTypes": [
-                {"CFBundleTypeName": "Geometría de PENGEOM", "CFBundleTypeExtensions": ["geo"],
+                {"CFBundleTypeName": "PENGEOM geometry", "CFBundleTypeExtensions": ["geo"],
                  "CFBundleTypeRole": "Editor", "LSHandlerRank": "Alternate"},
-                {"CFBundleTypeName": "Fichero de entrada de penhmain", "CFBundleTypeExtensions": ["in"],
+                {"CFBundleTypeName": "penhmain input file", "CFBundleTypeExtensions": ["in"],
                  "CFBundleTypeRole": "Editor", "LSHandlerRank": "Alternate"},
             ],
-            "NSDesktopFolderUsageDescription": folders.format("el Escritorio"),
-            "NSDocumentsFolderUsageDescription": folders.format("Documentos"),
-            "NSDownloadsFolderUsageDescription": folders.format("Descargas"),
-            "NSRemovableVolumesUsageDescription": folders.format("discos externos"),
-            "NSNetworkVolumesUsageDescription": folders.format("carpetas de red"),
+            "NSDesktopFolderUsageDescription": folders.format("the Desktop"),
+            "NSDocumentsFolderUsageDescription": folders.format("Documents"),
+            "NSDownloadsFolderUsageDescription": folders.format("Downloads"),
+            "NSRemovableVolumesUsageDescription": folders.format("external disks"),
+            "NSNetworkVolumesUsageDescription": folders.format("network folders"),
         },
     )

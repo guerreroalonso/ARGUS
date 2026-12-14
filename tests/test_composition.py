@@ -61,8 +61,8 @@ def test_what_the_user_writes(text, elements, by):
 
 
 @pytest.mark.parametrize("text, why", [
-    ("", "Escriba"), ("Xx2", "«Xx» no es un elemento"), ("co2", "mayúscula"), ("H2O)", "no se entiende"),
-    ("Ca(OH2", "paréntesis"),
+    ("", "Enter a chemical formula"), ("Xx2", "“Xx” is not an element"), ("co2", "capital letter"),
+    ("H2O)", "is not understood"), ("Ca(OH2", "parenthesis"),
 ])
 def test_what_is_not_understood_is_explained(text, why):
     with pytest.raises(ValueError, match=why):
@@ -80,7 +80,7 @@ def test_what_penhmat_would_not_accept():
     assert PMMA.problems() == []
     bad = cp.Composition([(1, 2), (1, 1), (0, 1), (8, -1)], cp.BY_ATOMS, 0.0, cp.I_VALUE, 0.5)
     probs = " ".join(bad.problems())
-    for word in ("dos veces", "entre 1 y 99", "positivo", "densidad", "1 eV"):
+    for word in ("H appears twice", "between 1 and 99", "number of atoms of O must be positive", "density", "1 eV"):
         assert word in probs
     assert "30" in " ".join(cp.Composition([(z, 1) for z in range(1, 32)]).problems())
     with pytest.raises(ValueError):
@@ -95,12 +95,12 @@ def test_amounts_in_atoms_and_in_mass():
     # Como penhmat: w/A con el mayor en 1.
     assert by_mass.atoms()[1] == pytest.approx(1.0) and by_mass.atoms()[8] == pytest.approx(0.5, rel=1e-4)
     assert water.formula() == "H2O" and PMMA.formula() == "C5H8O2"
-    assert "H 11,19 %" in by_mass.formula()
+    assert "H 11.19%" in by_mass.formula()
     assert len(AIR.isotopes()) == 2 + 2 + 3 + 3  # C, N, O, Ar (penhmat elige los de isotopic_abundances.tab)
 
 
 def test_mean_excitation_energy_choices():
-    assert cp.Composition([(1, 2), (8, 1)]).excitation() == (78.0, True, "regla de ARGUS para sólidos y líquidos")
+    assert cp.Composition([(1, 2), (8, 1)]).excitation() == (78.0, True, "ARGUS rule for solids and liquids")
     i_air, yes, why = AIR.excitation()
     assert i_air == pytest.approx(85.7, abs=0.05) and not yes and "gas" in why  # PENELOPE = ICRU para el aire
     assert cp.Composition([(13, 1)], density=2.699).excitation()[:2] == (166.0, False)  # el del elemento
@@ -121,22 +121,22 @@ def test_answers_to_penhmat():
     name = PMMA.penhmat_input("p.mat", "Polimetacrilato de metilo — «metacrílico» " * 3).split("\n")[1]
     assert name.startswith("Polimetacrilato de metilo metacrilico Poli") and len(name) <= 60 and name.isascii()
     steps = PMMA.penhmat_steps("pmma.mat", "PMMA")
-    assert steps[0].startswith("Opción 1") and any("73.4 eV" in s for s in steps) and steps[-1].startswith("Pulse")
+    assert steps[0].startswith("Option 1") and any("73.4 eV" in s for s in steps) and steps[-1].startswith("Press")
 
 
 def test_comment_lines_round_trip_and_fit_in_127_columns():
     texts = PMMA.comment_texts("pmma.mat")
-    assert texts == ["[ARGUS pmma.mat: composicion por atomos; densidad 1.19 g/cm3; I segun ARGUS]",
+    assert texts == ["[ARGUS pmma.mat: composition by atoms; density 1.19 g/cm3; I from ARGUS]",
                      "[ARGUS pmma.mat: C 5 H 8 O 2]"]
     many = cp.Composition([(z, 0.001 * z) for z in range(1, 31)], cp.BY_MASS, 2.5, cp.I_VALUE, 123.4)
     texts = many.comment_texts("aleacion-larga.mat")
     assert len(texts) > 2 and all(7 + len(t) <= 127 for t in texts)
     bodies = [cp.comment_parts(t)[1] for t in texts]
     assert cp.Composition.from_comment_bodies(bodies) == many
-    with pytest.raises(ValueError, match="falta la línea"):
+    with pytest.raises(ValueError, match="line is missing"):
         cp.Composition.from_comment_bodies(["C 5 H 8"])
-    with pytest.raises(ValueError, match="no se entiende"):
-        cp.Composition.from_comment_bodies(["composicion por atomos; densidad 1 g/cm3; I segun ARGUS", "C cinco"])
+    with pytest.raises(ValueError, match="is not understood"):
+        cp.Composition.from_comment_bodies(["composition by atoms; density 1 g/cm3; I from ARGUS", "C cinco"])
     # A mano, con tildes y mayúsculas, también se entiende.
     hand = cp.Composition.from_comment_bodies(["Composición por átomos; densidad 1.19 g/cm3; I según PENELOPE",
                                                "C 5 H 8", "O 2"])
@@ -153,7 +153,7 @@ def test_composition_is_kept_in_the_in_and_penhmain_skips_it():
     text = doc.text()
     lines = text.splitlines()
     i = lines.index("MFNAME pmma.mat                       [PMMA]")
-    assert lines[i + 1] == "       [ARGUS pmma.mat: composicion por atomos; densidad 1.19 g/cm3; I segun ARGUS]"
+    assert lines[i + 1] == "       [ARGUS pmma.mat: composition by atoms; density 1.19 g/cm3; I from ARGUS]"
     assert lines[i + 2] == "       [ARGUS pmma.mat: C 5 H 8 O 2]"
     assert lines[i + 3].startswith("MSIMPA")
     again = parse_in_text(text)
@@ -194,7 +194,7 @@ def test_a_composition_that_is_not_understood_is_reported():
     doc = parse_in_text(text)
     rows = mt.materials_table(doc)
     assert rows[1].recipe is None and rows[1].recipe_error
-    assert any("no se entiende" in p.message for p in rows[1].problems)
+    assert any("cannot be read" in p.message for p in rows[1].problems)
 
 
 def _mat(path: Path, density: float, atoms: dict[int, float], ivalue: float) -> None:
@@ -214,10 +214,10 @@ def test_an_existing_mat_with_another_composition_is_not_taken_as_good(tmp_path)
     assert row.exists and not row.stale and not row.problems
     _mat(tmp_path / "pmma.mat", 1.18, {6: 5, 1: 8, 8: 2}, 73.4)
     row = mt.materials_table(doc, None, tmp_path)[1]
-    assert row.stale and "otra densidad" in row.problems[0].message and not row.problems[0].error
+    assert row.stale and "different density" in row.problems[0].message and not row.problems[0].error
     plan = mg.plan_materials(doc, None, tmp_path, None, mlist=[])
     job = next(j for j in plan.mats if j.fname == "pmma.mat")
-    assert not job.possible and "no tiene la composición" in job.reason
+    assert not job.possible and "does not have the composition" in job.reason
     assert (tmp_path / "pmma.mat").read_text(encoding="latin-1").count("1.18") == 1  # no se ha tocado
 
 
@@ -227,13 +227,13 @@ def test_generate_uses_the_composition_and_materiales_txt_tells_the_answers(tmp_
     mt.set_recipe(doc, 3, AIR)
     plan = mg.plan_materials(doc, None, tmp_path, None, mlist=[(278, "Water, liquid")])
     jobs = {j.fname: j for j in plan.mats}
-    assert jobs["pmma.mat"].possible and "composición propia" in jobs["pmma.mat"].what
+    assert jobs["pmma.mat"].possible and "custom composition" in jobs["pmma.mat"].what
     assert jobs["pmma.mat"].answers("argus-1.mat") == PMMA.penhmat_input("argus-1.mat", "PMMA")
     assert jobs["aire.mat"].answers("t.mat").split("\n")[1] == "Aire seco"
     assert jobs["agua.mat"].answers("t.mat") == "2\n278\n2\nt.mat\n\n"  # la lista de PENELOPE, como siempre
     text = mt.materials_txt(mt.materials_table(doc, None, tmp_path), "caso.in", mlist=[(278, "Water, liquid")])
-    assert "Materiales con composición propia" in text and "1.19" in text and "pmma.mat  (PMMA: C5H8O2" in text
-    assert "Materiales de la lista de PENELOPE" in text and "agua.mat  (n.º 278: Water, liquid)" in text
+    assert "Materials with a custom composition" in text and "1.19" in text and "pmma.mat  (PMMA: C5H8O2" in text
+    assert "Materials of the PENELOPE list" in text and "agua.mat  (No. 278: Water, liquid)" in text
 
 
 # ---------------------------------------------------------------------------------------------------------------------

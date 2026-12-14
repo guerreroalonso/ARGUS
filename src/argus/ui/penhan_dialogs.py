@@ -41,7 +41,7 @@ from ..penhan import matgen as mg
 from ..penhan import programs as pg
 from ..penhan.materials import no_endf_reason
 from .screen_fit import fit_to_screen
-from .settings import penhan_setup, save_penhan_setup
+from .settings import effective_penhan_setup, penhan_setup, save_penhan_setup
 
 OK_COLOR, BAD_COLOR, WAIT_COLOR, GREY = "#1a7f37", "#b42318", "#8a5a00", "#777777"
 TEST_MATERIAL = 278  # agua líquida en la lista de PENELOPE: rápida (solo O tiene datos ENDF)
@@ -90,7 +90,7 @@ def _needs_wsl_check(info: pg.ExeInfo) -> bool:
 def _path_row(owner, form: QFormLayout, label: str, value, kind: str, title: str, start) -> QLineEdit:
     row = QHBoxLayout()
     edit = QLineEdit(str(value or ""))
-    b = QPushButton("Examinar…")
+    b = QPushButton("Browse…")
 
     def browse():
         here = edit.text().strip().strip('"') or str(start() or "")
@@ -146,7 +146,7 @@ class PenhanSetupDialog(QDialog):
 
     def __init__(self, parent, settings, start: str | Path | None = None, reason: str = ""):
         super().__init__(parent)
-        self.setWindowTitle("Programas de penhan")
+        self.setWindowTitle("penhan programs")
         self.settings = settings
         self._tasks: set[_Task] = set()
         self._auto: dict[str, str] = {}  # campo -> lo que ha puesto ARGUS (se cambia si cambia la carpeta)
@@ -160,11 +160,22 @@ class PenhanSetupDialog(QDialog):
                 setup.penhmat = setup.penhmat or pg.find_penhmat(db)
                 setup.penhmain = setup.penhmain or pg.find_penhmain(db)
         lay = QVBoxLayout(self)
-        text = ("ARGUS no incluye penhmat ni penhmain: cada usuario los compila en su ordenador (optimizados para "
-                "él) dentro de su carpeta de penhan, y pueden ser de Windows, de Linux o de macOS. Diga dónde está esa "
-                "carpeta: ARGUS busca en ella la base de datos (database), penhmat y penhmain. Con penhmat genera los "
-                ".mat que faltan (los tejidos de un TAC y los materiales de la lista de PENELOPE) y copia los ficheros "
-                "ENDF que necesitan a la carpeta donde se simula.")
+        text = ("Your own penhan: you can compile penhmat and penhmain on your computer inside your penhan folder "
+                "(Windows or Linux programs). Choose that folder: ARGUS looks in it for the database (database), "
+                "penhmat and penhmain. With penhmat it generates the missing .mat files (the tissues of a CT and the "
+                "materials of the PENELOPE list) and copies the ENDF files they need to the folder where the "
+                "simulation runs.")
+        # 0.23.0 (ADR-036): ARGUS comes with PENHAN 2026.5 (Rafael, 14-12-2026); this dialog is for the user's own.
+        from ..penhan.bundle import find_bundle
+
+        bundle = find_bundle()
+        if bundle is not None and bundle.ok:
+            head = (f"ARGUS comes with {bundle.label} ({bundle.root}): it simulates on the processors or on an NVIDIA "
+                    "graphics card (choose it in “Run penhmain”), and its penhmat generates the .mat files if you do "
+                    "not choose yours here (leave penhmat empty). ")
+        else:
+            head = "PENHAN of ARGUS is not installed with this ARGUS. "
+        text = head + text
         if reason:
             text = f"<b>{html.escape(reason)}</b><br>{html.escape(text)}"
         else:
@@ -177,18 +188,19 @@ class PenhanSetupDialog(QDialog):
         lay.addLayout(form)
         here = lambda: _field_path(self.root) or start  # noqa: E731
         root = setup.database.parent if setup.database is not None else ""
-        self.root = _path_row(self, form, "Carpeta de penhan:", root, "dir", "Carpeta de penhan", here)
-        self.database = _path_row(self, form, "Base de datos:", setup.database, "dir",
-                                  "Carpeta database de penhan (pdfiles, pdhan, ENDF_data)", here)
+        self.root = _path_row(self, form, "penhan folder:", root, "dir", "penhan folder", here)
+        self.database = _path_row(self, form, "Database:", setup.database, "dir",
+                                  "penhan database folder (pdfiles, pdhan, ENDF_data)", here)
         self.db_state = self._state(form)
-        self.penhmat = _path_row(self, form, "penhmat:", setup.penhmat, "file", "Ejecutable de penhmat", here)
+        self.penhmat = _path_row(self, form, "penhmat:", setup.penhmat, "file", "penhmat executable", here)
         self.penhmat_state = self._state(form)
-        self.penhmain = _path_row(self, form, "penhmain:", setup.penhmain, "file", "Ejecutable de penhmain", here)
+        self.penhmain = _path_row(self, form, "penhmain:", setup.penhmain, "file", "penhmain executable", here)
         self.penhmain_state = self._state(form)
         endf = setup.endf or (setup.database / "ENDF_data" if setup.database is not None else None)
-        self.endf = _path_row(self, form, "Ficheros ENDF:", endf, "dir", "Carpeta de los ficheros ENDF", here)
-        self.endf.setToolTip("Con protones o alfas, penhmain lee de la carpeta donde se simula los ficheros ENDF que "
-                             "lista cada .mat: ARGUS los copia de esta carpeta (por defecto, database/ENDF_data)")
+        self.endf = _path_row(self, form, "ENDF files:", endf, "dir", "Folder of the ENDF files", here)
+        self.endf.setToolTip("With protons or alphas, penhmain reads the ENDF files listed in each .mat from the "
+                             "folder where the simulation runs: ARGUS copies them from this folder (by default, "
+                             "database/ENDF_data)")
         if setup.endf is None and endf is not None:
             self._auto["endf"] = str(endf)
         # Lo que había al abrir: los campos que estaban dentro de la carpeta de penhan (o de la base de datos) la
@@ -196,9 +208,9 @@ class PenhanSetupDialog(QDialog):
         self._root_prev = _field_path(self.root)
         self._db_prev = _field_path(self.database)
         self.endf_state = self._state(form)
-        self.rb_use = QRadioButton("Generar con este penhmat los .mat que falten (panel Materiales → «Generar .mat y "
-                                   "ENDF…» y «Preparar la carpeta de simulación»)")
-        self.rb_off = QRadioButton("No hace falta: los .mat los genero yo (ARGUS solo copia los ficheros ENDF)")
+        self.rb_use = QRadioButton("Generate the missing .mat files with this penhmat (Materials panel → "
+                                   "“Generate .mat and ENDF…” and “Prepare simulation folder…”)")
+        self.rb_off = QRadioButton("Not needed: I generate the .mat files myself (ARGUS only copies the ENDF files)")
         group = QButtonGroup(self)
         group.addButton(self.rb_use)
         group.addButton(self.rb_off)
@@ -206,9 +218,9 @@ class PenhanSetupDialog(QDialog):
         lay.addWidget(self.rb_use)
         lay.addWidget(self.rb_off)
         test_row = QHBoxLayout()
-        self.btn_test = QPushButton("Probar penhmat")
-        self.btn_test.setToolTip("Genera agua líquida (n.º 278 de la lista de PENELOPE) en la carpeta database con un "
-                                 "nombre temporal, comprueba el .mat y lo borra")
+        self.btn_test = QPushButton("Test penhmat")
+        self.btn_test.setToolTip("Generate liquid water (No. 278 of the PENELOPE list) in the database folder with a "
+                                 "temporary name, check the .mat and delete it")
         self.btn_test.clicked.connect(self.test_penhmat)
         self.test_state = QLabel("")
         self.test_state.setWordWrap(True)
@@ -217,8 +229,8 @@ class PenhanSetupDialog(QDialog):
         test_row.addWidget(self.test_state, 1)
         lay.addLayout(test_row)
         self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        self.buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Guardar")
-        self.buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancelar")
+        self.buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Save")
+        self.buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancel")
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
         lay.addWidget(self.buttons)
@@ -296,30 +308,30 @@ class PenhanSetupDialog(QDialog):
     def _update(self) -> None:
         self._timer.stop()
         db = _field_path(self.database)
-        probs = pg.database_problems(db) if db else ["elija la carpeta database de penhan"]
+        probs = pg.database_problems(db) if db else ["choose the penhan database folder"]
         if probs:
             self.db_state.setText(_colored("✖ " + probs[0], BAD_COLOR))
         else:
             n = len(mg.material_list(db))
-            self.db_state.setText(_colored(f"✔ pdfiles, pdhan y ENDF_data; {n} materiales en la lista de PENELOPE"
-                                           if n else "✔ pdfiles, pdhan y ENDF_data (sin material-list.txt)", OK_COLOR))
+            self.db_state.setText(_colored(f"✔ pdfiles, pdhan and ENDF_data; {n} materials in the PENELOPE list"
+                                           if n else "✔ pdfiles, pdhan and ENDF_data (no material-list.txt)", OK_COLOR))
         endf = _field_path(self.endf)
         if endf is None and db is not None and (db / "ENDF_data").is_dir():
-            self.endf_state.setText(_colored("vacío: los ENDF que falten se copian de los de la base de datos "
+            self.endf_state.setText(_colored("empty: the missing ENDF files are copied from those of the database "
                                              "(database/ENDF_data)", GREY))
         elif endf is None:
-            self.endf_state.setText(_colored("no se ha elegido: sin ella, los ENDF que falten no se pueden copiar",
+            self.endf_state.setText(_colored("not chosen: without it, the missing ENDF files cannot be copied",
                                              WAIT_COLOR))
         elif not endf.is_dir():
-            self.endf_state.setText(_colored(f"✖ no existe la carpeta {endf}", BAD_COLOR))
+            self.endf_state.setText(_colored(f"✖ the folder {endf} does not exist", BAD_COLOR))
         else:
             try:
                 n = sum(1 for f in endf.iterdir() if f.is_file() and f.suffix.lower() in ("", ".dat", ".txt", ".endf")
                         and not f.name.lower().startswith(("readme", "isotopic")))
             except OSError:
                 n = 0
-            self.endf_state.setText(_colored(f"✔ {plural(n, 'fichero')} ENDF" if n else
-                                             "⚠ no parece tener ficheros ENDF", OK_COLOR if n else WAIT_COLOR))
+            self.endf_state.setText(_colored(f"✔ {plural(n, 'ENDF file')}" if n else
+                                             "⚠ it does not seem to contain ENDF files", OK_COLOR if n else WAIT_COLOR))
         off = self.rb_off.isChecked()
         self._exe_state(self.penhmat, self.penhmat_state, "penhmat", off)
         self._exe_state(self.penhmain, self.penhmain_state, "penhmain", False)
@@ -328,7 +340,14 @@ class PenhanSetupDialog(QDialog):
     def _exe_state(self, edit: QLineEdit, label: QLabel, what: str, off: bool) -> None:
         p = _field_path(edit)
         if p is None:
-            label.setText(_colored("no se ha elegido" + (" (no hace falta)" if off else ""), GREY))
+            from ..penhan.bundle import find_bundle
+
+            b = find_bundle()
+            extra = " (not needed)" if off else ""
+            if b is not None and b.ok and not off:  # 0.23.0: PENHAN of ARGUS does it
+                extra = (f": ARGUS uses that of {b.label}" if what == "penhmat" else
+                         f": in “Run penhmain” you can choose {b.label}")
+            label.setText(_colored("not chosen" + extra, GREY))
             return
         info = pg.exe_info(p)
         if info.system is None:
@@ -337,16 +356,16 @@ class PenhanSetupDialog(QDialog):
 
         def show(launch: pg.Launch) -> None:
             if what == "penhmain":
-                hint = pg.run_hint(info, "caso.in")
+                hint = pg.run_hint(info, "case.in")
                 ok = launch.ok
-                text = f"{info.description}; se lanza {hint}" + ("" if ok else f" ({launch.note})")
+                text = f"{info.description}; launched {hint}" + ("" if ok else f" ({launch.note})")
                 label.setText(_colored(("✔ " if ok else "⚠ ") + text, OK_COLOR if ok else WAIT_COLOR))
             else:
                 label.setText(_colored(("✔ " if launch.ok else "✖ ") + launch.note,
                                        GREY if off else (OK_COLOR if launch.ok else BAD_COLOR)))
 
         if _needs_wsl_check(info):
-            label.setText(_colored(f"{info.description}: comprobando WSL…", WAIT_COLOR))
+            label.setText(_colored(f"{info.description}: checking WSL…", WAIT_COLOR))
             self._run(lambda _p, _c: pg.launch_for(info), lambda launch: _alive(label) and show(launch))
         else:
             show(pg.launch_for(info))
@@ -376,7 +395,7 @@ class PenhanSetupDialog(QDialog):
         if ids and pid not in ids:
             pid = ids[0]
         self.btn_test.setEnabled(False)
-        self.test_state.setText(_colored("Ejecutando penhmat…", WAIT_COLOR))
+        self.test_state.setText(_colored("Running penhmat…", WAIT_COLOR))
 
         def work(_progress, cancel):
             info = pg.exe_info(setup.penhmat)
@@ -397,12 +416,12 @@ class PenhanSetupDialog(QDialog):
             except OSError:
                 pass
             n = nuc.nisot if nuc is not None and nuc.uses_endf else 0
-            return True, f"{head.name if head else 'material'}, {plural(n, 'fichero')} ENDF", dt
+            return True, f"{head.name if head else 'material'}, {plural(n, 'ENDF file')}", dt
 
         def done(res):
             ok, text, dt = res
-            secs = f" ({dt:.1f} s)".replace(".", ",") if dt else ""
-            self.test_state.setText(_colored(("✔ penhmat funciona: " if ok else "✖ ") + text + secs,
+            secs = f" ({dt:.1f} s)" if dt else ""
+            self.test_state.setText(_colored(("✔ penhmat works: " if ok else "✖ ") + text + secs,
                                              OK_COLOR if ok else BAD_COLOR))
             self.btn_test.setEnabled(True)
 
@@ -433,10 +452,11 @@ def _alive(label: QLabel) -> bool:
 # Panel Materiales → «Generar .mat y ENDF…»
 # ---------------------------------------------------------------------------------------------------------------------
 
-STATUS_TEXT = {"done": "generado", "exists": "ya había otro con ese nombre: no se ha tocado", "failed": "ERROR",
-               "cancelled": "cancelado"}
-ENDF_TEXT = {"done": "copiado", "same": "ya estaba (igual)", "conflict": "ya hay OTRO con ese nombre: no se toca",
-             "failed": "no se ha podido copiar", "missing": "NO ESTÁ en la carpeta de los ENDF"}
+STATUS_TEXT = {"done": "generated", "exists": "another file with that name was already there: left untouched",
+               "failed": "ERROR", "cancelled": "cancelled"}
+ENDF_TEXT = {"done": "copied", "same": "already there (identical)",
+             "conflict": "ANOTHER file with that name is already there: left untouched",
+             "failed": "could not be copied", "missing": "NOT in the ENDF folder"}
 COLORS = {"done": OK_COLOR, "same": GREY, "exists": WAIT_COLOR, "conflict": WAIT_COLOR, "failed": BAD_COLOR,
           "missing": BAD_COLOR, "cancelled": GREY}
 
@@ -447,7 +467,7 @@ class CompleteMaterialsDialog(QDialog):
     def __init__(self, parent, doc, geo, folder: str | Path, settings, copy_endf: bool = True, in_name: str = "",
                  assign=None):
         super().__init__(parent)
-        self.setWindowTitle("Generar .mat y ENDF")
+        self.setWindowTitle("Generate .mat and ENDF files")
         self.assign = assign  # () -> bool: «Asignar materiales…» de la ventana (los que ARGUS no ha identificado)
         self.doc = doc
         self.geo = geo
@@ -455,17 +475,18 @@ class CompleteMaterialsDialog(QDialog):
         self.settings = settings
         self.plan: mg.MatPlan | None = None
         self.finished_plan: mg.MatPlan | None = None
-        self.setup: pg.PenhanSetup = penhan_setup(settings)
+        self.setup: pg.PenhanSetup = effective_penhan_setup(settings)  # 0.23.0: PENHAN of ARGUS if not chosen
         self._launch: pg.Launch | None = None
         self._task: _Task | None = None
         self._check: _Task | None = None
         self._closing = False
         lay = QVBoxLayout(self)
-        what = f" de <b>{html.escape(in_name)}</b>" if in_name else ""
-        intro = QLabel(f"Los .mat{what} que faltan en <tt>{html.escape(str(self.folder))}</tt> se generan con su "
-                       "penhmat (en su carpeta database, con las respuestas de materiales.txt) y los ficheros ENDF que "
-                       "listan se copian desde la carpeta de los ENDF (Opciones → Programas de penhan): con protones o "
-                       "alfas, penhmain los lee de la carpeta donde se ejecuta. No se sustituye ningún fichero.")
+        what = f" of <b>{html.escape(in_name)}</b>" if in_name else ""
+        intro = QLabel(f"The missing .mat files{what} in <tt>{html.escape(str(self.folder))}</tt> are generated with "
+                       "your penhmat (in its database folder, with the answers of materials.txt), and the ENDF files "
+                       "they list are copied from the ENDF folder (Options → “penhan programs (penhmat and "
+                       "penhmain)…”): with protons or alphas, penhmain reads them from the folder where it runs. "
+                       "No file is replaced.")
         intro.setWordWrap(True)
         intro.setTextFormat(Qt.TextFormat.RichText)
         lay.addWidget(intro)
@@ -474,14 +495,14 @@ class CompleteMaterialsDialog(QDialog):
         self.penhmat_label.setTextFormat(Qt.TextFormat.RichText)
         lay.addWidget(self.penhmat_label)
         self.table = QTableWidget(0, 3)
-        self.table.setHorizontalHeaderLabels(["Fichero", "Qué es", "Estado"])
+        self.table.setHorizontalHeaderLabels(["File", "What it is", "Status"])
         self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         self.table.verticalHeader().setVisible(False)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setWordWrap(False)
         lay.addWidget(self.table, 1)
-        self.copy_endf = QCheckBox("Copiar también a esta carpeta los ficheros ENDF que listan los .mat (hacen falta "
-                                   "si penhmain se ejecuta aquí)")
+        self.copy_endf = QCheckBox("Also copy to this folder the ENDF files listed in the .mat files (needed if "
+                                   "penhmain runs here)")
         self.copy_endf.setChecked(copy_endf)
         self.copy_endf.toggled.connect(lambda _on: self._fill())
         lay.addWidget(self.copy_endf)
@@ -493,16 +514,16 @@ class CompleteMaterialsDialog(QDialog):
         self.progress.setVisible(False)
         lay.addWidget(self.progress)
         self.buttons = QDialogButtonBox()
-        self.btn_assign = self.buttons.addButton("Asignar materiales…", QDialogButtonBox.ButtonRole.ActionRole)
-        self.btn_assign.setToolTip("Elegir de la lista de PENELOPE o de sus materiales personalizados los que ARGUS no "
-                                   "sabe de qué están hechos")
+        self.btn_assign = self.buttons.addButton("Assign materials…", QDialogButtonBox.ButtonRole.ActionRole)
+        self.btn_assign.setToolTip("For the materials ARGUS cannot identify, choose one from the PENELOPE list "
+                                   "or from your custom materials")
         self.btn_assign.clicked.connect(self.assign_materials)
-        self.btn_endf = self.buttons.addButton("Carpeta de los ENDF…", QDialogButtonBox.ButtonRole.ActionRole)
-        self.btn_endf.setToolTip("Dónde están sus ficheros ENDF (si no, se usan los de database/ENDF_data)")
+        self.btn_endf = self.buttons.addButton("ENDF folder…", QDialogButtonBox.ButtonRole.ActionRole)
+        self.btn_endf.setToolTip("Where your ENDF files are (otherwise those of database/ENDF_data are used)")
         self.btn_endf.clicked.connect(self.choose_endf_folder)
-        self.btn_setup = self.buttons.addButton("Programas de penhan…", QDialogButtonBox.ButtonRole.ActionRole)
-        self.go = self.buttons.addButton("Generar y copiar", QDialogButtonBox.ButtonRole.AcceptRole)
-        self.close_btn = self.buttons.addButton("Cerrar", QDialogButtonBox.ButtonRole.RejectRole)
+        self.btn_setup = self.buttons.addButton("penhan programs…", QDialogButtonBox.ButtonRole.ActionRole)
+        self.go = self.buttons.addButton("Generate and copy", QDialogButtonBox.ButtonRole.AcceptRole)
+        self.close_btn = self.buttons.addButton("Close", QDialogButtonBox.ButtonRole.RejectRole)
         self.btn_setup.clicked.connect(self.configure)
         self.go.clicked.connect(self.run)
         self.close_btn.clicked.connect(self.reject)
@@ -514,7 +535,7 @@ class CompleteMaterialsDialog(QDialog):
     def refresh(self) -> None:
         from ..penhan.simfolder import find_database
 
-        self.setup = penhan_setup(self.settings)
+        self.setup = effective_penhan_setup(self.settings)  # 0.23.0: PENHAN of ARGUS for what is not chosen
         self.database = self.setup.database or find_database(self.folder)  # para los ENDF, aunque no se haya dicho
         self.plan = mg.plan_materials(self.doc, self.geo, self.folder, self.database, endf_dir=self.setup.endf)
         self._launch = None
@@ -552,8 +573,13 @@ class CompleteMaterialsDialog(QDialog):
         rows = []
         if self.setup.penhmat is not None and not self.setup.penhmat_off:
             head = f"penhmat: {self.setup.penhmat}"
+            if self.setup.bundled_penhmat:  # 0.23.0 (ADR-036)
+                from ..penhan.bundle import find_bundle
+
+                b = find_bundle()
+                head = f"penhmat ({b.label if b is not None else 'PENHAN of ARGUS'}): {self.setup.penhmat}"
             if checking:
-                self.penhmat_label.setText(_colored(head + " (comprobando cómo se ejecuta…)", WAIT_COLOR))
+                self.penhmat_label.setText(_colored(head + " (checking how it runs…)", WAIT_COLOR))
             elif self._launch is not None:
                 ok = self._launch.ok
                 self.penhmat_label.setText(_colored(("✔ " if ok else "✖ ") + f"{head}: {self._launch.note}",
@@ -561,20 +587,20 @@ class CompleteMaterialsDialog(QDialog):
             else:
                 self.penhmat_label.setText(_colored(head, GREY))
         else:
-            self.penhmat_label.setText(_colored(self.setup.penhmat_problem() or "sin penhmat", GREY))
+            self.penhmat_label.setText(_colored(self.setup.penhmat_problem() or "no penhmat", GREY))
         for j in plan.mats:
             if j.status:
                 state = STATUS_TEXT.get(j.status, j.status) + (f": {j.message}" if j.message else "")
                 color = COLORS.get(j.status, GREY)
             elif not j.possible:
-                state, color = f"no se puede generar: {j.reason}", BAD_COLOR
+                state, color = f"cannot be generated: {j.reason}", BAD_COLOR
             elif checking:
-                state, color = "se generará con penhmat (comprobando penhmat…)", WAIT_COLOR
+                state, color = "will be generated with penhmat (checking penhmat…)", WAIT_COLOR
             elif self.can_generate:
-                state, color = "se generará con penhmat", "#2a7"
+                state, color = "will be generated with penhmat", "#2a7"
             else:
                 why = self._launch.note if self._launch is not None else self.setup.penhmat_problem()
-                state, color = f"no se puede generar: {why}", BAD_COLOR
+                state, color = f"cannot be generated: {why}", BAD_COLOR
             rows.append((j.fname, j.what or "material", state, color))
         for e in plan.endf:
             if e.status:
@@ -583,10 +609,10 @@ class CompleteMaterialsDialog(QDialog):
             elif e.source is None:
                 state, color = e.message or ENDF_TEXT["missing"], BAD_COLOR
             elif self.copy_endf.isChecked():
-                state, color = f"se copiará desde {e.source.parent} ({human_size(e.size)})", "#2a7"
+                state, color = f"will be copied from {e.source.parent} ({human_size(e.size)})", "#2a7"
             else:
-                state, color = "no se copia (casilla sin marcar)", GREY
-            rows.append((e.name, "datos ENDF de " + ", ".join(e.materials), state, color))
+                state, color = "not copied (box not checked)", GREY
+            rows.append((e.name, "ENDF data for " + ", ".join(e.materials), state, color))
         t = self.table
         t.setRowCount(len(rows))
         for i, (name, what, state, color) in enumerate(rows):
@@ -609,18 +635,17 @@ class CompleteMaterialsDialog(QDialog):
         n_endf = len(plan.endf_to_copy) if self.copy_endf.isChecked() else 0
         msg = []
         if plan.empty:
-            msg.append("No falta ningún .mat ni ningún fichero ENDF en la carpeta del .in.")
+            msg.append("No .mat file or ENDF file is missing in the folder of the .in.")
         if plan.hadrons is False:
-            msg.append(no_endf_reason(self.doc) + " (no se copian).")
+            msg.append(no_endf_reason(self.doc) + " (they are not copied).")
         elif plan.mats and not self.copy_endf.isChecked() and plan.to_generate:
-            msg.append("Los ENDF de los .mat que se generen no se copiarán (casilla sin marcar).")
+            msg.append("The ENDF files of the .mat files that are generated will not be copied (box not checked).")
         copy = self.copy_endf.isChecked() and plan.hadrons is not False
         if n_gen:
-            msg.append(f"Se generará{'n' if n_gen > 1 else ''} {n_gen} .mat"
-                       + (" y se copiarán los ficheros ENDF que listen." if copy else "."))
+            msg.append(f"{plural(n_gen, '.mat file')} will be generated"
+                       + (" and the ENDF files they list will be copied." if copy else "."))
         if n_endf:
-            msg.append(f"Se {'copiará' if n_endf == 1 else 'copiarán'} {plural(n_endf, 'fichero')} ENDF de los .mat "
-                       "que ya están "
+            msg.append(f"{plural(n_endf, 'ENDF file')} of the .mat files already in the folder will be copied "
                        f"({human_size(plan.endf_bytes)}).")
         self.status.setText(html.escape(" ".join(msg)))
         self.go.setEnabled(bool(n_gen or n_endf) and self._task is None and not checking)
@@ -637,7 +662,7 @@ class CompleteMaterialsDialog(QDialog):
     def choose_endf_folder(self) -> None:
         """«Carpeta de los ENDF…»: se guarda (como en Opciones → Programas de penhan) y se vuelve a planear."""
         start = self.setup.endf_folder() or self.setup.database or self.folder
-        d = QFileDialog.getExistingDirectory(self, "Carpeta de los ficheros ENDF", str(start))
+        d = QFileDialog.getExistingDirectory(self, "Folder of the ENDF files", str(start))
         if not d:
             return
         setup = penhan_setup(self.settings)
@@ -685,7 +710,7 @@ class CompleteMaterialsDialog(QDialog):
         self.btn_setup.setEnabled(False)
         self.progress.setVisible(True)
         self.progress.setRange(0, 0)
-        self.status.setText("Trabajando…")
+        self.status.setText("Working…")
         task.start()
 
     def _on_progress(self, a: int, b: int, text: str) -> None:
@@ -703,8 +728,8 @@ class CompleteMaterialsDialog(QDialog):
         lines = mg.summary(plan)
         bad = any(j.status == "failed" for j in plan.mats) or any(e.status in ("failed", "missing")
                                                                    for e in plan.endf)
-        self.status.setText(_colored(" ".join(lines) or "Nada que hacer.", BAD_COLOR if bad else OK_COLOR))
-        self.close_btn.setText("Cerrar")
+        self.status.setText(_colored(" ".join(lines) or "Nothing to do.", BAD_COLOR if bad else OK_COLOR))
+        self.close_btn.setText("Close")
         self.btn_setup.setEnabled(True)
         if self._closing:
             super().reject()
@@ -712,7 +737,7 @@ class CompleteMaterialsDialog(QDialog):
     def _failed(self, msg: str) -> None:
         self._task = None
         self.progress.setVisible(False)
-        self.status.setText(_colored(f"Error inesperado: {msg}", BAD_COLOR))
+        self.status.setText(_colored(f"Unexpected error: {msg}", BAD_COLOR))
         self.btn_setup.setEnabled(True)
         if self._closing:
             super().reject()
@@ -726,7 +751,7 @@ class CompleteMaterialsDialog(QDialog):
             self._task.cancel.set()
             self._closing = True
             self.close_btn.setEnabled(False)
-            self.status.setText("Cancelando…")
+            self.status.setText("Cancelling…")
             return
         if self._check is not None:
             self._check.cancel.set()

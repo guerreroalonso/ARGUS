@@ -106,7 +106,7 @@ def test_measured_dose_is_absolute_and_compared_at_its_points(qtbot, win, tmp_pa
     assert win.add_measured(meas) is not None
     cv = win.curves_view
     stats = win.compare.stats.text()
-    assert "(3 puntos" in stats, stats  # antes, «11 puntos» (los de la simulación entre las medidas)
+    assert "(3 points" in stats, stats  # antes, «11 puntos» (los de la simulación entre las medidas)
     cv.mode.setCurrentIndex(cv.mode.findData("diff"))
     pts = [ln for ln in cv.axes_cmp.lines if len(ln.get_xdata()) == 3]
     assert pts and np.allclose(pts[0].get_xdata(), [0.5, 1.5, 2.5])
@@ -116,7 +116,7 @@ def test_measured_dose_is_absolute_and_compared_at_its_points(qtbot, win, tmp_pa
     u.count.setValue(1e9)
     so = next(so for o, so in cv.shown_overlays if o.measured)
     assert so.series[0].y.tolist() == [2.0, 1.9, 1.8]  # antes, 2e9 Gy
-    assert "(3 puntos" in win.compare.stats.text()
+    assert "(3 points" in win.compare.stats.text()
 
 
 # -- 7. la energía exacta de psource.dat en la ventana -----------------------------------------------------------------
@@ -136,7 +136,7 @@ def test_exact_energy_of_the_source_in_the_window(qtbot, win, tmp_path):
     cv = win.curves_view
     assert cv.axes_main.get_ylim()[1] < 1.0  # 1/MeV: sin el pico de 2,7e14 que aplastaba el resto
     texts = [t.get_text() for t in cv.axes_main.texts]
-    assert any("26.86 % de las partículas" in t for t in texts), texts
+    assert any("26.86% of the particles" in t for t in texts), texts
     emean = next(m for m in win.metrics.results if m.key == "emean")
     assert emean.value == pytest.approx(_true_mean_mev(), abs=1e-3)
     sp = win.spectro
@@ -145,7 +145,7 @@ def test_exact_energy_of_the_source_in_the_window(qtbot, win, tmp_path):
     sp.recompute()
     assert "0.459 " in sp.win_out.text(), sp.win_out.text()  # 0,190 del continuo y 0,269 a 100 MeV exactos
     cols, data = cv.table_rows()
-    k = next(i for i, c in enumerate(cols) if "energía exacta" in c)
+    k = next(i for i, c in enumerate(cols) if "discrete line" in c)
     assert data[k][-1] == pytest.approx(0.2685868) and np.isnan(data[k][0])
 
 

@@ -1,59 +1,67 @@
-ARGUS: cómo instalarlo
-======================
+ARGUS: how to install it
+========================
 
-ARGUS construye y muestra geometrías de PENGEOM y ficheros de entrada de penhan (PENELOPE), y lee sus
-resultados. No incluye los programas de penhan (penhmain, penhmat...): cuando hacen falta, ARGUS pregunta
-dónde están.
+ARGUS builds and shows PENGEOM geometries and penhan (PENELOPE) input files, runs them and reads their results.
 
-Elija el paquete de su ordenador:
+Since version 0.23.0 it comes with PENHAN 2026.5, an improved penhan, already compiled: penhmain on the processors
+(several at once) or on an NVIDIA graphics card (GTX 10xx or later), penhmat and the PENELOPE/PENHAN database. When
+you run a simulation, you choose your own penhmain, PENHAN on the processors or PENHAN on the graphics card. You can
+still use your own penhan (Options > "penhan programs").
 
-  * Windows 10 u 11 (64 bits) ............... ARGUS-<versión>-Windows-instalador.exe
-  * macOS 13 o posterior, chip Apple (M1...) . ARGUS-<versión>-macOS-AppleSilicon.dmg
-  * macOS 13 o posterior, procesador Intel ... ARGUS-<versión>-macOS-Intel.dmg
-      (menú Apple > Acerca de este Mac: pone «Chip Apple...» o «Procesador ... Intel ...»)
-  * Linux de 64 bits (Ubuntu 22.04, Debian 12, Fedora 36 o posteriores)
-      ........................................ ARGUS-<versión>-Linux-x86_64.tar.gz (o .7z)
+From version 0.23.1 ARGUS prepares PENHAN for your computer: it looks at its processors and its NVIDIA card, if it
+has one, and runs a short test of PENHAN on each. The installer of Windows does it at the end; on Linux, ARGUS does it
+the first time it opens. It does it again by itself if the processors, the card or its driver change. The Run window
+then says what it found and chooses the card when the test ran on it, and the processors otherwise. PENHAN carries
+code made for every generation of NVIDIA cards from the GTX 10xx to the RTX 50xx; it is not compiled on your
+computer, because compiling it there gives the same program.
 
-Si el paquete tiene contraseña, se la da quien le pasó el enlace.
+Choose the package for your computer:
+
+  * Windows 10 or 11 (64-bit) ................ ARGUS-<version>-Windows-installer.exe
+  * 64-bit Linux (Ubuntu 22.04, Debian 12, Fedora 36 or later)
+      ........................................ ARGUS-<version>-Linux-x86_64.tar.gz (or .7z)
+
+(There are no more packages for macOS from version 0.23.0.)
+
+If the package has a password, the person who sent you the link gives it to you.
 
 
 Windows
 -------
-1. Doble clic en el instalador. Si sale «Windows protegió su PC», pulse «Más información» y después
-   «Ejecutar de todas formas» (ARGUS no lleva la firma de un certificado comercial).
-2. Si lo pide, escriba la contraseña.
-3. Por omisión se instala solo para usted, sin permisos de administrador. ARGUS queda en el menú Inicio, y
-   en «Abrir con» de los ficheros .geo y .in.
-Para quitarlo: Configuración > Aplicaciones > ARGUS > Desinstalar.
-Los programas de penhan se ejecutan en WSL, como siempre.
-
-
-macOS
------
-1. Doble clic en el .dmg (si lo pide, escriba la contraseña).
-2. Arrastre ARGUS a la carpeta Aplicaciones.
-3. La primera vez macOS no lo abre, porque ARGUS no está firmado por Apple: pulse «OK» en el aviso, vaya a
-   Ajustes del Sistema > Privacidad y seguridad, baje hasta el final y pulse «Abrir igualmente» junto a
-   ARGUS (y confírmelo). Solo hace falta la primera vez.
+1. Double-click the installer. If "Windows protected your PC" appears, click "More info" and then "Run
+   anyway" (ARGUS is not signed with a commercial certificate).
+2. If it asks for it, type the password.
+3. By default it is installed for you only, without administrator rights. ARGUS appears in the Start menu
+   and in "Open with" for .geo and .in files.
+4. "PENHAN 2026.5" is checked in the list of components (about 1 GB). Uncheck it only if you will always use
+   your own penhan.
+5. At the end, "Preparing PENHAN for this computer" takes a few seconds (up to a few minutes the first time on a
+   card such as the H100, while its driver prepares the code). Nothing it finds can stop the installation.
+To remove it: Settings > Apps > ARGUS > Uninstall.
+Your own penhmain can be a Windows program or a Linux one (that one runs with WSL).
+For PENHAN on the graphics card: an NVIDIA driver 528 or later (GeForce Experience or nvidia.com).
 
 
 Linux
 -----
-1. Descomprímalo:          tar xzf ARGUS-<versión>-Linux-x86_64.tar.gz
-   Si es el .7z (con contraseña):  7z x ARGUS-<versión>-Linux-x86_64.7z   y después el tar xzf de arriba
-   (7z viene en el paquete «7zip» o «p7zip-full» de su distribución).
-2. Para tenerlo en el menú de aplicaciones:   ./instalar.sh   (sin permisos de administrador)
-   O ábralo directamente:   ./ARGUS/ARGUS
+1. Extract it:          tar xzf ARGUS-<version>-Linux-x86_64.tar.gz
+   If it is the .7z (with a password):  7z x ARGUS-<version>-Linux-x86_64.7z   and then the tar xzf above
+   (7z comes in the "7zip" or "p7zip-full" package of your distribution).
+2. To have it in the applications menu:   ./install.sh   (without administrator rights)
+   Or open it directly:   ./ARGUS/ARGUS
+   (To prepare PENHAN for this computer at once and see what it found:   ./ARGUS/ARGUS --equipo )
+PENHAN 2026.5 is in ARGUS/penhan (penhmain, penhmat and penhmain-sum are static programs; those of the graphics
+card need only the C libraries of the system and the NVIDIA driver).
+For PENHAN on the graphics card: an NVIDIA driver 525 or later.
 
 
-Si algo no funciona
--------------------
-ARGUS se puede comprobar a sí mismo: con la opción --comprobar abre su ventana unos segundos, prueba lo que
-necesita (Numba, lectura de TACs, gráficas, vídeo, OpenGL) y escribe un informe, argus_comprobacion.txt, en
-la carpeta desde la que se ejecute. Envíe ese informe a quien le dio ARGUS.
+If something does not work
+--------------------------
+ARGUS can check itself: with the option --check it opens its window for a few seconds, tests what it needs
+(Numba, reading CTs, plots, video, OpenGL, PENHAN and the NVIDIA card) and writes a report, argus_check.txt, in
+the folder from which it is run. Send that report to the person who gave you ARGUS.
 
-  * Windows (en «Símbolo del sistema»):
-        start /wait "" "%LOCALAPPDATA%\Programs\ARGUS\ARGUS.exe" --comprobar
-    (si lo instaló para todos los usuarios: "C:\Program Files\ARGUS\ARGUS.exe")
-  * macOS (en Terminal):   /Applications/ARGUS.app/Contents/MacOS/ARGUS --comprobar
-  * Linux:                 ./ARGUS/ARGUS --comprobar
+  * Windows (in "Command Prompt"):
+        start /wait "" "%LOCALAPPDATA%\Programs\ARGUS\ARGUS.exe" --check
+    (if you installed it for all users: "C:\Program Files\ARGUS\ARGUS.exe")
+  * Linux:                 ./ARGUS/ARGUS --check

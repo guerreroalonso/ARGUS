@@ -1,51 +1,42 @@
-"""Números en los textos de la interfaz, como se escriben en español.
+"""Numbers in interface texts, written the English way (0.18.0, ADR-027).
 
-* Enteros: los de cinco cifras o más, con los millares separados por un espacio fino que no se parte al final de una
-  línea («43 200», «1 000 000»); los de cuatro, juntos («1000», «2259»), como recomienda la RAE.
-* Reales: con coma decimal («0,5 cm»).
+* Integers: thousands separated by commas from four digits on ("2,259", "43,200", "1,000,000"), as the penhan and
+  PENELOPE manuals write them ("NBE ≤ 1,000", "8,570 showers per second").
+* Reals: decimal point ("0.5 cm").
 """
 
 from __future__ import annotations
 
 import math
-
-THIN_NBSP = " "  # espacio fino que no se parte
+import re
 
 
 def fmt_int(n: int | float) -> str:
-    """«2259», «43 200», «-12 500»."""
-    n = int(n)
-    s = str(abs(n))
-    if len(s) >= 5:
-        groups = []
-        while s:
-            groups.append(s[-3:])
-            s = s[:-3]
-        s = THIN_NBSP.join(reversed(groups))
-    return ("-" if n < 0 else "") + s
+    """259, 2,259, 43,200, -12,500."""
+    return f"{int(n):,}"
 
 
 def fmt_num(v: float, digits: int = 4) -> str:
-    """Un real con ``digits`` cifras significativas y coma decimal («0,5», «1,234e-05»)."""
+    """A real with ``digits`` significant figures ("0.5", "1.234e-05")."""
     if not math.isfinite(v):
         return str(v)
-    return f"{v:.{digits}g}".replace(".", ",")
+    return f"{v:.{digits}g}"
 
 
 def fmt_count(n: float) -> str:
-    """Un número de lluvias o de partículas: entero, con sus millares, hasta mil millones («200 000», «1500»); más,
-    en notación científica corta («2e9», «1,5e10»), como se escribe en el .in."""
+    """A number of showers or primary particles: an integer with its thousands up to a thousand million ("200,000",
+    "1,500"); beyond that, short scientific notation ("2e9", "1.5e10"), as it is written in the .in."""
     v = float(n)
     if not math.isfinite(v):
         return str(v)
     if abs(v) < 1e9:
         return fmt_int(round(v)) if abs(v - round(v)) < 1e-6 * max(abs(v), 1.0) else fmt_num(v, 6)
     m, e = f"{v:.3g}".split("e")
-    return f"{m.replace('.', ',')}e{int(e)}"
+    return f"{m}e{int(e)}"
 
 
 def fmt_energy(v: float, digits: int = 6) -> str:
-    """Una energía en eV con la unidad que le va («1,5 MeV», «661,657 keV», «50 eV»)."""
+    """An energy in eV with the unit that suits it ("1.5 MeV", "661.657 keV", "50 eV")."""
     a = abs(v)
     for factor, unit in ((1e9, "GeV"), (1e6, "MeV"), (1e3, "keV")):
         if a >= factor:
@@ -54,15 +45,62 @@ def fmt_energy(v: float, digits: int = 6) -> str:
 
 
 def lower_first(text: str) -> str:
-    """Para seguir una frase: «Material» → «material», «Datos ENDF» → «datos ENDF»; una sigla se queda («TAC
-    (vóxeles)»)."""
+    """To continue a sentence: "Material" → "material"; an acronym stays ("CT (voxels)", "ENDF data")."""
     return text[:1].lower() + text[1:] if len(text) > 1 and text[1:2].islower() else text
 
 
+def plural_word(n: float, one: str, many: str | None = None) -> str:
+    """The word alone, singular or plural: shower/showers, body/bodies, batch/batches."""
+    if abs(n) == 1:
+        return one
+    if many is not None:
+        return many
+    if one.endswith("y") and one[-2:-1] not in "aeiou":
+        return one[:-1] + "ies"
+    if one.endswith(("s", "x", "z", "ch", "sh")):
+        return one + "es"
+    return one + "s"
+
+
 def plural(n: int, one: str, many: str | None = None) -> str:
-    """«1 lluvia», «2 lluvias», «1 ejecución», «3 ejecuciones» (``many`` si no basta con añadir «s»)."""
-    word = one if abs(int(n)) == 1 else (many if many is not None else one + "s")
-    return f"{fmt_int(n)} {word}"
+    """For example 1 shower, 2 showers, 1 body, 3 bodies (``many`` when the English rule does not give it)."""
+    return f"{fmt_int(n)} {plural_word(int(n), one, many)}"
 
 
-__all__ = ["THIN_NBSP", "fmt_count", "fmt_energy", "fmt_int", "fmt_num", "lower_first", "plural"]
+# One comma followed by exactly three digits, no point: "1,000", "12,500", "-3,750" (not "0,500" nor "2,75").
+_COMMA_THOUSANDS = re.compile(r"[-+]?[1-9]\d{0,2},\d{3}")
+
+
+class AmbiguousNumber(ValueError):
+    """A typed number that could be read two ways ("1,000": one thousand, or one with a decimal comma)."""
+
+
+def comma_number(text: str) -> str:
+    """A number typed by a person, with its decimal comma ("0,5", "2,75e3") turned into a point.
+
+    Since 0.18.0 ARGUS writes thousands with commas ("1,000") and still accepts the decimal comma that people used
+    before: one comma followed by exactly three digits ("1,000", "12,500") could be either, and
+    :class:`AmbiguousNumber` asks for it without doubt. Text without exactly one comma, or with a point too, is
+    returned as it is (stripped).
+    """
+    t = text.strip()
+    if t.count(",") != 1 or "." in t:
+        return t
+    mant = re.split(r"[eEdD]", t, maxsplit=1)[0]
+    if _COMMA_THOUSANDS.fullmatch(mant):
+        raise AmbiguousNumber(f"“{t}” is ambiguous ({mant.replace(',', '')} or {mant.replace(',', '.')}?): write it "
+                              "without the comma, or with a decimal point")
+    return t.replace(",", ".")
+
+
+def ambiguous_comma(text: str) -> bool:
+    """Whether :func:`comma_number` would refuse ``text`` as ambiguous."""
+    try:
+        comma_number(text)
+    except AmbiguousNumber:
+        return True
+    return False
+
+
+__all__ = ["AmbiguousNumber", "ambiguous_comma", "comma_number", "fmt_count", "fmt_energy", "fmt_int", "fmt_num",
+           "lower_first", "plural", "plural_word"]

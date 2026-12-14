@@ -32,21 +32,21 @@ class PrimitiveForm(QWidget):
         self.kind = QComboBox()
         for k in kinds:
             self.kind.addItem(PRIMITIVES[k], k)
-        form.addRow("Forma:", self.kind)
+        form.addRow("Shape:", self.kind)
         self.cx, self.cy, self.cz = (NumberEdit(width=80) for _ in range(3))
-        form.addRow("Centro:", _row(QLabel("x"), self.cx, QLabel("y"), self.cy, QLabel("z"), self.cz, QLabel("cm")))
+        form.addRow("Center:", _row(QLabel("x"), self.cx, QLabel("y"), self.cy, QLabel("z"), self.cz, QLabel("cm")))
         self.radius = NumberEdit(minimum=1e-12, width=90)
-        form.addRow("Radio (cm):", self.radius)
+        form.addRow("Radius (cm):", self.radius)
         self.height = NumberEdit(minimum=1e-12, width=90)
-        form.addRow("Altura (cm):", self.height)
+        form.addRow("Height (cm):", self.height)
         self.sx, self.sy, self.sz = (NumberEdit(minimum=1e-12, width=80) for _ in range(3))
         self.sides_row = _row(QLabel("x"), self.sx, QLabel("y"), self.sy, QLabel("z"), self.sz, QLabel("cm"))
-        form.addRow("Lados:", self.sides_row)
+        form.addRow("Sides:", self.sides_row)
         self.axis = QComboBox()
         for a in "xyz":
-            self.axis.addItem(f"eje {a}", a)
+            self.axis.addItem(f"{a} axis", a)
         self.axis.setCurrentIndex(2)
-        form.addRow("Orientación:", self.axis)
+        form.addRow("Orientation:", self.axis)
         for ed in (self.cx, self.cy, self.cz, self.radius, self.height, self.sx, self.sy, self.sz):
             ed.valueEdited.connect(lambda _v: self.changed.emit())
             ed.textEdited.connect(lambda _t: self.changed.emit())
@@ -90,7 +90,7 @@ class PrimitiveForm(QWidget):
         """La forma escrita (aunque no se haya confirmado con Intro); EditError si falta algo."""
         c = [self._num(ed) for ed in (self.cx, self.cy, self.cz)]
         if any(v is None for v in c):
-            raise EditError("Falta el centro (o no es un número).")
+            raise EditError("The center is missing (or is not a number).")
         prim = Primitive(self.kind.currentData(), center=tuple(float(v) for v in c),
                          radius=float(self._num(self.radius) or 0.0), height=float(self._num(self.height) or 0.0),
                          sides=tuple(float(self._num(ed) or 0.0) for ed in (self.sx, self.sy, self.sz)),

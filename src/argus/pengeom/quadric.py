@@ -151,21 +151,21 @@ def gradient(q: Sequence[float], x, y, z):
 
 # Nombres de las cuádricas en forma reducida (tabla 6.1 del manual).
 REDUCED_NAMES: dict[tuple[int, int, int, int, int], str] = {
-    (0, 0, 0, 1, 0): "plano",
-    (0, 0, 0, 1, -1): "plano",  # plano desplazado
-    (1, 1, 1, 0, -1): "esfera",
-    (1, 1, 1, 0, 1): "esfera imaginaria",
-    (1, 1, 0, 0, -1): "cilindro",
-    (1, 0, 0, 0, -1): "par de planos",
-    (0, 1, 0, 0, -1): "par de planos",
-    (0, 0, 1, 0, -1): "par de planos",
-    (1, 1, -1, 0, -1): "hiperboloide de una hoja",
-    (1, 1, -1, 0, 1): "hiperboloide de dos hojas",
-    (1, 1, -1, 0, 0): "cono",
-    (1, 1, 0, -1, 0): "paraboloide",
-    (1, -1, 0, 0, -1): "cilindro hiperbólico",
-    (1, 0, 0, -1, 0): "cilindro parabólico",
-    (1, -1, 0, -1, 0): "paraboloide hiperbólico",
+    (0, 0, 0, 1, 0): "plane",
+    (0, 0, 0, 1, -1): "plane",  # shifted plane
+    (1, 1, 1, 0, -1): "sphere",
+    (1, 1, 1, 0, 1): "imaginary sphere",
+    (1, 1, 0, 0, -1): "cylinder",
+    (1, 0, 0, 0, -1): "pair of parallel planes",
+    (0, 1, 0, 0, -1): "pair of parallel planes",
+    (0, 0, 1, 0, -1): "pair of parallel planes",
+    (1, 1, -1, 0, -1): "one-sheet hyperboloid",
+    (1, 1, -1, 0, 1): "two-sheet hyperboloid",
+    (1, 1, -1, 0, 0): "cone",
+    (1, 1, 0, -1, 0): "paraboloid",
+    (1, -1, 0, 0, -1): "hyperbolic cylinder",
+    (1, 0, 0, -1, 0): "parabolic cylinder",
+    (1, -1, 0, -1, 0): "hyperbolic paraboloid",
 }
 
 
@@ -175,5 +175,5 @@ def reduced_name(indices: Sequence[int]) -> str:
     if key in REDUCED_NAMES:
         return REDUCED_NAMES[key]
     if all(v == 0 for v in key[:3]) and key[3] != 0:
-        return "plano"
-    return "cuádrica"
+        return "plane"
+    return "quadric surface"

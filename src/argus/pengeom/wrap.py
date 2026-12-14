@@ -174,12 +174,12 @@ def check_wrap(geo: CompiledGeometry, locator, kbs: list[int], prim: Primitive, 
         mine, missing = sample_members(geo, locator, kb, lo, hi, max(2000, n // len(kbs)), rng, bounds)
         if missing:
             names = ", ".join(body_title(geo, k) for k in missing[:3])
-            return PlacementCheck(False, f"No se ha podido comprobar que {names} quede dentro del módulo (no se ha "
-                                         "podido muestrear: ¿está vacío?).", 1.0, {k: 1.0 for k in missing})
+            return PlacementCheck(False, f"Could not check that {names} lies inside the module (it could not be "
+                                         "sampled: is it empty?).", 1.0, {k: 1.0 for k in missing})
         if len(mine) and not prim.contains(mine, tol).all():
             frac = 1.0 - float(prim.contains(mine, tol).mean())
-            return PlacementCheck(False, f"{body_title(geo, kb)} no queda entero dentro del módulo (sobresale un "
-                                         f"{100 * frac:.1f} %): hágalo más grande.", frac, {kb: frac})
+            return PlacementCheck(False, f"{body_title(geo, kb)} is not entirely inside the module ({100 * frac:.1f}% "
+                                         "sticks out); make the module larger.", frac, {kb: frac})
     pts = prim.sample(n, rng, bounds)
     ib, _ = locator.locate(pts)
     allowed = solids | {container}
@@ -190,18 +190,18 @@ def check_wrap(geo: CompiledGeometry, locator, kbs: list[int], prim: Primitive, 
         for b in ib[bad]:
             offenders[int(b)] = offenders.get(int(b), 0.0) + 1.0 / n
         worst = sorted(offenders.items(), key=lambda kv: -kv[1])[:3]
-        names = ", ".join(f"{body_title(geo, b) if b <= geo.nbodys else 'fuera de la geometría'} ({100 * f:.1f} %)"
+        names = ", ".join(f"{body_title(geo, b) if b <= geo.nbodys else 'outside the geometry'} ({100 * f:.1f}%)"
                           for b, f in worst)
-        return PlacementCheck(False, f"El módulo se solaparía con otros elementos: {names}. Hágalo más pequeño o "
-                                     "envuelva también a esos.", frac, offenders)
+        return PlacementCheck(False, f"The module would overlap other elements: {names}. Make it smaller or wrap those "
+                                     "too.", frac, offenders)
     # Elementos pequeños que quedarían dentro sin ser de los envueltos (el muestreo del módulo no los ve).
     from .edit import enclosed_bodies
 
     inner = list(enclosed_bodies(geo, locator, prim, allowed, rng))
     if inner:
         names = ", ".join(body_title(geo, b) for b in inner[:3])
-        return PlacementCheck(False, f"El módulo se solaparía con {names}, que no está entre los elementos elegidos: "
-                                     "envuélvalo también o haga el módulo más pequeño.", 0.0, {b: 0.0 for b in inner})
+        return PlacementCheck(False, f"The module would overlap {names}, which is not among the chosen elements; wrap "
+                                     "it too or make the module smaller.", 0.0, {b: 0.0 for b in inner})
     # Lo que el muestreo no ve: láminas finas dentro del módulo que no son de los envueltos (con rayos).
     from .edit import thin_message
     from .raycheck import intruders
@@ -209,23 +209,23 @@ def check_wrap(geo: CompiledGeometry, locator, kbs: list[int], prim: Primitive, 
     b_lo, b_hi = prim.box()
     found = intruders(geo, b_lo, b_hi, lambda p: prim.contains(p, -tol), allowed)
     return thin_message(geo, found) or \
-        PlacementCheck(True, "El módulo contiene enteros los elementos elegidos y no se solapa con nada más.")
+        PlacementCheck(True, "The module contains the chosen elements entirely and does not overlap anything else.")
 
 
 def wrap(doc: GeoDocument, geo: CompiledGeometry, kbs: list[int], prim: Primitive, material: int | None = None,
          name: str = "", parinp=None) -> str:
     """Crea un módulo con la forma ``prim`` alrededor de ``kbs`` (hermanos); devuelve su etiqueta."""
     if geo.document is not doc:
-        raise ValueError("La geometría compilada no es la de este documento.")
+        raise ValueError("The compiled geometry does not belong to this document.")
     kbs = sorted(set(int(k) for k in kbs))
     if not kbs:
-        raise EditError("Elija al menos un elemento que envolver.")
+        raise EditError("Choose at least one element to wrap.")
     prim.validate()
     if prim.kind not in WRAP_KINDS:
-        raise EditError("El módulo tiene que ser una caja, un cilindro o una esfera.")
+        raise EditError("The module must be a box, a cylinder or a sphere.")
     parents = {logical_parent(geo, k) or top_level(geo) for k in kbs}
     if len(parents) != 1:
-        raise EditError("Los elementos que se envuelven tienen que estar dentro del mismo contenedor.")
+        raise EditError("The elements to wrap must be inside the same container.")
     container = parents.pop()
     enclosure = is_top_level(geo, container)
     cont_el = None if enclosure else editable_body(geo, container)
@@ -258,8 +258,8 @@ def wrap(doc: GeoDocument, geo: CompiledGeometry, kbs: list[int], prim: Primitiv
     last = max(member_pos) if member_pos else -1
     early = [u for u in users if doc.elements.index(u) < last]
     if early:
-        raise EditError(f"«{_lab(early[0].label)}» nombra a uno de los elementos antes de que estén todos "
-                        "definidos: el orden del fichero no permite envolverlos (edite el fichero).")
+        raise EditError(f"“{_lab(early[0].label)}” names one of the elements before all of them are defined; the order "
+                        "of the file does not allow wrapping them (edit the file).")
     anchor = users[0] if users else cont_el
     # Superficies del módulo, en el sistema del contenedor.
     frame = local_frame(geo, container, parinp) if not enclosure else None
@@ -279,7 +279,7 @@ def wrap(doc: GeoDocument, geo: CompiledGeometry, kbs: list[int], prim: Primitiv
         material = geo.body(container).material if not enclosure else 0
     module = ModuleElement(ElementKind.MODULE, label=mlab, material=int(material),
                            items=refs + [RefLine(r.keyword, r.label) for r in members], modified=True)
-    default = "módulo que envuelve a " + ", ".join(f"«{_lab(el.label)}»" for el in wrapped)
+    default = "module wrapping " + ", ".join(f'"{_lab(el.label)}"' for el in wrapped)
     set_description(module, name.strip() or default)
     new_els.append(module)
     _insert_before(doc, anchor, new_els)

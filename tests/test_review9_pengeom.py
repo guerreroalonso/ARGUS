@@ -284,7 +284,7 @@ def test_closure_problem_says_what_the_module_could_not_declare(tmp_path):
     kx = geo.find_body("  10").index
     assert ge.closure_problem(geo, kx) is None  # con el INCLUDE*, el principal puede declarar Y y su limitante Z
     msg = ge.closure_problem(geo, kx, [RefLine("BODY", "   1")])  # sin Z (como antes de 0.16.3)
-    assert msg is not None and "LOCATE no lo encontraría" in msg and "Cuerpo «2»" in msg
+    assert msg is not None and "LOCATE would not find it" in msg and "Body “2”" in msg
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -378,11 +378,11 @@ def test_duplicate_says_when_a_parinp_value_becomes_a_number():
     geo = compile_geometry(doc, parinp=[2.0])
     assert geo.ok
     labels = duplicate(doc, geo, 1, [0.0, 0.0, 5.0], parinp=[2.0])
-    assert labels.notes and any("usaba PARINP(1); en la copia es un número" in n for n in labels.notes)
+    assert labels.notes and any("used PARINP(1); in the copy it is a number" in n for n in labels.notes)
 
 
 def test_two_clones_of_a_module_plural():
     doc = parse_geo_text(CLONE_OF_CLONE.replace(f"MODULE  (   3)\n{O}", f"MODULE  (   2)\n{O}"))
     geo = compile_checked(doc)
     msg = ge.delete_problem(doc, geo, geo.find_body("   2").index)
-    assert msg is not None and "conviértalos en copias independientes" in msg
+    assert msg is not None and "convert them into independent copies" in msg

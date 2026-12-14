@@ -34,12 +34,12 @@ def test_formulas_with_letters_or_digits_that_are_not_ascii(text):
     Python en inglés; el editor de composición lo llevaba al aviso de error inesperado en cada pulsación."""
     with pytest.raises(ValueError) as exc:
         cp.parse_elements(text)
-    assert "invalid literal" not in str(exc.value) and "«" in str(exc.value)
+    assert "invalid literal" not in str(exc.value) and "“" in str(exc.value)
 
 
 def test_formulas_still_parse_and_deep_parentheses_are_an_error():
     assert cp.parse_elements("H2O") is not None and cp.parse_elements("Ca10(PO4)6(OH)2") is not None
-    with pytest.raises(ValueError, match="paréntesis"):
+    with pytest.raises(ValueError, match="too many nested parentheses"):
         cp.parse_elements("(" * 1200 + "H2O" + ")" * 1200)  # (antes, RecursionError)
 
 
@@ -121,7 +121,7 @@ def test_a_ct_header_with_more_voxels_than_the_file_has():
     raw = (RES / "tac" / "tac.ct").read_bytes()
     assert b"   8   6  12  " in raw
     t0 = time.perf_counter()
-    with pytest.raises(C.CtFormatError, match="Fin de fichero"):
+    with pytest.raises(C.CtFormatError, match="Unexpected end of file"):
         C.read_ct_bytes(raw.replace(b"   8   6  12  ", b"   8   6  120000000  ", 1))
     assert time.perf_counter() - t0 < 2.0
     assert C.read_ct_bytes(raw).material.size == 8 * 6 * 12
@@ -165,14 +165,14 @@ def test_spectra_whose_values_overflow():
 def test_spectra_with_negative_or_unsorted_energies(tmp_path):
     d = sf.parse_table_text("# E (MeV)  P\n-3  0.2\n1  0.3\n10  0.5\n", "t.txt")
     c = sf.convert(d, sf.ImportOptions(unit="MeV", kind="continuous", position="center", value="probability"))
-    assert c.error and "negativa" in c.error  # (antes, filas SPECTR con un intervalo al revés)
+    assert c.error and "negative energies" in c.error  # (antes, filas SPECTR con un intervalo al revés)
     lines = (RES / "caja" / "spc-enddet-01.dat").read_text("latin-1").splitlines()
     k = next(i for i, ln in enumerate(lines) if ln.strip() and not ln.lstrip().startswith("#")) + 10
     toks = lines[k].split()
     lines[k] = "  " + "  ".join(["-" + toks[0]] + toks[1:])
     p = tmp_path / "spc-enddet-01.dat"
     p.write_text("\n".join(lines) + "\n", "latin-1")
-    with pytest.raises(ValueError, match="orden"):
+    with pytest.raises(ValueError, match="not in increasing order"):
         sf.read_spectrum_file(p)
 
 
@@ -277,8 +277,8 @@ def test_a_reference_in_the_first_element_is_not_blamed_on_pengeom(tmp_path):
         + END + "\n"
     geo, errs = _errors(text, tmp_path)
     assert not geo.ok
-    e = [d for d in errs if "'9'" in d.message]
-    assert e and e[0].code is None and "primer" in e[0].message
+    e = [d for d in errs if "“9”" in d.message]
+    assert e and e[0].code is None and "first body or module" in e[0].message
     # En otro elemento, sí es el error de PENGEOM.
     text2 = f"Prueba\n{Z}\n{PLANE}{PLANE2}" + _body() + _body(lab="   2", refs=(
         "SURFACE (   1), SIDE POINTER=(+1)", "BODY    (   9)")) + END + "\n"
@@ -364,7 +364,7 @@ def test_deleting_what_would_leave_a_module_alone_with_a_child_that_sticks_out(t
     assert geo.ok and geo.enclosure_added
     kb = geo.find_body("   S").index
     problem = ge.delete_problem(doc, geo, kb)
-    assert problem and "quedaría solo arriba" in problem and "«C»" in problem
+    assert problem and "would be alone at the top level" in problem and "“C”" in problem
     with pytest.raises(ge.EditError):
         ge.delete_body(doc, geo, kb)
     # Con la hija dentro de su módulo, se elimina como siempre.

@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from ..core.numfmt import plural
 from ..penhan.inputfile import parse_in_file
 from ..penhan.quickscan import InputSummary
 from ..penhan.validate import PARTICLES
@@ -31,16 +32,16 @@ GEOMETRY_ONLY = ""
 def describe_source(source) -> str:
     """Resumen de la fuente de un .in: partícula y energía (o espectro, nucleido, espacio de fases)."""
     if source.from_psf:
-        return "espacio de fases: " + ", ".join(source.psf)
+        return ("phase-space file: " if len(source.psf) == 1 else "phase-space files: ") + ", ".join(source.psf)
     if source.radioactive:
-        return "fuente radiactiva" + (f" ({source.nuclide})" if source.nuclide else "")
+        return "radioactive source" + (f" ({source.nuclide})" if source.nuclide else "")
     name = PARTICLES.get(source.kparp, f"KPARP {source.kparp}")
     if source.spectrum:
         energies = [e for e, _ in source.spectrum]
-        return f"{name}, espectro de {format_energy(min(energies))} a {format_energy(max(energies))}"
+        return f"{name}, spectrum from {format_energy(min(energies))} to {format_energy(max(energies))}"
     if source.lines:
         n = len(source.lines)
-        return f"{name}, {n} línea{'s' if n != 1 else ''} de energía"
+        return f"{name}, {plural(n, 'discrete line')}"
     return f"{name}, {format_energy(source.energy)}"
 
 
@@ -50,11 +51,11 @@ def describe_input(summary: InputSummary) -> dict[str, str]:
     if summary.parinp:
         out["parinp"] = ", ".join(f"{i} = {v:g}" for i, v in sorted(summary.parinp.items()))
     if summary.mtime is not None:
-        out["date"] = datetime.fromtimestamp(summary.mtime).strftime("%d-%m-%Y %H:%M")
+        out["date"] = datetime.fromtimestamp(summary.mtime).strftime("%Y-%m-%d %H:%M")
     try:
         model = parse_in_file(summary.path).model
     except Exception:  # noqa: BLE001 - un .in ilegible se puede elegir igual; ARGUS dirá qué le pasa
-        out["source"] = "(no se ha podido leer)"
+        out["source"] = "(could not be read)"
         return out
     out["title"] = model.title.strip()
     out["source"] = describe_source(model.source)
@@ -72,18 +73,18 @@ class ChooseInputDialog(QDialog):
     .in puede darle medidas distintas).
     """
 
-    COLUMNS = ("Fichero .in", "Título", "Fuente", "PARINP", "Modificado")
+    COLUMNS = (".in file", "Title", "Source", "PARINP", "Modified")
 
     def __init__(self, parent, geo_path: str | Path, candidates: list[InputSummary], last: str | None = None,
                  parinp_used: list[int] | None = None):
         super().__init__(parent)
         geo_path = Path(geo_path)
-        self.setWindowTitle(f"Abrir {geo_path.name}")
+        self.setWindowTitle(f"Open {geo_path.name}")
         self.candidates = list(candidates)
         self._choice: Path | str | None = None
         lay = QVBoxLayout(self)
-        intro = QLabel(f"Hay {len(candidates)} ficheros .in en la carpeta que usan la geometría "
-                       f"<b>{html.escape(geo_path.name)}</b> (línea GEOMFN). ¿Con cuál la abro?")
+        intro = QLabel(f"There are {len(candidates)} .in files in the folder that use the geometry "
+                       f"<b>{html.escape(geo_path.name)}</b> (GEOMFN line). Which one should be used to open it?")
         intro.setWordWrap(True)
         lay.addWidget(intro)
 
@@ -109,16 +110,16 @@ class ChooseInputDialog(QDialog):
 
         if parinp_used:
             idx = ", ".join(str(i) for i in parinp_used)
-            note = QLabel(f"La geometría toma medidas de PARINP ({idx}): cada .in puede darle valores distintos. "
-                          "Sin .in se verá con los números escritos en el propio .geo.")
+            note = QLabel(f"The geometry takes dimensions from PARINP ({idx}): each .in can give them different "
+                          "values. Without a .in, it is shown with the numbers written in the .geo itself.")
             note.setWordWrap(True)
             note.setStyleSheet("color: #666")
             lay.addWidget(note)
 
         buttons = QDialogButtonBox(self)
-        self.btn_open = buttons.addButton("Abrir con este .in", QDialogButtonBox.ButtonRole.AcceptRole)
-        self.btn_geometry = buttons.addButton("Solo la geometría", QDialogButtonBox.ButtonRole.ActionRole)
-        self.btn_cancel = buttons.addButton("Cancelar", QDialogButtonBox.ButtonRole.RejectRole)
+        self.btn_open = buttons.addButton("Open with this .in", QDialogButtonBox.ButtonRole.AcceptRole)
+        self.btn_geometry = buttons.addButton("Geometry only", QDialogButtonBox.ButtonRole.ActionRole)
+        self.btn_cancel = buttons.addButton("Cancel", QDialogButtonBox.ButtonRole.RejectRole)
         self.btn_open.clicked.connect(self._open_selected)
         self.btn_geometry.clicked.connect(self._geometry_only)
         self.btn_cancel.clicked.connect(self.reject)

@@ -169,7 +169,7 @@ def test_the_materials_panel_asks_for_the_height_its_buttons_need(qtbot):
     win = QMainWindow()
     qtbot.addWidget(win)
     panel = MaterialsPanel()
-    dock = QDockWidget("Materiales", win)
+    dock = QDockWidget("Materials", win)
     dock.setWidget(panel)
     win.addDockWidget(Qt.DockWidgetArea.LeftDockWidgetArea, dock)
     win.setCentralWidget(QWidget())

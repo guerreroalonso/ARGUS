@@ -25,13 +25,13 @@ def test_status_of_a_case_with_every_output():
     doc = _doc("caja")
     geo = load_case_geometry(RES / "caja" / "caja.in").geo
     st = {g.key: gl.status(doc, g.key, geo) for g in gl.GOALS}
-    assert st["dosis-caja"] == "11 × 11 × 25 vóxeles" and st["dosis-cilindro"] == "" and st["dosis-esfera"] == ""
+    assert st["dosis-caja"] == "11 × 11 × 25 voxels" and st["dosis-cilindro"] == "" and st["dosis-esfera"] == ""
     assert "detector 1" in st["espectro"] and "detector 2" in st["espectro"]
     assert "detector 2" in st["fluencia"] and "detector 1" not in st["fluencia"]
     assert "detector 1" in st["psf"]
     assert "DETE" in st["deposito"]
-    assert st["angulos"] == "30 × 4 intervalos (θ × φ)"
-    assert st["trayectorias"] == "6 lluvias (LTRACK 5: penhmain escribe también la siguiente)"
+    assert st["angulos"] == "30 × 4 bins (θ × φ)"
+    assert st["trayectorias"] == "6 showers (LTRACK 5: penhmain also writes the next one)"
 
 
 def test_apply_goals_to_a_simple_case(tmp_path):
@@ -42,19 +42,19 @@ def test_apply_goals_to_a_simple_case(tmp_path):
     p = tmp_path / "cilindro.in"
     doc = parse_in_text(p.read_text("latin-1"), str(p))
     assert gl.status(doc, "seguir") == ""
-    assert "dump.dmp" not in gl.apply(doc, "seguir") and gl.status(doc, "seguir") == "cada 60 s en dump.dmp"
+    assert "dump.dmp" not in gl.apply(doc, "seguir") and gl.status(doc, "seguir") == "every 60 s, dump file dump.dmp"
     kb = next(k for k, _t in gl.detector_bodies(geo))
-    assert gl.apply(doc, "espectro", geo=geo, kb=kb).startswith("detector de impacto 1")
+    assert gl.apply(doc, "espectro", geo=geo, kb=kb).startswith("impact detector 1")
     # La fluencia y el espacio de fases del mismo cuerpo van en el mismo detector (un cuerpo, un detector).
     gl.apply(doc, "fluencia", geo=geo, kb=kb)
     gl.apply(doc, "psf", geo=geo, kb=kb)
     dets = sc.impact_detectors(doc)
     assert len(dets) == 1 and dets[0].idcut == 2 and dets[0].ipsf == 1
-    assert gl.apply(doc, "deposito", geo=geo, kb=kb).startswith("detector de energía depositada 1")
-    assert "ya está" in gl.apply(doc, "deposito", geo=geo, kb=kb)
+    assert gl.apply(doc, "deposito", geo=geo, kb=kb).startswith("energy-deposition detector 1")
+    assert "is already in" in gl.apply(doc, "deposito", geo=geo, kb=kb)
     gl.apply(doc, "angulos")
     assert sc.value(doc, "NBANGL") == [30, gl.DEFAULT_NBANGL[1]]
-    assert gl.apply(doc, "trayectorias") == "ya estaba"  # LTRACK 3
+    assert gl.apply(doc, "trayectorias") == "already requested"  # LTRACK 3
     # La rejilla: sustituye la cilíndrica por la de caja, que cubre la escena.
     gl.apply(doc, "dosis-caja", bounds=case.session.bounds)
     g = sc.dose_grid(doc)
@@ -64,7 +64,7 @@ def test_apply_goals_to_a_simple_case(tmp_path):
     # El .in resultante no tiene errores de penhmain en los detectores ni en la rejilla.
     doc2 = parse_in_text(sc_text(doc), str(p))
     errs = [x for x in check_sections(doc2, geo, tmp_path).items if x.severity.name == "ERROR"
-            and any(w in x.message for w in ("detector", "Detector", "GRID", "rejilla", "DUMP", "NBANGL"))]
+            and any(w in x.message for w in ("detector", "Detector", "GRID", "grid", "DUMP", "NBANGL"))]
     assert not errs, [e.message for e in errs]
 
 
@@ -82,7 +82,7 @@ def test_void_bodies_cannot_be_detectors(tmp_path):
     geo = case.geo
     geo.body(2).material = 0  # como si fuera vacío
     try:
-        with pytest.raises(ValueError, match="vacío"):
+        with pytest.raises(ValueError, match="void body"):
             gl.apply(doc, "espectro", geo=geo, kb=2)
     finally:
         geo.body(2).material = 1
@@ -120,7 +120,7 @@ def test_outputs_dialog(qtbot, cilindro_window):
     qtbot.addWidget(dlg)
     dlg.show()
     cards = dlg.cards
-    assert cards["dosis"].check.isChecked() and "cilindro, 10 × 30 = 300 celdas" in cards["dosis"].state.text()
+    assert cards["dosis"].check.isChecked() and "cylinder, 10 × 30 = 300 cells" in cards["dosis"].state.text()
     assert cards["dosis"].editor.isVisibleTo(dlg) and isinstance(cards["dosis"].editor, DoseSection)
     assert "trayectorias" not in cards  # (0.17.1: las lluvias para verlas en 3D son «Lluvias», al ejecutar)
     assert not cards["seguir"].check.isChecked() and not cards["seguir"].editor.isVisibleTo(dlg)
@@ -178,7 +178,7 @@ def test_the_outputs_dialog_is_not_modal_and_follows_the_window(qtbot, cilindro_
     assert w._outputs_dialog is dlg  # la misma
     # Lo que se cambia en la ventana (el panel, deshacer) se ve en el diálogo.
     w.input.edit("prueba", lambda d: sc.set_value(d, "DUMPP", [120.0]))
-    qtbot.waitUntil(lambda: "cada 120 s en dump.dmp" in dlg.cards["seguir"].state.text(), timeout=5000)
+    qtbot.waitUntil(lambda: "every 120 s, dump file dump.dmp" in dlg.cards["seguir"].state.text(), timeout=5000)
     dlg.close()
 
 
@@ -187,7 +187,7 @@ def test_voxel_size_sets_the_number_of_bins():
     assert sc.bins_for_voxel(-5, 5, 0.2, 101, odd=False) == (-5.0, 5.0, 50, None)
     assert sc.bins_for_voxel(0, 30, 0.1, 401, odd=False, anchor="start") == (0.0, 30.0, 300, None)
     a, b, n, note = sc.bins_for_voxel(0, 30, 0.07, 401, odd=False, anchor="start")
-    assert (a, b, n) == (0, 30, 401) and "Como mucho 401" in note
+    assert (a, b, n) == (0, 30, 401) and "At most 401" in note
     # Un eje al revés: penhmain le da la vuelta (empieza en el menor), y la profundidad se ancla ahí.
     assert sc.bins_for_voxel(10, 0, 3.0, 401, odd=False, anchor="start")[:3] == (0.0, 9.0, 3)
     assert sc.radial_bins_for(4, 0.1) == (4.0, 40, None)
@@ -212,20 +212,20 @@ def test_the_dose_editor_takes_the_voxel_size(qtbot):
     assert "11 × 11 × 25" in sec.voxel.text() and "kB" in sec.voxel.text()
     sec.voxel_size["x"].valueEdited.emit(0.5)
     g = sc.dose_grid(doc)
-    assert g.x == (-5.25, 5.25, 21) and edits == ["Tamaño del vóxel"]
+    assert g.x == (-5.25, 5.25, 21) and edits == ["Voxel size"]
     sec.voxel_size["z"].valueEdited.emit(0.1)
     assert sc.dose_grid(doc).z == (0.0, 5.0, 50)
     sec.voxel_size["y"].valueEdited.emit(0.01)
-    assert sc.dose_grid(doc).y[2] == 101 and "Como mucho 101" in sec.size_note.text()
+    assert sc.dose_grid(doc).y[2] == 101 and "At most 101" in sec.size_note.text()
 
 
 def test_only_one_detector_writes_the_phase_space():
     case = load_case_geometry(RES / "caja" / "caja.in")
     geo = case.geo
     doc = _doc("caja")  # el detector 1 (PLAN) ya escribe el espacio de fases
-    assert "espacio de fases" in gl.apply(doc, "psf", geo=geo, kb=2)
+    assert "phase-space file" in gl.apply(doc, "psf", geo=geo, kb=2)
     for kb in (1, 3):  # otro cuerpo, en otro detector o en uno nuevo: penhmain solo admite uno
-        with pytest.raises(ValueError, match="ya escribe el espacio de fases"):
+        with pytest.raises(ValueError, match="already writes a phase-space file"):
             gl.apply(_doc("caja"), "psf", geo=geo, kb=kb)
 
 

@@ -52,7 +52,7 @@ def test_an_empty_endf_field_says_the_database_ones_are_used(qtbot, tmp_path, se
     dlg._update()
     setup = dlg.setup()
     assert setup.endf is None and mg.endf_sources(setup.database, setup.endf) == [db / "ENDF_data"]
-    assert "no se pueden copiar" not in dlg.endf_state.text() and "database/ENDF_data" in dlg.endf_state.text()
+    assert "cannot be copied" not in dlg.endf_state.text() and "database/ENDF_data" in dlg.endf_state.text()
 
 
 def test_the_endf_folder_follows_the_database(qtbot, tmp_path, settings):
@@ -119,7 +119,7 @@ def test_the_psf_reason_in_the_generate_dialog(qtbot, tmp_path, settings):
     dlg = CompleteMaterialsDialog(None, doc, None, case, settings)
     qtbot.addWidget(dlg)
     assert dlg.plan.hadrons is False
-    assert "espacio de fases" in dlg.status.text() and "electrones, fotones o positrones" not in dlg.status.text()
+    assert "phase-space" in dlg.status.text() and "electrons, photons or positrons" not in dlg.status.text()
 
 
 @pytest.mark.skipif(os.name == "nt", reason="el penhmain de mentira es un guion de sh")
@@ -144,12 +144,13 @@ def test_the_cascade_still_counts_with_what_this_penhmain_keeps(qtbot, tmp_path,
     before = dlg.showers_text.text()
     cu.remember_cap(exe, 99, settings)
     dlg.refresh()
-    assert dlg.showers_text.text() == before == "para verlas en 3D (como mucho 1000)"
+    assert dlg.showers_text.text() == before == "to view them in 3D (at most 1,000)"
     monkeypatch.setattr(cs, "start_job", lambda job: job)  # (sin ejecutar nada)
     job = cu.start_cascade(in_path, showers=1000, settings=settings, exe=exe)
     assert job.showers == 1000 and job.cap == 99 and len(cs.runs_for(1000, job.cap)) == 11
 
 
+@pytest.mark.usefixtures("no_penhan_nearby")
 def test_run_shows_how_to_find_the_missing_endf(qtbot, tmp_path, settings):
     """Revisión de 0.16: con protones, los .mat en la carpeta y los ENDF en ningún sitio que ARGUS conozca,
     «Ejecutar» no se podía usar y no decía cómo arreglarlo. Ahora lo dice y tiene el botón del diálogo de los ENDF."""
@@ -164,7 +165,7 @@ def test_run_shows_how_to_find_the_missing_endf(qtbot, tmp_path, settings):
     dlg, _ctrl = run_dialog(qtbot, in_path, settings)
     assert dlg.gen.isVisibleTo(dlg) and "ENDF" in dlg.gen.text()
     assert not dlg.go.isEnabled()
-    assert "Programas de penhan" in " ".join(dlg.problems())
+    assert "penhan programs" in " ".join(dlg.problems())
 
 
 def test_one_of_each_in_the_simulation_folder_dialog(qtbot, tmp_path, settings):
@@ -186,8 +187,9 @@ def test_one_of_each_in_the_simulation_folder_dialog(qtbot, tmp_path, settings):
     dlg.dest.setText(str(dest))
     dlg.refresh()
     t = dlg.status.text()
-    assert "Falta 1: agua.mat" in t and "1 fichero no se copiará" in t
-    assert "añadirlo después" in t  # (segunda pasada: decía «añadirlos»)
+    assert "1 missing: agua.mat" in t
+    assert "1 file will not be copied: the folder already has another file with that name" in t
+    assert "add it later" in t  # (segunda pasada: decía «añadirlos»)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="el penhmain de mentira es un guion de sh")
@@ -195,7 +197,6 @@ def test_the_cascade_runs_with_the_penhmain_that_replaces_the_folder_one(qtbot, 
     """Segunda pasada de 0.16: con otro penhmain en la carpeta y «Sustituirlo por el elegido», las tandas de «Lluvias»
     se contaban con el de la carpeta (el que se iba a sustituir). Desde 0.17.1 lo de al lado de «Lluvias» no depende
     del penhmain, y la cascada se simula con el que queda en la carpeta: el elegido, con lo que guarda él."""
-    from argus.penhan import run as rn
     from argus.ui.cascade_ui import known_cap, remember_cap
     from argus.ui.settings import PENHMAIN_KEY
     from test_run import _case, _fake_penhmain
@@ -212,14 +213,18 @@ def test_the_cascade_runs_with_the_penhmain_that_replaces_the_folder_one(qtbot, 
     remember_cap(folder_exe, 50, settings)
     settings.setValue(PENHMAIN_KEY, str(chosen))
     settings.setValue("cascada/al_ejecutar", "false")
-    monkeypatch.setattr(rn, "start", lambda plan, **_kw: rn.RunHandle(
-        None, plan.folder, plan.in_path.name, rn.Terminal(["true"], plan.folder, "un terminal")))  # sin terminal
+    from argus.penhan import execution as ex
+    from argus.ui.run_dialog import ON_CLOSE_KEY
+    from test_run_ui import recording_start
+
+    monkeypatch.setattr(ex, "start", recording_start([]))  # (0.19.0: without running anything)
+    settings.setValue(ON_CLOSE_KEY, ex.ON_CLOSE_STOP)
     dlg, _ctrl = run_dialog(qtbot, in_path, settings)
     dlg.showers.setValue(1000)
     assert dlg.plan.exe.status == "conflict" and dlg.use_folder.isChecked()
     text = dlg.showers_text.text()
     dlg.replace.setChecked(True)
-    assert dlg.showers_text.text() == text == "para verlas en 3D (como mucho 1000)"
+    assert dlg.showers_text.text() == text == "to view them in 3D (at most 1,000)"
     dlg.go.click()
     assert dlg.result() == dlg.DialogCode.Accepted and dlg.cascade_n == 1000
     assert dlg.cascade_exe == folder_exe and folder_exe.read_text() == chosen.read_text()

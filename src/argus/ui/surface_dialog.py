@@ -54,15 +54,15 @@ class SurfaceDialog(QDialog):
         self.kb = kb
         self.el = ge.editable_body(geo, kb)
         self._ok = False
-        self.setWindowTitle("Añadir una superficie")
+        self.setWindowTitle("Add a surface")
         lay = QVBoxLayout(self)
-        head = QLabel(f"Limitar <b>{html.escape(body_title(geo, kb))}</b> con otra superficie: el cuerpo se queda "
-                      "con la parte que está del lado elegido (lo que pierde vuelve a su contenedor).")
+        head = QLabel(f"Limit <b>{html.escape(body_title(geo, kb))}</b> with another surface: the body keeps the part "
+                      "on the chosen side (what it loses goes back to its container).")
         head.setWordWrap(True)
         lay.addWidget(head)
-        self.rb_existing = QRadioButton("Una superficie que ya existe")
-        self.rb_plane = QRadioButton("Un plano nuevo")
-        self.rb_implicit = QRadioButton("Una cuádrica nueva (forma implícita)")
+        self.rb_existing = QRadioButton("An existing surface")
+        self.rb_plane = QRadioButton("A new plane")
+        self.rb_implicit = QRadioButton("A new quadric surface (implicit form)")
         self.mode = QButtonGroup(self)
         for b in (self.rb_plane, self.rb_existing, self.rb_implicit):
             self.mode.addButton(b)
@@ -74,7 +74,7 @@ class SurfaceDialog(QDialog):
         for s in session.doc.surfaces():
             if ge.label_key(s.label) in used:
                 continue
-            self.existing.addItem(f"«{s.label.strip()}» · {sf.surface_kind(s, session.parinp)}"
+            self.existing.addItem(f"“{s.label.strip()}” · {sf.surface_kind(s, session.parinp)}"
                                   + (f" · {s.description.strip()[:40]}" if s.description.strip() else ""), s.label)
         self.rb_existing.setEnabled(self.existing.count() > 0)
         lay.addWidget(self.existing)
@@ -87,14 +87,15 @@ class SurfaceDialog(QDialog):
         self.px, self.py, self.pz = (NumberEdit(width=80) for _ in range(3))
         for ed, v in zip((self.px, self.py, self.pz), p):
             ed.set_value(ge._clean(float(v), 6))
-        pf.addRow("Pasa por:", _row(QLabel("x"), self.px, QLabel("y"), self.py, QLabel("z"), self.pz, QLabel("cm")))
+        pf.addRow("Passes "
+                  "through:", _row(QLabel("x"), self.px, QLabel("y"), self.py, QLabel("z"), self.pz, QLabel("cm")))
         self.nx, self.ny, self.nz = (NumberEdit(width=80) for _ in range(3))
         for ed, v in zip((self.nx, self.ny, self.nz), (0.0, 0.0, 1.0)):
             ed.set_value(v)
         presets = []
         for a in "xyz":
             b = QPushButton(f"⊥ {a}")
-            b.setToolTip(f"Normal a lo largo del eje {a}")
+            b.setToolTip(f"Normal along the {a} axis")
             b.clicked.connect(lambda _c=False, a=a: self._preset(a))
             presets.append(b)
         pf.addRow("Normal:", _row(QLabel("x"), self.nx, QLabel("y"), self.ny, QLabel("z"), self.nz, *presets))
@@ -129,29 +130,29 @@ class SurfaceDialog(QDialog):
         self.kind_label.setWordWrap(True)
         iv.addWidget(self.kind_label)
         if not np.allclose(rot, np.eye(3)) or np.any(shift != 0):
-            note = QLabel("Ojo: este cuerpo está dentro de un módulo girado o desplazado; los coeficientes y el giro "
-                          "de la cuádrica están en el sistema de ese módulo (como en el .geo). El plano, en cambio, "
-                          "se da en coordenadas globales.")
+            note = QLabel("Note: this body is inside a rotated or shifted module; the coefficients and the rotation of "
+                          "the quadric surface are in the frame of that module (as in the .geo). The plane, instead, "
+                          "is given in global coordinates.")
             note.setWordWrap(True)
             note.setStyleSheet("color: #8a5a00;")
             iv.addWidget(note)
         lay.addWidget(self.implicit_box)
         # Lado.
-        self.rb_minus = QRadioButton("−1: el cuerpo se queda donde F < 0")
-        self.rb_plus = QRadioButton("+1: donde F > 0")
+        self.rb_minus = QRadioButton("−1: the body keeps the part where F < 0")
+        self.rb_plus = QRadioButton("+1: where F > 0")
         self.side = QButtonGroup(self)
         self.side.addButton(self.rb_minus)
         self.side.addButton(self.rb_plus)
         self.rb_minus.setChecked(True)
-        lay.addWidget(_row(QLabel("Lado:"), self.rb_minus, self.rb_plus))
+        lay.addWidget(_row(QLabel("Side pointer:"), self.rb_minus, self.rb_plus))
         self.status = QLabel()
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.TextFormat.RichText)
         self.status.setMinimumWidth(460)
         lay.addWidget(self.status)
         self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        self.buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Añadir")
-        self.buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancelar")
+        self.buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Add")
+        self.buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancel")
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
         lay.addWidget(self.buttons)
@@ -184,7 +185,7 @@ class SurfaceDialog(QDialog):
         try:
             return parse_number(ed.text())
         except ValueError:
-            raise EditError("Faltan números (o hay algo que no es un número).") from None
+            raise EditError("Numbers are missing (or something is not a number).") from None
 
     def _preset(self, axis: str) -> None:
         for ed, a in zip((self.nx, self.ny, self.nz), "xyz"):
@@ -206,7 +207,7 @@ class SurfaceDialog(QDialog):
         p = np.array([self._num(ed) for ed in (self.px, self.py, self.pz)])
         n = np.array([self._num(ed) for ed in (self.nx, self.ny, self.nz)])
         if np.linalg.norm(n) == 0:
-            raise EditError("La normal del plano no puede ser cero.")
+            raise EditError("The normal of the plane cannot be zero.")
         return p, n
 
     def implicit(self) -> tuple[dict[str, float], dict[str, float]]:
@@ -220,7 +221,7 @@ class SurfaceDialog(QDialog):
             for e in self.geo.surfaces:
                 if e.alias == alias.rjust(4)[:4] + "0":
                     return e.q
-            raise EditError("No se encuentra la superficie.")
+            raise EditError("The surface cannot be found.")
         if kind == "plane":
             p, n = self.plane()
             n = n / np.linalg.norm(n)
@@ -242,11 +243,11 @@ class SurfaceDialog(QDialog):
         self.plane_box.setEnabled(kind == "plane")
         self.implicit_box.setEnabled(kind == "implicit")
         if kind == "plane":
-            self.rb_minus.setText("−1: el cuerpo se queda del lado contrario a la normal")
-            self.rb_plus.setText("+1: del lado hacia el que apunta la normal")
+            self.rb_minus.setText("−1: the body keeps the side opposite to the normal")
+            self.rb_plus.setText("+1: the side the normal points to")
         else:
-            self.rb_minus.setText("−1: el cuerpo se queda donde F < 0")
-            self.rb_plus.setText("+1: donde F > 0")
+            self.rb_minus.setText("−1: the body keeps the part where F < 0")
+            self.rb_plus.setText("+1: where F > 0")
         self._timer.start()
 
     def _check(self) -> None:
@@ -256,11 +257,11 @@ class SurfaceDialog(QDialog):
             self._set(False, html.escape(str(exc)))
             return
         if self.kind() == "implicit":
-            self.kind_label.setText("Es un(a) " + sf.classify(q) + ".")
+            self.kind_label.setText("Type: " + sf.classify(q) + ".")
         pts = self.body_points
         if len(pts) == 0:
-            self._set(True, "No se ha podido muestrear el cuerpo (es muy pequeño): se añadirá sin comprobar cuánto "
-                            "recorta.")
+            self._set(True, "The body could not be sampled (it is very small); the surface will be added without "
+                            "checking how much it cuts off.")
             return
         axx, axy, axz, ayy, ayz, azz, ax, ay, az, a0 = q
         x, y, z = pts[:, 0], pts[:, 1], pts[:, 2]
@@ -268,11 +269,12 @@ class SurfaceDialog(QDialog):
             + az * z + a0
         keep = float(np.mean(self.side_value() * f > 0))
         if keep == 0.0:
-            self._set(False, "El cuerpo desaparecería entero: con ese lado no queda nada de él. Cambie el lado.")
+            self._set(False, "The body would disappear entirely: with that side pointer nothing of it remains. "
+                             "Change the side pointer.")
         elif keep == 1.0:
-            self._set(True, "La superficie no recorta el cuerpo (queda entero).")
+            self._set(True, "The surface does not cut the body (it stays whole).")
         else:
-            self._set(True, f"El cuerpo se queda con el {100 * keep:.1f} % de su volumen.".replace(".", ",", 1))
+            self._set(True, f"The body keeps {100 * keep:.1f}% of its volume.")
 
     def _set(self, ok: bool, message: str) -> None:
         self._ok = ok

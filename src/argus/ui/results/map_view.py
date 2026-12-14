@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ...core.numfmt import lower_first
 from ...results.data import Curves, Grid, Series
 from ...results.display import DisplayOptions, grid_label, grid_scale
 from ...results.profiles import AXES, axis_profile, layer, plane
@@ -30,7 +31,7 @@ from .canvas import PlotCanvas
 from .curves_view import fmt
 from .style import BAND_ALPHA, CMAP_TITLES, INK, INK_2, colormap
 
-REL = "Incertidumbre relativa (%)"
+REL = "Relative uncertainty (%)"
 
 
 def _levels(text: str) -> list[float]:
@@ -58,11 +59,11 @@ class MapView(QWidget):
         row.setContentsMargins(6, 4, 6, 0)
         self.layer = QComboBox()
         self.layer.currentIndexChanged.connect(self.redraw)
-        row.addWidget(group(QLabel("Capa:"), self.layer))
-        self.axis_label = QLabel("Plano:")
+        row.addWidget(group(QLabel("Layer:"), self.layer))
+        self.axis_label = QLabel("Plane:")
         self.axis = QComboBox()
         for a in ("z", "y", "x"):
-            self.axis.addItem(f"{a} constante", a)
+            self.axis.addItem(f"constant {a}", a)
         self.axis.currentIndexChanged.connect(self._axis_changed)
         row.addWidget(group(self.axis_label, self.axis))
         self.slider = QSlider(Qt.Orientation.Horizontal)
@@ -82,29 +83,29 @@ class MapView(QWidget):
         for k, t in CMAP_TITLES.items():
             self.cmap.addItem(t, k)
         self.cmap.currentIndexChanged.connect(self.redraw)
-        row2.addWidget(group(QLabel("Colores:"), self.cmap))
-        self.log = QCheckBox("Escala logarítmica")
+        row2.addWidget(group(QLabel("Colors:"), self.cmap))
+        self.log = QCheckBox("Logarithmic scale")
         self.log.toggled.connect(self.redraw)
         row2.addWidget(self.log)
-        self.common = QCheckBox("Misma escala en todos los planos")
+        self.common = QCheckBox("Same scale in all planes")
         self.common.setChecked(True)
         self.common.toggled.connect(self.redraw)
         row2.addWidget(self.common)
-        self.iso = QCheckBox("Isolíneas (%):")
+        self.iso = QCheckBox("Isolines (%):")
         self.iso.setChecked(True)
         self.iso.toggled.connect(self.redraw)
         self.iso_levels = QLineEdit("20 50 80 95")
         self.iso_levels.setMaximumWidth(120)
-        self.iso_levels.setToolTip("Porcentajes del máximo del mapa, separados por espacios")
+        self.iso_levels.setToolTip("Percentages of the maximum of the map, separated by spaces")
         self.iso_levels.editingFinished.connect(self.redraw)
         row2.addWidget(group(self.iso, self.iso_levels))
         self.prof_dir = QComboBox()
         self.prof_dir.addItem("horizontal", "h")
         self.prof_dir.addItem("vertical", "v")
-        self.prof_dir.addItem("sin perfil", "")
+        self.prof_dir.addItem("no profile", "")
         self.prof_dir.currentIndexChanged.connect(self.redraw)
-        row2.addWidget(group(QLabel("Perfil:"), self.prof_dir))
-        self.mirror = QCheckBox("Reflejar r")
+        row2.addWidget(group(QLabel("Profile:"), self.prof_dir))
+        self.mirror = QCheckBox("Mirror r")
         self.mirror.setChecked(True)
         self.mirror.toggled.connect(self.redraw)
         row2.addWidget(self.mirror)
@@ -267,7 +268,7 @@ class MapView(QWidget):
                     # Isolíneas en tinta (legibles sobre cualquier rampa), más gruesas cuanto más alto el nivel.
                     widths = [0.6 + 0.8 * i / max(len(levels) - 1, 1) for i in range(len(levels))]
                     cs = ax.contour(uc, vc, pv.T, levels=levels, colors=INK, linewidths=widths)
-                    ax.clabel(cs, fmt={lev: f"{p:g} %" for lev, p in zip(levels, lv)}, fontsize=8, colors=INK)
+                    ax.clabel(cs, fmt={lev: f"{p:g}%" for lev, p in zip(levels, lv)}, fontsize=8, colors=INK)
         ax.set_xlabel(u_name if "(" in u_name else f"{u_name} (cm)")
         ax.set_ylabel(v_name if "(" in v_name else f"{v_name} (cm)")
         if g.geometry != "angles":
@@ -319,7 +320,7 @@ class MapView(QWidget):
         ax.set_ylabel(REL if rel else grid_label(qty, shown_unit, self.opts))
         ax.set_title(self.title, loc="left")
         self.ax_map = ax
-        c = Curves("profile", f"{qty} radial", 0.5 * (r[:-1] + r[1:]), "r", "cm", qty, shown_unit,
+        c = Curves("profile", f"Radial {lower_first(qty)}", 0.5 * (r[:-1] + r[1:]), "r", "cm", qty, shown_unit,
                    [Series(qty.lower(), y, e)], edges=r, meta={"axis": "r", "source": g.kind})
         self.profile = c
         self.profileChanged.emit(c)
@@ -343,9 +344,9 @@ class MapView(QWidget):
         axp.set_xlabel(name if "(" in name else f"{name} (cm)")
         # Como la barra de color: «Dosis (nGy por partícula)».
         axp.set_ylabel(REL if qty == REL else grid_label(qty, unit, self.opts))
-        axp.set_title(f"Perfil en {at}", loc="left")
+        axp.set_title(f"Profile at {at}", loc="left")
         axis_name = name.split(" ")[0]
-        c = Curves("profile", f"{qty} a lo largo de {axis_name} ({at})", 0.5 * (edges[:-1] + edges[1:]), axis_name,
+        c = Curves("profile", f"{qty} along {axis_name} ({at})", 0.5 * (edges[:-1] + edges[1:]), axis_name,
                    "cm" if "(" not in name else "°", qty, unit, [Series(qty.lower(), y, e)], edges=edges,
                    meta={"axis": axis_name, "source": self.grid.kind if self.grid else ""})
         self.profile = c

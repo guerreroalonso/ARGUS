@@ -53,7 +53,7 @@ def _show(v, in_path: Path):
 
     data = load_cascade_data(in_path.parent, in_path)
     assert data.layer is not None
-    v.set_data(data, "Cascada")
+    v.set_data(data, "Showers (3D)")
     return data
 
 
@@ -143,9 +143,9 @@ def test_the_chosen_cascade_is_kept(tmp_path, view):
     job = cs.start_job(cs.CascadeJob(a, doc, exe, NATIVE, showers=60, jobs=2, cap=50))
     assert job.wait(60)
     _show(view, a)
-    assert view.data.info.path.name == "cascada-2"  # la más reciente
+    assert view.data.info.path.name == "showers-2"  # la más reciente
     first = view.data.cascades[-1].path
-    assert first.name == "cascada"
+    assert first.name == "showers"
     view._chosen = first
     _show(view, a)  # la ventana trae la más reciente: se vuelve a leer la elegida
     t0 = time.time()
@@ -169,15 +169,15 @@ def test_exporting_with_the_extension_added_asks_before_overwriting(tmp_path, vi
     from PySide6.QtWidgets import QFileDialog, QMessageBox
 
     _show(view, _cascade(tmp_path, "a"))
-    target = tmp_path / "cascada.png"
+    target = tmp_path / "showers.png"
     target.write_bytes(b"no se toca")
-    monkeypatch.setattr(QFileDialog, "getSaveFileName", staticmethod(lambda *a, **k: (str(tmp_path / "cascada"),
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", staticmethod(lambda *a, **k: (str(tmp_path / "showers"),
                                                                                        "PNG (*.png)")))
     asked = []
     monkeypatch.setattr(QMessageBox, "question", staticmethod(
         lambda *a, **k: asked.append(a[2]) or QMessageBox.StandardButton.No))
     view.export_image()
-    assert asked and "cascada.png" in asked[0] and target.read_bytes() == b"no se toca"
+    assert asked and "showers.png" in asked[0] and target.read_bytes() == b"no se toca"
 
 
 def test_without_gpu_only_whole_showers_that_fit_are_drawn(tmp_path, view, monkeypatch):
@@ -210,7 +210,7 @@ def test_without_gpu_only_whole_showers_that_fit_are_drawn(tmp_path, view, monke
     monkeypatch.setattr(svmod, "_box", lambda _p, _x, _y, ls: lines.extend(ls))
     view._paint_overlay(p, 800, 500)
     p.end()
-    assert any("Sin GPU solo caben las lluvias 1–10" in t for t in lines)
+    assert any("Without GPU only showers 1–10 fit" in t for t in lines)
 
 
 def test_switching_result_removes_the_previous_overlay_from_the_main_window(qtbot, tmp_path):

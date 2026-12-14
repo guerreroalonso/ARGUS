@@ -97,7 +97,7 @@ def test_material_typed_in_the_add_dialog(qtbot, window, case_dir, monkeypatch):
     assert dlg.material_number() == 5
     dlg.material.setEditText("agua")
     dlg._check()
-    assert not dlg._ok and "número del material" in dlg.status.text()
+    assert not dlg._ok and "material number" in dlg.status.text()
 
 
 def test_slice_zoom_is_bounded(qtbot):

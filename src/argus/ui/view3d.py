@@ -62,17 +62,17 @@ from ..render.scene3d import (
 )
 from ..render.slice2d import HIGHLIGHT_COLOR, nice_length
 
-CONTROLS_HELP = ("Vista 3D:\n"
-                 "· arrastrar: girar alrededor del centro\n"
-                 "· Mayús + arrastrar o botón derecho: desplazar\n"
-                 "· rueda: acercar o alejar (hacia el cursor)\n"
-                 "· doble clic: girar alrededor de ese punto\n"
-                 "· clic: seleccionar el cuerpo; clic derecho: menú (fuente, visibilidad, corte 2D)\n"
-                 "· flechas: girar; + y −: acercar y alejar; Inicio: encuadrar\n"
-                 "· rejilla de dosis: arrastrar el rombo la mueve; un cuadrado, estira esa cara (el vóxel no cambia; "
-                 "con Ctrl, cambia el vóxel y no su número); Esc anula el arrastre")
-BROKEN_GEOMETRY_TEXT = ("La geometría tiene errores: véalos en el panel de mensajes (en «Geometrías complejas», "
-                        "debajo del texto).")
+CONTROLS_HELP = ("3D view:\n"
+                 "· drag: rotate about the center\n"
+                 "· Shift + drag or right button: pan\n"
+                 "· wheel: zoom in or out (towards the cursor)\n"
+                 "· double click: rotate about that point\n"
+                 "· click: select the body; right click: menu (source, visibility, 2D slice)\n"
+                 "· arrows: rotate; + and −: zoom in and out; Home: fit view\n"
+                 "· dose grid: dragging the diamond moves it; dragging a square stretches that face (the voxel size "
+                 "is kept; with Ctrl, the voxel size changes and the number of voxels is kept); Esc cancels the drag")
+BROKEN_GEOMETRY_TEXT = ("The geometry has errors; see them in the “Messages” panel (in the “Complex geometries” tab, "
+                        "below the text).")
 SOURCE_RGB = (255, 170, 30)
 DOSE_RGB = (90, 200, 255)
 PLANE_RGB = (235, 235, 240)
@@ -280,8 +280,8 @@ class GLCanvas(QOpenGLWidget):
             self.track_error = msg = str(exc)
             if v.track_layer is not None:
                 v.track_layer.release_gpu()  # se dibujan con QPainter: lo preparado para la GPU sobra
-            QTimer.singleShot(0, lambda: v.renderInfo.emit(f"Las trayectorias se dibujan sin GPU (la tarjeta no "
-                                                            f"acepta su programa: {msg})"))
+            QTimer.singleShot(0, lambda: v.renderInfo.emit(f"Particle tracks are drawn without the GPU (the graphics "
+                                                            f"card does not accept their program: {msg})"))
             QTimer.singleShot(0, v.canvas.update)
 
     def update_tracks(self) -> None:
@@ -596,13 +596,14 @@ class View3D(QWidget):
     bodyPicked = Signal(int)
     contextRequested = Signal(object, object)  # (QPoint global, dict con point, body, t, origin, direction)
     cursorMoved = Signal(object)  # dict: point, body, mat (o None)
+    hoverMoved = Signal(object)  # (x, y) del lienzo donde se ha parado el cursor, o None (se ha ido o se arrastra)
     renderInfo = Signal(str)
     visibilityChanged = Signal()
     slicePlaneRequested = Signal(object)  # punto 3D por el que llevar el corte 2D
     gridChanged = Signal(object, bool)  # (rejilla de dosis nueva, arrastre terminado), como en el corte 2D
     dragCancelled = Signal()  # Esc durante el arrastre de la rejilla (como en el corte 2D)
     grid_editable = True  # la rejilla de dosis se puede estirar y mover con sus asas (si hay .in)
-    grid_label = "rejilla de dosis"
+    grid_label = "dose grid"
     GRID_HANDLE_PX = 9.0
     MAX_LATTICE_LINES = 40  # líneas de los vóxeles por eje en cada cara (si hay más, una de cada tantas)
 
@@ -687,9 +688,9 @@ class View3D(QWidget):
 
             ok, info = probe_gl()
             use_gpu = ok
-            note = info if ok else f"sin GPU: {info}"
+            note = info if ok else f"no GPU: {info}"
         else:
-            note = "trazado en la CPU (elegido)"
+            note = "CPU ray tracing (chosen)"
         if self.canvas is not None:
             if isinstance(self.canvas, GLCanvas):
                 self.canvas.release_gl()
@@ -707,7 +708,7 @@ class View3D(QWidget):
 
     def gpu_failed(self, reason: str) -> None:  # pragma: no cover - depende del controlador
         self._make_canvas("cpu")
-        self.backend_note = f"sin GPU: {reason}"
+        self.backend_note = f"no GPU: {reason}"
         self.renderInfo.emit(self.backend_note)
 
     def use_backend(self, backend: str) -> None:
@@ -719,14 +720,15 @@ class View3D(QWidget):
         return self.canvas.backend_name()
 
     def _build_toolbar(self) -> QToolBar:
-        tb = QToolBar("Vista 3D", self)
+        tb = QToolBar("3D view", self)
+        tb.setObjectName("toolbar_view3d")  # (Qt warns, when the window saves its state, of a toolbar without a name)
         tb.setIconSize(tb.iconSize() * 0.8)
         tb.setStyleSheet("QToolBar { border: 0; padding: 1px; } QToolButton { padding: 1px 4px; }")
         self.view_actions = {}
         group = QActionGroup(self)
         self.view_button = QToolButton(self)
         self.view_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        self.view_button.setToolTip("Orientación de la cámara")
+        self.view_button.setToolTip("Camera orientation")
         menu = QMenu(self.view_button)
         for name in ("iso", "+X", "-X", "+Y", "-Y", "+Z", "-Z"):
             a = QAction(VIEW_TITLES[name].capitalize(), self, checkable=True)
@@ -736,11 +738,11 @@ class View3D(QWidget):
             self.view_actions[name] = a
         self.view_actions["iso"].setChecked(True)
         menu.addSeparator()
-        self.act_ortho = QAction("Proyección ortográfica (sin perspectiva)", self, checkable=True)
+        self.act_ortho = QAction("Orthographic projection (no perspective)", self, checkable=True)
         self.act_ortho.toggled.connect(self.set_ortho)
         menu.addAction(self.act_ortho)
-        self.act_fit3d = QAction("Encuadrar", self)
-        self.act_fit3d.setToolTip("Encuadrar lo que tiene material (Inicio)")
+        self.act_fit3d = QAction("Fit view", self)
+        self.act_fit3d.setToolTip("Fit the view to what has material (Home)")
         self.act_fit3d.triggered.connect(self.fit)
         menu.addAction(self.act_fit3d)
         self.view_button.setMenu(menu)
@@ -749,7 +751,7 @@ class View3D(QWidget):
         # Corte: modo, posición e inversión.
         self.clip_button = QToolButton(self)
         self.clip_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        self.clip_button.setToolTip("Ocultar una parte de la geometría para ver el interior")
+        self.clip_button.setToolTip("Hide a part of the geometry to see the inside")
         cmenu = QMenu(self.clip_button)
         cgroup = QActionGroup(self)
         self.clip_actions = {}
@@ -760,7 +762,7 @@ class View3D(QWidget):
             cmenu.addAction(a)
             self.clip_actions[key] = a
         cmenu.addSeparator()
-        self.act_clip_invert = QAction("Ocultar el otro lado", self, checkable=True)
+        self.act_clip_invert = QAction("Hide the other side", self, checkable=True)
         self.act_clip_invert.toggled.connect(self._on_clip_invert)
         cmenu.addAction(self.act_clip_invert)
         self.clip_button.setMenu(cmenu)
@@ -770,11 +772,11 @@ class View3D(QWidget):
         self.clip_slider.setValue(500)
         self.clip_slider.setMinimumWidth(80)
         self.clip_slider.setMaximumWidth(160)
-        self.clip_slider.setToolTip("Posición del plano de corte")
+        self.clip_slider.setToolTip("Position of the clipping plane")
         self.clip_slider.valueChanged.connect(self._on_clip_slider)
         self.clip_slider_action = tb.addWidget(self.clip_slider)
-        self.act_show_all = QAction("Mostrar todo", self)
-        self.act_show_all.setToolTip("Volver a mostrar los cuerpos ocultos y los materiales translúcidos u ocultos")
+        self.act_show_all = QAction("Show all", self)
+        self.act_show_all.setToolTip("Show the hidden bodies again, and the translucent or hidden materials")
         self.act_show_all.triggered.connect(self.show_all)
         tb.addAction(self.act_show_all)
         spacer = QWidget(self)
@@ -878,7 +880,7 @@ class View3D(QWidget):
         self.canvas.invalidate("camera")
 
     def set_source(self, source, active_bodies: set[int] | None = None, grids: dict | None = None,
-                   editable: bool = True, grid_editable: bool = True, grid_label: str = "rejilla de dosis") -> None:
+                   editable: bool = True, grid_editable: bool = True, grid_label: str = "dose grid") -> None:
         tint_before = self._tint()
         self.source = source
         self.source_active = set(active_bodies or ())
@@ -1068,8 +1070,8 @@ class View3D(QWidget):
         self._camera_changed()
 
     def _update_view_button(self) -> None:
-        text = VIEW_TITLES[self.view_name].split(" (")[0] if self.view_name else "libre"
-        self.view_button.setText("Vista: " + text)
+        text = VIEW_TITLES[self.view_name].split(" (")[0] if self.view_name else "free"
+        self.view_button.setText("View: " + text)
 
     def set_ortho(self, on: bool) -> None:
         self.camera.ortho = bool(on)
@@ -1099,8 +1101,8 @@ class View3D(QWidget):
 
     def _sync_clip_widgets(self) -> None:
         self.clip_actions[self.clip_mode].setChecked(True)
-        label = {"none": "Corte: no", "x": "Corte: x", "y": "Corte: y", "z": "Corte: z", "corner": "Corte: esquina",
-                 "slice": "Corte: como el 2D"}[self.clip_mode]
+        label = {"none": "Clipping: none", "x": "Clipping: x", "y": "Clipping: y", "z": "Clipping: z",
+                 "corner": "Clipping: corner", "slice": "Clipping: 2D slice"}[self.clip_mode]
         self.clip_button.setText(label)
         axis = {"x": 0, "y": 1, "z": 2}.get(self.clip_mode)
         self.clip_slider_action.setVisible(axis is not None or self.clip_mode == "corner")
@@ -1220,6 +1222,8 @@ class View3D(QWidget):
         return min(cands, key=self.camera.depth_of)
 
     def _hover_pick(self) -> None:
+        if self._hover_pos is not None:
+            self.hoverMoved.emit(self._hover_pos)  # (también sin geometría: la ficha de una trayectoria, 0.22.0)
         if self._hover_pos is None or self.tracer is None:
             return
         info = self.pick(*self._hover_pos)
@@ -1241,6 +1245,8 @@ class View3D(QWidget):
         self._press_cam = self.camera.copy()
         self._press_pivot = None
         self._moved = False
+        self._hover_timer.stop()
+        self.hoverMoved.emit(None)  # (mientras se arrastra no hay nada bajo el cursor que enseñar)
 
     def on_move(self, e) -> None:
         pos = e.position()
@@ -1397,6 +1403,7 @@ class View3D(QWidget):
     def on_leave(self) -> None:
         self._hover_pos = None
         self.cursorMoved.emit(None)
+        self.hoverMoved.emit(None)
 
     # -- información ---------------------------------------------------------------------------
     def frame_done(self, busy: float, wall: float) -> None:
@@ -1448,7 +1455,7 @@ class View3D(QWidget):
         font.setPointSizeF(max(8.0, font.pointSizeF() * 0.95))
         p.setFont(font)
         if self.tracer is None:
-            text = ("Abra una geometría (.geo) o un fichero de entrada (.in) para verla en 3D."
+            text = ("Open a geometry file (.geo) or an input file (.in) to view it in 3D."
                     if self.session is None else BROKEN_GEOMETRY_TEXT)
             p.setPen(QColor("#d8dce3"))
             p.drawText(QRectF(0, 0, w, h), Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap, text)
@@ -1479,23 +1486,28 @@ class View3D(QWidget):
         if not self.show_overlay_info:
             return
         # Rótulos.
-        proj = "ortográfica" if self.camera.ortho else "perspectiva"
+        proj = "orthographic" if self.camera.ortho else "perspective"
         title = f"3D · {proj}" + (f" · {VIEW_TITLES[self.view_name]}" if self.view_name else "")
         _text_box(p, QPointF(10, 10), title)
         y = 36
         clip = self.clip()
         if clip:
-            _text_box(p, QPointF(10, y), "Corte: " + describe_clip(clip))
+            _text_box(p, QPointF(10, y), "Clipping: " + describe_clip(clip))
             y += 26
-        hidden = [f"material {m} {'oculto' if v == HIDDEN else 'translúcido'}"
+        hidden = [f"material {m} {'hidden' if v == HIDDEN else 'translucent'}"
                   for m, v in sorted(self.material_visibility.items()) if v != OPAQUE]
         if self.hidden_bodies:
-            hidden.append(plural(len(self.hidden_bodies), "cuerpo oculto", "cuerpos ocultos"))
+            hidden.append(plural(len(self.hidden_bodies), "hidden body"))
         if hidden:
             _text_box(p, QPointF(10, y), "; ".join(hidden))
+            y += 26
         if self.backend == "CPU" and self.backend_note:
             fm = p.fontMetrics()
-            _text_box(p, QPointF(w - fm.horizontalAdvance(self.backend_note) - 22, 10), self.backend_note)
+            x = w - fm.horizontalAdvance(self.backend_note) - 22
+            if x >= 10 + fm.horizontalAdvance(title) + 12 + 8:
+                _text_box(p, QPointF(x, 10), self.backend_note)
+            else:  # (una vista estrecha: debajo de los rótulos, no encima del título)
+                _text_box(p, QPointF(10, y), self.backend_note)
 
     MAX_CPU_SEGMENTS = 120_000  # tramos de una cascada dibujados sin GPU (los de las primeras lluvias)
 
@@ -1689,7 +1701,7 @@ class View3D(QWidget):
             q[i], q[j], q[k] = a, b, d
             corners.append(q)
         batch.line(np.array(corners), PLANE_RGB, 1.2, closed=True, hidden_alpha=70)
-        batch.label(corners[3], f"corte {pl.name}  {'xyz'[k]} = {d:.6g}", dx=4, dy=-24)
+        batch.label(corners[3], f"slice {pl.name}  {'xyz'[k]} = {d:.6g}", dx=4, dy=-24)
 
     # -- la rejilla de dosis: vóxeles y asas ------------------------------------------------------------------
     @property
@@ -1938,11 +1950,11 @@ class View3D(QWidget):
             return  # Inf o NaN en el .in (se avisa en los mensajes): no hay nada que dibujar
         g = dose_grid_from_model(self.dose_grid)
         if reg.kind == "box":
-            label = "rejilla de dosis"
+            label = "dose grid"
             if g.kind == "box":
                 every = self._draw_lattice(batch, reg.lo, reg.hi, (g.x[2], g.y[2], g.z[2]))
-                label += ": " + grid_text(g) + (" (una línea de cada " + "/".join(str(e) for e in every) +
-                                                " vóxeles)" if max(every) > 1 else "")
+                label += ": " + grid_text(g) + (" (one line every " + "/".join(str(e) for e in every) +
+                                                " voxels)" if max(every) > 1 else "")
             self._box_edges(batch, reg.lo, reg.hi, DOSE_RGB, 1.3)
             batch.label(reg.hi, label, dx=4, dy=-22, rgb=DOSE_RGB)
             return
@@ -1955,7 +1967,7 @@ class View3D(QWidget):
             for a in (0.0, 0.5 * math.pi, math.pi, 1.5 * math.pi):
                 batch.line(np.array([[r * math.cos(a), r * math.sin(a), reg.zlo],
                                      [r * math.cos(a), r * math.sin(a), reg.zhi]]), DOSE_RGB, 1.3)
-            batch.label(np.array([r, 0.0, reg.zhi]), "rejilla de dosis: " + grid_text(g), dx=4, dy=-22,
+            batch.label(np.array([r, 0.0, reg.zhi]), "dose grid: " + grid_text(g), dx=4, dy=-22,
                         rgb=DOSE_RGB)
         else:
             z0 = np.zeros_like(psi)
@@ -1963,7 +1975,7 @@ class View3D(QWidget):
                          np.stack([r * np.cos(psi), z0, r * np.sin(psi)], axis=1),
                          np.stack([z0, r * np.cos(psi), r * np.sin(psi)], axis=1)):
                 batch.line(ring, DOSE_RGB, 1.3, closed=True)
-            batch.label(np.array([0.0, 0.0, r]), "rejilla de dosis: " + grid_text(g), dx=4, dy=-22, rgb=DOSE_RGB)
+            batch.label(np.array([0.0, 0.0, r]), "dose grid: " + grid_text(g), dx=4, dy=-22, rgb=DOSE_RGB)
 
     def _draw_source(self, batch: _Batch) -> None:
         from ..render.source2d import box_corners, emission
@@ -1973,10 +1985,11 @@ class View3D(QWidget):
         if not (np.all(np.isfinite(pos)) and np.all(np.isfinite(np.asarray(src.box, dtype=float)))):
             return  # Inf o NaN en el .in (se avisa en los mensajes): no hay nada que dibujar
         L = 0.3 * float(np.linalg.norm(self.scene_hi - self.scene_lo)) or 1.0
+        em = emission(src)
         if src.extended:
             c = box_corners(pos, src.box)
             self._box_edges(batch, c.min(axis=0), c.max(axis=0), SOURCE_RGB, 1.8)
-        em = emission(src)
+            self._draw_emission_points(batch, src, em, L)
         if em.kind == "isotropic":
             for dvec in _sphere_directions():
                 batch.arrow(pos, pos + 0.35 * L * dvec, SOURCE_RGB, 1.4)
@@ -1994,6 +2007,29 @@ class View3D(QWidget):
                 batch.line(pos + L * samples, SOURCE_RGB, 1.3, closed=em.kind == "cone")
             batch.arrow(pos, pos + L * axis, SOURCE_RGB, 3.0)
         batch.star(pos)
+
+    EMISSION_DOTS = 900  # puntos de la fuente extensa que se dibujan
+    EMISSION_ARROWS = 28  # los que llevan su flecha (haz lápiz, cono o ventana)
+
+    def _draw_emission_points(self, batch: _Batch, src, em, L: float) -> None:
+        """De dónde salen las partículas de una fuente extensa (0.22.0): una nube de puntos sorteados como lo hace
+        penhmain (uniformes en la caja; con cuerpos activos, solo los que LOCATE sitúa en ellos), que dibuja en 3D el
+        volumen que emite (los pulmones dentro del maniquí, aunque los tape), y en unos cuantos, una flecha corta con
+        la dirección del haz. Hasta 0.21.0 solo se veían la caja y la emisión en su centro."""
+        from ..penhan.source_edit import emission_sample_cached
+
+        geo = self.session.geo if self.session is not None and self.session.ok else None
+        try:
+            sample = emission_sample_cached(geo, src, self.source_active)
+        except Exception:  # noqa: BLE001 - es un adorno: sin él, la fuente se dibuja como antes
+            sample = None
+        if sample is None or not len(sample.points):
+            return
+        pts = sample.points[:self.EMISSION_DOTS]
+        batch.dots(pts, SOURCE_RGB, 3.0)
+        if em.kind in ("pencil", "cone", "rect"):
+            for q in pts[:self.EMISSION_ARROWS]:
+                batch.arrow(q, q + 0.09 * L * em.axis, SOURCE_RGB, 1.1)
 
     def _exit_distance(self, pos: np.ndarray, d: np.ndarray) -> float:
         """Distancia a la que la recta sale de la caja de la escena (0 si no la cruza)."""
@@ -2077,6 +2113,12 @@ class _Batch:
         s = self._add_points(np.array([a, b]))
         self.items.append(("head", s, rgb, width))
 
+    def dots(self, pts, rgb, size: float = 3.0, hidden_alpha: int = 105) -> None:
+        """Puntos sueltos (la nube de una fuente extensa): lo tapado por la geometría opaca, más tenue."""
+        pts = np.atleast_2d(np.asarray(pts, dtype=float))
+        if len(pts):
+            self.items.append(("dots", self._add_points(pts), rgb, size, hidden_alpha))
+
     def star(self, pos) -> None:
         self.items.append(("star", self._add_points(pos)))
 
@@ -2143,6 +2185,15 @@ class _Batch:
                 p.setPen(Qt.PenStyle.NoPen)
                 p.setBrush(QColor(*rgb, 110 if oc[1] else 240))
                 p.drawPolygon(QPolygonF([pb, left, right]))
+            elif kind == "dots":
+                _, _, rgb, size, hidden_alpha = it
+                for sel, alpha, sz in ((fr & ~oc, 235, size), (fr & oc, hidden_alpha, max(1.5, 0.8 * size))):
+                    if not sel.any():
+                        continue
+                    pen = QPen(QColor(*rgb, alpha), sz)
+                    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+                    p.setPen(pen)
+                    p.drawPoints(QPolygonF([QPointF(float(x), float(y)) for x, y in ip[sel]]))
             elif kind == "star":
                 if not fr[0]:
                     continue
@@ -2157,7 +2208,7 @@ class _Batch:
                     star.append(QPointF(c.x() + rr * math.cos(ang), c.y() - rr * math.sin(ang)))
                 p.drawPolygon(QPolygonF(star))
                 if oc[0]:
-                    _text_box(p, QPointF(c.x() + 12, c.y() + 8), "fuente (tapada por la geometría)")
+                    _text_box(p, QPointF(c.x() + 12, c.y() + 8), "source (hidden by the geometry)")
             elif kind == "label":
                 _, _, text, dx, dy = it
                 if fr[0]:

@@ -61,11 +61,11 @@ class SimulationPanel(QScrollArea):
         self.empty = QWidget()
         el = QVBoxLayout(self.empty)
         el.setContentsMargins(0, 0, 0, 0)
-        self.empty_label = QLabel("Abra un fichero de entrada (.in) para ver y editar sus parámetros de simulación.")
+        self.empty_label = QLabel("Open an input file (.in) to view and edit its simulation parameters.")
         self.empty_label.setWordWrap(True)
         self.empty_label.setStyleSheet("color: #555;")
         el.addWidget(self.empty_label)
-        self.btn_new = QPushButton("Crear un .in para esta geometría")
+        self.btn_new = QPushButton("Create a .in for this geometry")
         self.btn_new.clicked.connect(self.newInputRequested)
         el.addWidget(self.btn_new, 0, Qt.AlignmentFlag.AlignLeft)
         lay.addWidget(self.empty)
@@ -137,8 +137,10 @@ class SimulationPanel(QScrollArea):
         finally:
             self._refreshing = False
         if not ok:
-            self.status.setText("<span style='color:#b42318'>penhmain no puede leer el .in (vea el panel de "
-                                "mensajes): corríjalo en el texto para editar aquí.</span>")
+            # (The «.in text» panel is read-only since 0.21.0: the text is written in the .in tab.)
+            self.status.setText("<span style='color:#b42318'>penhmain cannot read the .in (see the “Messages” panel): "
+                                "fix it in the “.in (penhmain input)” tab (F7 → “Edit the text”) to edit it "
+                                "here.</span>")
         else:
             self.status.setText("")
         self._update_status()

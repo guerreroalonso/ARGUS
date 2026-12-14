@@ -31,11 +31,11 @@ class Diagnostic:
     def location(self) -> str:
         where = self.file or ""
         if self.line is not None:
-            where = f"{where}:{self.line + 1}" if where else f"línea {self.line + 1}"
+            where = f"{where}:{self.line + 1}" if where else f"line {self.line + 1}"
         return where
 
     def __str__(self) -> str:  # pragma: no cover - solo presentación
-        tag = {Severity.INFO: "info", Severity.WARNING: "aviso", Severity.ERROR: "ERROR"}[self.severity]
+        tag = {Severity.INFO: "info", Severity.WARNING: "warning", Severity.ERROR: "ERROR"}[self.severity]
         code = f" [IRETRN {self.code}]" if self.code else ""
         loc = self.location()
         loc = f"{loc}: " if loc else ""

@@ -16,6 +16,7 @@ build/
 *.exe
 *.dmg
 *.7z
+argus_check.txt
 argus_comprobacion.txt
 
 # Salidas de PENELOPE que puedan aparecer en pruebas

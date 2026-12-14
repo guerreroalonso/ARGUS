@@ -77,9 +77,9 @@ def test_the_setup_dialog_finds_the_programs_and_saves_them(qtbot, tmp_path, set
     dlg._update()
     assert dlg.database.text() == str(db) and dlg.penhmat.text() == str(db / "penhmat.x")
     assert dlg.penhmain.text() == str(db.parent / "programs" / "penhmain.x")
-    assert "pdfiles, pdhan y ENDF_data" in dlg.db_state.text()
-    assert "ejecutable de Linux (x86-64)" in dlg.penhmat_state.text()
-    assert "./penhmain.x &lt; caso.in" in dlg.penhmain_state.text() or "./penhmain.x < caso.in" in \
+    assert "pdfiles, pdhan and ENDF_data" in dlg.db_state.text()
+    assert "Linux executable (x86-64)" in dlg.penhmat_state.text()
+    assert "./penhmain.x &lt; case.in" in dlg.penhmain_state.text() or "./penhmain.x < case.in" in \
         dlg.penhmain_state.text()
     dlg.rb_off.setChecked(True)
     assert not dlg.btn_test.isEnabled()
@@ -87,7 +87,7 @@ def test_the_setup_dialog_finds_the_programs_and_saves_them(qtbot, tmp_path, set
     setup = penhan_setup(settings)
     assert (setup.database, setup.penhmat, setup.penhmain, setup.penhmat_off) == (
         db, db / "penhmat.x", db.parent / "programs" / "penhmain.x", True)
-    assert setup.configured and "usted mismo" in setup.penhmat_problem()
+    assert setup.configured and "yourself" in setup.penhmat_problem()
 
 
 def test_probar_penhmat(qtbot, penhan, settings):
@@ -97,10 +97,10 @@ def test_probar_penhmat(qtbot, penhan, settings):
     save_penhan_setup(pg.PenhanSetup(db, exe, None), settings)
     dlg = PenhanSetupDialog(None, settings)
     qtbot.addWidget(dlg)
-    assert "guion de órdenes" in dlg.penhmat_state.text()
+    assert "script (#!)" in dlg.penhmat_state.text()
     dlg.test_penhmat()
     _wait(lambda: not dlg._tasks)
-    assert "penhmat funciona" in dlg.test_state.text() and "2 ficheros ENDF" in dlg.test_state.text()
+    assert "penhmat works" in dlg.test_state.text() and "2 ENDF files" in dlg.test_state.text()
     assert not [p for p in db.iterdir() if p.name.startswith("argus-")]
 
 
@@ -113,13 +113,14 @@ def test_generate_in_the_dialog(qtbot, penhan, settings, disc):
     dlg = CompleteMaterialsDialog(None, parse_in_file(disc), None, disc.parent, settings, in_name=disc.name)
     qtbot.addWidget(dlg)
     rows = [[dlg.table.item(i, k).text() for k in range(3)] for i in range(dlg.table.rowCount())]
-    assert rows == [["H2O.mat", "n.º 278 de la lista de PENELOPE (Water, liquid)", "se generará con penhmat"]]
-    assert dlg.go.isEnabled() and "Se generará 1 .mat y se copiarán los ficheros ENDF" in dlg.status.text()
+    assert rows == [["H2O.mat", "No. 278 of the PENELOPE list (Water, liquid)", "will be generated with penhmat"]]
+    assert dlg.go.isEnabled() and ("1 .mat file will be generated and the ENDF files they list will be copied"
+                                   in dlg.status.text())
     dlg.run()
     _wait(lambda: not dlg.busy())
     names = sorted(p.name for p in disc.parent.iterdir())
     assert names == ["H2O.mat", "disc.geo", "disc.in", "pO16_ICRU63.endf", "pO17_TENDL.endf"]
-    assert "Generado con penhmat: H2O.mat" in dlg.status.text() and not dlg.go.isEnabled()
+    assert "Generated with penhmat: H2O.mat" in dlg.status.text() and not dlg.go.isEnabled()
 
 
 def test_without_penhmat_only_the_endf_are_copied(qtbot, penhan, settings, disc):
@@ -133,7 +134,7 @@ def test_without_penhmat_only_the_endf_are_copied(qtbot, penhan, settings, disc)
                                          "isotopes,  NISOT =   1\n pO16_ICRU63.endf 8016 0.99\n   0 = NALPHA\n")
     dlg = CompleteMaterialsDialog(None, parse_in_file(disc), None, disc.parent, settings)
     qtbot.addWidget(dlg)
-    assert dlg.table.item(0, 0).text() == "pO16_ICRU63.endf" and "se copiará" in dlg.table.item(0, 2).text()
+    assert dlg.table.item(0, 0).text() == "pO16_ICRU63.endf" and "will be copied" in dlg.table.item(0, 2).text()
     dlg.run()
     _wait(lambda: not dlg.busy())
     assert (disc.parent / "pO16_ICRU63.endf").is_file()
@@ -186,9 +187,9 @@ def test_the_materials_panel_generates_what_is_missing(qtbot, window, penhan, di
     assert shown == ["PenhanSetupDialog", "CompleteMaterialsDialog"]
     assert (disc.parent / "H2O.mat").is_file() and (disc.parent / "pO16_ICRU63.endf").is_file()
     assert not w.materials.btn_gen.isEnabled()  # ya no falta nada
-    assert "Generado con penhmat: H2O.mat" in w.statusBar().currentMessage()
-    txt = (disc.parent / "materiales.txt").read_text(encoding="utf-8-sig")
-    assert "FALTA" not in txt
+    assert "Generated with penhmat: H2O.mat" in w.statusBar().currentMessage()
+    txt = (disc.parent / "materials.txt").read_text(encoding="utf-8-sig")
+    assert "MISSING" not in txt and "NO MFNAME line" not in txt  # (both said «FALTA» before 0.18.0)
     shown.clear()
     w.complete_materials()  # la segunda vez ya no pregunta
     assert shown == ["CompleteMaterialsDialog"]

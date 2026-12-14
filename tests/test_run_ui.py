@@ -1,5 +1,6 @@
 """Ejecutar penhmain desde la interfaz (0.13.0): el diálogo «Ejecutar», el botón de la ventana principal, la ventana
-de resultados que se abre y la cascada que se simula a la vez."""
+de resultados que se abre y la cascada que se simula a la vez. Desde 0.19.0 penhmain se ejecuta sin ventana y la
+ventana de resultados se abre en su Terminal (ADR-028)."""
 
 from __future__ import annotations
 
@@ -13,6 +14,7 @@ import pytest
 pytest.importorskip("PySide6")
 
 from argus.penhan import cascade as cs  # noqa: E402
+from argus.penhan import execution as ex  # noqa: E402
 from argus.penhan import run as rn  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -37,28 +39,45 @@ def _headers(in_path: Path) -> None:
 
 @pytest.fixture
 def settings(tmp_path):
+    from argus.ui.run_dialog import ON_CLOSE_KEY
     from argus.ui.settings import PENHMAIN_KEY, app_settings
 
     s = app_settings()
     s.setValue(PENHMAIN_KEY, str(_fake_penhmain(tmp_path / "programas")))
     s.setValue("cascada/al_ejecutar", "false")
+    s.setValue(ON_CLOSE_KEY, ex.ON_CLOSE_STOP)  # (lo que se eligió la vez anterior)
     yield s
     s.remove(PENHMAIN_KEY)
     s.remove("cascada")
+    s.remove(ON_CLOSE_KEY)
 
 
 @pytest.fixture
 def started(monkeypatch):
-    """``run.start`` sin abrir ningún terminal: apunta lo que se habría ejecutado."""
+    """``execution.start`` de verdad (el penhmain de mentira, sin ventana), apuntando lo que se ha ejecutado."""
     out = []
+    real = ex.start
 
-    def fake_start(plan, **_kw):
+    def start(plan, **kw):
         assert plan.exe.target is not None and plan.exe.target.is_file()
         out.append(plan)
-        return rn.RunHandle(None, plan.folder, plan.in_path.name, rn.Terminal(["true"], plan.folder, "un terminal"))
+        return real(plan, **kw)
 
-    monkeypatch.setattr(rn, "start", fake_start)
+    monkeypatch.setattr(ex, "start", start)
     return out
+
+
+def recording_start(out: list):
+    """``execution.start`` without running anything (0.19.0): notes the plan and returns a run that is not running."""
+    import time
+
+    def start(plan, **kw):
+        out.append(plan)
+        rec = ex.RunRecord(plan.in_path.name, plan.exe.target.name, plan.exe.launch.how, ex.HOST,
+                           kw.get("on_close", ex.ON_CLOSE_STOP), time.time())
+        return ex.Execution(plan.folder, rec)
+
+    return start
 
 
 def _dialog(qtbot, in_path, settings, **kw):
@@ -78,9 +97,9 @@ def test_the_dialog_copies_penhmain_and_starts_it(qtbot, tmp_path, settings, sta
     _headers(in_path)
     saved = []
     dlg, ctrl = _dialog(qtbot, in_path, settings, save=lambda: saved.append(ctrl.save()) or True)
-    assert "Se copia" in dlg.exe_state.text() and not dlg.conflict.isVisibleTo(dlg)
+    assert "is copied" in dlg.exe_state.text() and not dlg.conflict.isVisibleTo(dlg)
     assert not dlg.prev_box.isVisibleTo(dlg) and not dlg.gen.isVisibleTo(dlg)
-    assert "Dosis en 3D" in dlg.results.text() and "11 × 11 × 25" in dlg.results.text()
+    assert "Absorbed dose in 3D" in dlg.results.text() and "11 × 11 × 25" in dlg.results.text()
     assert dlg.go.isEnabled(), dlg.status.text()
     # El trabajo se cambia aquí (con deshacer en el .in) y se guarda al ejecutar.
     dlg.job.nsimsh.valueEdited.emit(1234.0)
@@ -88,15 +107,26 @@ def test_the_dialog_copies_penhmain_and_starts_it(qtbot, tmp_path, settings, sta
     # Las lluvias que se siguen (la cascada), en «Trabajo», debajo del tiempo: como mucho 1000.
     labels = [dlg.job.form.itemAt(i, dlg.job.form.ItemRole.LabelRole).widget().text()
               for i in range(3)]
-    assert labels == ["Partículas:", "Tiempo máx.:", "Lluvias:"]
+    assert labels == ["Primary particles:", "Allotted time:", "Showers:"]
     assert dlg.showers.maximum() == 1000
     dlg.showers.setValue(200)
+    # Antes de ejecutar se elige qué pasa con penhmain si se cierra ARGUS (se recuerda lo de la vez anterior).
+    assert dlg.rb_stop.isChecked() and not dlg.rb_keep.isChecked()
+    dlg.rb_keep.setChecked(True)
     dlg.go.click()
     assert dlg.handle is not None and dlg.result() == dlg.DialogCode.Accepted
     assert saved and not ctrl.dirty
     assert (in_path.parent / "penhmain.x").is_file() and len(started) == 1
     assert dlg.cascade_n == 200 and int(settings.value("cascada/lluvias")) == 200
     assert str(settings.value("cascada/al_ejecutar")) == "true"
+    from argus.ui.run_dialog import ON_CLOSE_KEY
+
+    assert dlg.handle.record.on_close == ex.ON_CLOSE_KEEP and settings.value(ON_CLOSE_KEY) == ex.ON_CLOSE_KEEP
+    qtbot.waitUntil(lambda: not dlg.handle.alive(), timeout=30000)
+    dlg.handle.observe()
+    assert dlg.handle.info().phase == "finished" and dlg.handle.rc() == "0"
+    assert "Initialising PENELOPE" in (in_path.parent / "penhmain.out").read_text()
+    assert ex.read_record(in_path.parent).input == "caja.in"
 
 
 def test_previous_results_are_kept_and_another_penhmain_is_not_replaced_unless_asked(qtbot, tmp_path, settings,
@@ -110,12 +140,12 @@ def test_previous_results_are_kept_and_another_penhmain_is_not_replaced_unless_a
     other.write_text("#!/bin/sh\necho otro\n")
     other.chmod(0o755)
     dlg, _ctrl = _dialog(qtbot, in_path, settings)
-    assert dlg.prev_box.isVisibleTo(dlg) and "3 ficheros" in dlg.prev_state.text()
+    assert dlg.prev_box.isVisibleTo(dlg) and "3 files" in dlg.prev_state.text()
     assert dlg.conflict.isVisibleTo(dlg) and dlg.use_folder.isChecked()
     dlg.replace.setChecked(True)
     dlg.go.click()
     assert dlg.handle is not None
-    assert dlg.stash is not None and dlg.stash.name.startswith("anterior-")
+    assert dlg.stash is not None and dlg.stash.name.startswith("previous-")
     assert sorted(p.name for p in dlg.stash.iterdir()) == sorted(
         ["penhmain-res.dat", "penhmain.dat", "depth-dose.dat", rn.STASH_NOTE])
     assert not (folder / "penhmain-res.dat").exists()
@@ -129,8 +159,8 @@ def test_what_stops_a_run(qtbot, tmp_path, settings, started):
     mat = in_path.parent / doc.model.materials[1].fname.strip()
     mat.unlink()
     dlg, _ctrl = _dialog(qtbot, in_path, settings)
-    assert dlg.gen.isVisibleTo(dlg) and "Falta 1 .mat" in dlg.files_state.text()
-    assert not dlg.go.isEnabled() and "faltan .mat" in dlg.status.text()
+    assert dlg.gen.isVisibleTo(dlg) and "1 .mat missing" in dlg.files_state.text()
+    assert not dlg.go.isEnabled() and ".mat files are missing" in dlg.status.text()
     assert not dlg.errors.isVisibleTo(dlg)  # el .mat que falta se genera aquí: no es un error del .in
     _headers(in_path)
     dlg.refresh()
@@ -139,13 +169,13 @@ def test_what_stops_a_run(qtbot, tmp_path, settings, started):
     in_path.write_text(in_path.read_text().replace("SKPAR  2", "SKPAR  9"))
     dlg2, _ctrl2 = _dialog(qtbot, in_path, settings)
     assert dlg2.errors.isVisibleTo(dlg2) and "3002" in dlg2.errors.text()
-    assert not dlg2.go.isEnabled() and "errores" in dlg2.status.text()
+    assert not dlg2.go.isEnabled() and "the .in has errors" in dlg2.status.text()
     dlg2.force.setChecked(True)
     assert dlg2.go.isEnabled()
     # Sin penhmain.
     dlg2.exe.setText(str(tmp_path / "no-existe.x"))
     dlg2.refresh()
-    assert not dlg2.go.isEnabled() and "No se encuentra" in dlg2.exe_state.text()
+    assert not dlg2.go.isEnabled() and "Cannot find" in dlg2.exe_state.text()
 
 
 @pytest.fixture
@@ -166,6 +196,9 @@ def window(qtbot, monkeypatch, tmp_path):
     s.setValue(PENHMAIN_KEY, str(exe))
     s.setValue("cascada/al_ejecutar", "true")
     s.setValue("cascada/lluvias", 60)
+    from argus.ui.run_dialog import ON_CLOSE_KEY
+
+    s.setValue(ON_CLOSE_KEY, ex.ON_CLOSE_STOP)
     w = MainWindow()
     qtbot.addWidget(w)
     w.resize(1300, 850)
@@ -181,6 +214,8 @@ def window(qtbot, monkeypatch, tmp_path):
         rw.close()
     s.remove(PENHMAIN_KEY)
     s.remove("cascada")
+    s.remove(ON_CLOSE_KEY)
+    s.remove(ex.REGISTRY_KEY)
 
 
 def test_the_run_button_runs_opens_the_results_and_the_cascade(qtbot, window, tmp_path, started, monkeypatch):
@@ -206,16 +241,28 @@ def test_the_run_button_runs_opens_the_results_and_the_cascade(qtbot, window, tm
     assert len(started) == 1 and started[0].in_path == in_path
     rw = w._results_window
     assert rw.isVisible() and rw.primary().folder.path == in_path.parent
+    # La ventana de resultados se abre en el Terminal (0.19.0), que enseña la salida de penhmain al momento.
+    assert rw.views.currentWidget() is rw.terminal_view and rw.tree.currentItem().text(0) == "Terminal"
+    assert "penhmain is running" in w.statusBar().currentMessage()
+    assert "Terminal" in w.statusBar().currentMessage() and "60 showers" in w.statusBar().currentMessage()
+    tv = rw.terminal_view
+    qtbot.waitUntil(lambda: "Finished" in tv.state.text(), timeout=30000)
+    assert "*** END ***" in tv.text.toPlainText() and not tv.stop_btn.isEnabled()
+    assert w.runs.find(in_path.parent) is not None
+    # La cascada se simula a la vez: «Ver las lluvias (3D)» la enseña.
+    w.act_cascade.trigger()
     qtbot.waitUntil(lambda: isinstance(rw.views.currentWidget(), ShowerView), timeout=30000)
     v = rw.views.currentWidget()
     qtbot.waitUntil(lambda: v.data is not None and v.data.layer is not None and v.data.layer.n_showers == 60
                     and not v.job_timer.isActive(), timeout=90000)
-    assert "penhmain se está ejecutando en un terminal" in w.statusBar().currentMessage()
     assert cs.find_cascades(in_path.parent, in_path.name)[0].showers == 60
     # «Ver la cascada» la vuelve a enseñar.
     rw.close()
     w.act_cascade.trigger()
     assert rw.isVisible() and isinstance(rw.views.currentWidget(), ShowerView)
+    # Y «Terminal de la simulación», el Terminal.
+    w.act_terminal.trigger()
+    assert rw.views.currentWidget() is rw.terminal_view
 
 
 def test_endf_files_that_are_copied_do_not_stop_the_run(qtbot, tmp_path, settings, started):
@@ -241,7 +288,7 @@ def test_endf_files_that_are_copied_do_not_stop_the_run(qtbot, tmp_path, setting
     settings.setValue(PENHAN_DB_KEY, str(db))
     try:
         dlg, _ctrl = _dialog(qtbot, in_path, settings)
-        assert "pO16_ICRU63.endf" in dlg.files_state.text() and "Se copia 1" in dlg.files_state.text()
+        assert "pO16_ICRU63.endf" in dlg.files_state.text() and "1 to be copied" in dlg.files_state.text()
         assert not dlg.errors.isVisibleTo(dlg) and dlg.go.isEnabled(), dlg.status.text()
         dlg.go.click()
         qtbot.waitUntil(lambda: dlg.handle is not None, timeout=30000)

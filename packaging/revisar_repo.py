@@ -16,6 +16,9 @@ encuentra:
 * ejecutables y compilados (``.exe``, ``.o``, ``.mod``, ``.so``, ``.dll``...), entornos (``.venv``) y las
   carpetas ``build`` y ``dist``;
 * ficheros de más de 50 MB (GitHub no admite más de 100 MB);
+* 0.23.0 (ADR-036): los paquetes de PENHAN (``.run``, ``.zip``) y su carpeta en un ARGUS construido
+  (``penhan/bin``, ``penhan/database``): PENHAN 2026.5 va en los paquetes de ARGUS, nunca en su repositorio
+  (``packaging/penhan.lock`` solo dice cuál es, con su SHA-256);
 * un flujo de GitHub (``.github/workflows/ejecutables.yml``) distinto de su copia en ARGUS
   (``packaging/github/ejecutables.yml``).
 
@@ -39,7 +42,9 @@ FORBIDDEN_DIRS = {".venv", "venv", "build", "dist"}
 PRIVATE_CORPUS = ("tests/corpus/pengeomjar/", "tests/corpus/ornl/", "tests/corpus/penhan/", "tests/corpus/usuario/")
 WORKFLOW = ".github/workflows/ejecutables.yml"
 WORKFLOW_COPY = "packaging/github/ejecutables.yml"
-BINARY_EXT = {".exe", ".o", ".obj", ".mod", ".so", ".dll", ".dylib", ".a", ".lib", ".pyc", ".pyd", ".dmg", ".7z"}
+BINARY_EXT = {".exe", ".o", ".obj", ".mod", ".so", ".dll", ".dylib", ".a", ".lib", ".pyc", ".pyd", ".dmg", ".7z",
+              ".run", ".zip"}  # (0.23.0: .run and .zip, the packages of PENHAN)
+PENHAN_PARTS = ("penhan/bin/", "penhan/database/")  # 0.23.0: PENHAN of a built ARGUS (dist/ARGUS/penhan)
 
 
 def repo_files(root: Path) -> list[str]:
@@ -87,8 +92,12 @@ def problems(root: Path) -> list[str]:
             found.append(f"{rel}: PenGeomJar o fuentes de Java (no van en el repositorio)")
         elif ext.lower() == ".dcm" or is_dicom(path):
             found.append(f"{rel}: fichero DICOM (un TAC puede llevar datos de pacientes)")
+        elif ext.lower() in (".run", ".zip"):
+            found.append(f"{rel}: paquete (los de PENHAN van en los paquetes de ARGUS, no en su repositorio)")
         elif ext.lower() in BINARY_EXT:
             found.append(f"{rel}: ejecutable o compilado")
+        elif any(part in f"/{rel}" for part in (f"/{x}" for x in PENHAN_PARTS)):
+            found.append(f"{rel}: PENHAN (va en los paquetes de ARGUS, no en su repositorio)")
         elif name.lower() in ("pengeom.f", "penelope.f", "penhmain.f", "penhmat.f"):
             found.append(f"{rel}: fuente de PENELOPE")
         try:

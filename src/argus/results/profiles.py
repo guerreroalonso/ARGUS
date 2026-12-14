@@ -56,7 +56,7 @@ def index_at(edges: np.ndarray, pos: float) -> int:
 def plane(grid: Grid, axis: str, *, index: int | None = None, position: float | None = None,
           layer_name: str | None = None) -> Plane:
     if grid.geometry not in ("box", "ct"):
-        raise ValueError("Solo los mapas en caja o en el TAC tienen planos")
+        raise ValueError("Only box and CT maps have planes")
     k = AXES[axis]
     edges = grid.edges[k]
     if index is None:
@@ -91,7 +91,7 @@ def axis_profile(grid: Grid, axis: str, at: tuple[float, ...], width: float = 0.
     if grid.geometry == "sphere":
         edges = grid.edges[0]
         x = 0.5 * (edges[:-1] + edges[1:])
-        return Curves("profile", f"{qty} radial", x, "r", "cm", qty, unit, [Series(qty.lower(), v.copy(), e.copy())],
+        return Curves("profile", f"{qty} along r", x, "r", "cm", qty, unit, [Series(qty.lower(), v.copy(), e.copy())],
                       edges=edges, meta={"axis": "r", "source": grid.kind})
     if grid.geometry == "cylinder":
         k = {"r": 0, "z": 1}[axis]
@@ -104,11 +104,11 @@ def axis_profile(grid: Grid, axis: str, at: tuple[float, ...], width: float = 0.
         edges = grid.edges[k]
         x = 0.5 * (edges[:-1] + edges[1:])
         other = "z" if axis == "r" else "r"
-        title = f"{qty} a lo largo de {axis} ({other} = {at[0]:.4g} cm)"
+        title = f"{qty} along {axis} ({other} = {at[0]:.4g} cm)"
         return Curves("profile", title, x, axis, "cm", qty, unit, [Series(qty.lower(), y, err)], edges=edges,
                       meta={"axis": axis, "at": tuple(at), "width": width, "source": grid.kind})
     if grid.geometry not in ("box", "ct"):
-        raise ValueError("Este mapa no tiene perfiles")
+        raise ValueError("This map has no profiles")
     k = AXES[axis]
     others = [a for a in "xyz" if a != axis]
     coords = dict(zip(others, at)) if len(at) == 2 else {a: at[AXES[a]] for a in others}
@@ -125,7 +125,7 @@ def axis_profile(grid: Grid, axis: str, at: tuple[float, ...], width: float = 0.
     edges = grid.edges[k]
     x = 0.5 * (edges[:-1] + edges[1:])
     where = ", ".join(f"{a} = {coords[a]:.4g}" for a in others)
-    title = f"{qty} a lo largo de {axis} ({where} cm)"
+    title = f"{qty} along {axis} ({where} cm)"
     return Curves("profile", title, x, axis, "cm", qty, unit, [Series(qty.lower(), y, err)], edges=edges,
                   meta={"axis": axis, "at": tuple(coords[a] for a in others), "width": width, "source": grid.kind,
                         "voxels": int(n)})
@@ -193,10 +193,10 @@ def line_profile(grid: Grid, p0, p1, n: int | None = None, *, nearest: bool = Tr
     if grid.geometry == "cylinder":
         a, b = a[:2], b[:2]
     elif grid.geometry not in ("box", "ct"):
-        raise ValueError("Este mapa no admite perfiles a lo largo de una recta")
+        raise ValueError("This map does not allow profiles along a straight line")
     length = float(np.linalg.norm(b - a))
     if length <= 0:
-        raise ValueError("El segmento tiene longitud cero")
+        raise ValueError("The segment has zero length")
     if n is None:
         step = min(float(np.min(np.diff(ed))) for ed in grid.edges) / 2.0
         n = int(min(max(length / step, 2), 5000))
@@ -205,8 +205,8 @@ def line_profile(grid: Grid, p0, p1, n: int | None = None, *, nearest: bool = Tr
     y, inside = _interp_regular(grid.edges, v, pts, nearest)
     err, _ = _interp_regular(grid.edges, e, pts, nearest)
     y = np.where(inside, y, np.nan)
-    title = f"{qty} a lo largo de un segmento de {length:.4g} cm"
-    return Curves("profile", title, s, "distancia", "cm", qty, unit, [Series(qty.lower(), y, err)], histogram=False,
+    title = f"{qty} along a {length:.4g} cm segment"
+    return Curves("profile", title, s, "distance", "cm", qty, unit, [Series(qty.lower(), y, err)], histogram=False,
                   meta={"p0": tuple(a), "p1": tuple(b), "source": grid.kind, "nearest": nearest})
 
 

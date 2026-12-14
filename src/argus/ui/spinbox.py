@@ -8,6 +8,8 @@ import re
 from PySide6.QtGui import QValidator
 from PySide6.QtWidgets import QDoubleSpinBox
 
+from ..core.numfmt import ambiguous_comma
+
 # Un número completo y el principio de uno (lo que se lleva escrito), ya con el punto como separador decimal.
 _FULL = re.compile(r"[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?")
 _PARTIAL = re.compile(r"[+-]?(?:\d*\.?\d*|(?:\d+\.?\d*|\.\d+)[eE][+-]?)")
@@ -57,6 +59,8 @@ class DecimalSpinBox(QDoubleSpinBox):
         return t.strip().replace("−", "-").replace(" ", "")
 
     def validate(self, text: str, pos: int):
+        if ambiguous_comma(self._number_text(text)):  # «1,000»: one thousand or one? (it can still be typed on)
+            return QValidator.State.Intermediate, text, pos
         t = plain_number(self._number_text(text))
         if t is None:
             return QValidator.State.Invalid, text, pos
@@ -78,6 +82,8 @@ class DecimalSpinBox(QDoubleSpinBox):
         return QValidator.State.Acceptable, text, pos
 
     def valueFromText(self, text: str) -> float:  # noqa: N802 - nombre de Qt
+        if ambiguous_comma(self._number_text(text)):
+            return self.value()
         t = plain_number(self._number_text(text))
         try:
             return float(t) if t is not None else self.value()

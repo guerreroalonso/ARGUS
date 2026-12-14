@@ -82,7 +82,7 @@ PROGRAM ARGUS_PROBE
       OPEN(15, FILE=TRIM(GEOFN), STATUS='OLD', IOSTAT=KODE)
       IF (KODE /= 0) THEN
         IRETRN = -1
-        REASON = 'ARGUS_PROBE: no se puede abrir el fichero de geometria.'
+        REASON = 'ARGUS_PROBE: the geometry file cannot be opened.'
         CYCLE
       END IF
       OPEN(16, FILE=TRIM(REPFN))

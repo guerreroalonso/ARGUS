@@ -48,8 +48,7 @@ def _pydicom():
     try:
         import pydicom
     except ImportError as exc:  # pragma: no cover - depende de la instalación
-        raise DicomError("Falta la biblioteca pydicom (se instala con ARGUS: vuelva a ejecutar "
-                         "instalar_argus.bat).") from exc
+        raise DicomError("The pydicom library is missing (ARGUS installs it; run instalar_argus.bat again).") from exc
     return pydicom
 
 
@@ -134,18 +133,18 @@ class Series:
 
     def label(self) -> str:
         """Descripción de una línea para la lista de series (solo se muestra; no se guarda en ningún fichero)."""
-        desc = self.description or "Serie sin descripción"
+        desc = self.description or "Series with no description"
         if self.number:
-            desc += f" (serie {self.number})"
+            desc += f" (series {self.number})"
         dz = self.slice_spacing
         size = f"{self.cols}×{self.rows}"
-        sp = f"{self.pixel_spacing[1]:.2f}×{self.pixel_spacing[0]:.2f}×{dz:.2f} mm".replace(".", ",")
+        sp = f"{self.pixel_spacing[1]:.2f}×{self.pixel_spacing[0]:.2f}×{dz:.2f} mm"
         date = _date(self.date)
         n = self.nslices
         if n == 0:
-            return f"{desc} — {self.modality or '?'}, sin cortes" + (f", {date}" if date else "")
-        cortes = "1 corte" if n == 1 else f"{n} cortes"
-        return f"{desc} — {self.modality or '?'}, {cortes} de {size}, {sp}" + (f", {date}" if date else "")
+            return f"{desc} — {self.modality or '?'}, no slices" + (f", {date}" if date else "")
+        slices = plural(n, "slice")
+        return f"{desc} — {self.modality or '?'}, {slices} of {size}, {sp}" + (f", {date}" if date else "")
 
     def extent_mm(self) -> tuple[np.ndarray, np.ndarray]:
         """Caja de los centros de los vóxeles en el sistema de la matriz (mm)."""
@@ -310,7 +309,7 @@ def scan_folder(folder: str | os.PathLike, recursive: bool = True, progress: Pro
     """Series DICOM de una carpeta (y sus subcarpetas), las de TAC primero."""
     folder = Path(folder)
     if not folder.is_dir():
-        raise DicomError(f"No existe la carpeta {folder}.")
+        raise DicomError(f"The folder {folder} does not exist.")
     files = _candidate_files(folder, recursive)
     series: dict[str, Series] = {}
     for k, path in enumerate(files):
@@ -355,7 +354,7 @@ def scan_folder(folder: str | os.PathLike, recursive: bool = True, progress: Pro
 def _rescale_type_problem(value) -> str | None:
     rt = str(value or "").strip().upper()
     if rt and rt not in ("HU", "HOUNSFIELD UNITS"):
-        return f"Los valores no son unidades Hounsfield (RescaleType {rt}): no es un TAC para importar."
+        return f"The values are not Hounsfield units (RescaleType {rt}); this is not a CT to import."
     return None
 
 
@@ -372,7 +371,7 @@ def _add_slices(s: Series, ds, path: Path) -> None:
         s.sop_uids.add(sop)
     sop_class = str(ds.get("SOPClassUID", "") or "")
     if sop_class and s.modality == "CT" and sop_class not in CT_SOP_CLASSES:
-        _problem(s, "No son imágenes de TAC (p. ej. capturas de pantalla o informes de la exploración).")
+        _problem(s, "These are not CT images (e.g. screenshots or scan reports).")
         return
     padding = _float(ds.get("PixelPaddingValue"))
     functional = "PerFrameFunctionalGroupsSequence" in ds or "SharedFunctionalGroupsSequence" in ds
@@ -399,7 +398,7 @@ def _add_slices(s: Series, ds, path: Path) -> None:
                 _problem(s, p)
                 return
             if ipp is None or fiop is None or fps is None:
-                _problem(s, "Faltan la posición o la orientación de algunos cortes.")
+                _problem(s, "The position or the orientation of some slices is missing.")
                 continue
             if not _consistent(s, rows, cols, fps, fiop, th):
                 continue
@@ -417,10 +416,10 @@ def _add_slices(s: Series, ds, path: Path) -> None:
     iop = _floats(ds.get("ImageOrientationPatient"), 6)
     ps = _floats(ds.get("PixelSpacing"), 2)
     if ipp is None or iop is None or ps is None:
-        _problem(s, "Faltan la posición, la orientación o el tamaño de píxel de algunos cortes.")
+        _problem(s, "The position, the orientation or the pixel size of some slices is missing.")
         return
     if nframes > 1:
-        _problem(s, "Ficheros con varios marcos sin grupos funcionales: ARGUS no sabe dónde va cada marco.")
+        _problem(s, "Multi-frame files without functional groups; ARGUS cannot tell where each frame goes.")
         return
     if not _consistent(s, rows, cols, ps, iop, _float(ds.get("SliceThickness"))):
         return
@@ -440,7 +439,7 @@ def _consistent(s: Series, rows: int, cols: int, ps, iop, thickness) -> bool:
     # 0,1 µm (un micro-TAC llega a 1 µm): menos no es un TAC, es un fichero dañado o mal anonimizado (con 0, el
     # recorte y la rejilla salían infinitos; décima revisión).
     if not (ps[0] > 1e-4 and ps[1] > 1e-4):
-        _problem(s, "El tamaño de píxel (PixelSpacing) de algunos cortes no es válido.")
+        _problem(s, "The pixel size (PixelSpacing) of some slices is not valid.")
         return False
     if not s.slices and s.rows == 0:
         s.rows, s.cols = rows, cols
@@ -450,40 +449,37 @@ def _consistent(s: Series, rows: int, cols: int, ps, iop, thickness) -> bool:
             s.thickness = thickness
         return True
     if rows != s.rows or cols != s.cols:
-        _problem(s, "Los cortes no tienen todos el mismo número de filas y columnas.")
+        _problem(s, "Not all slices have the same number of rows and columns.")
         return False
     if abs(ps[0] - s.pixel_spacing[0]) > 1e-4 * s.pixel_spacing[0] or \
             abs(ps[1] - s.pixel_spacing[1]) > 1e-4 * s.pixel_spacing[1]:
-        _problem(s, "Los cortes no tienen todos el mismo tamaño de píxel.")
+        _problem(s, "Not all slices have the same pixel size.")
         return False
     if np.max(np.abs(np.array(iop) - s.orientation)) > 1e-4:
-        _problem(s, "Los cortes no tienen todos la misma orientación.")
+        _problem(s, "Not all slices have the same orientation.")
         return False
     return True
 
 
 def _finish(s: Series) -> Series:
     if s.modality and s.modality != "CT":
-        s.problems.insert(0, f"No es un TAC (modalidad {s.modality}): los valores no son unidades Hounsfield.")
+        s.problems.insert(0, f"Not a CT (modality {s.modality}); the values are not Hounsfield units.")
     if s.duplicates:
-        s.notes.append(f"{plural(s.duplicates, 'fichero repetido', 'ficheros repetidos')} (el mismo corte dos veces): "
-                       "se usa uno.")
+        s.notes.append(f"{plural(s.duplicates, 'duplicate file')} (the same slice twice); one copy is used.")
     if s.unreadable:
-        s.notes.append(f"{plural(s.unreadable, 'fichero')} de la serie no se "
-                       f"{'ha' if s.unreadable == 1 else 'han'} podido leer.")
+        s.notes.append(f"{plural(s.unreadable, 'file')} of the series could not be read.")
     if not s.slices and s.localizers:
-        _problem(s, "Solo tiene imágenes de localización (scout): no es un volumen.")
+        _problem(s, "The series has only localizer (scout) images; it is not a volume.")
         return s
     if s.localizers:
-        s.notes.append(f"Se {'deja' if s.localizers == 1 else 'dejan'} fuera "
-                       f"{plural(s.localizers, 'imagen', 'imágenes')} de localización (scout).")
+        s.notes.append(f"{plural(s.localizers, 'localizer (scout) image')} skipped.")
     if s.rows <= 0 or s.cols <= 0:
-        _problem(s, "La serie no tiene imágenes.")
+        _problem(s, "The series has no images.")
     if not s.slices:
         return s
     n = s.normal
     if np.linalg.norm(np.cross(s.orientation[:3], s.orientation[3:])) < 0.99:
-        _problem(s, "La orientación de los cortes no es válida (filas y columnas no perpendiculares).")
+        _problem(s, "The orientation of the slices is not valid (rows and columns not perpendicular).")
         return s
     s.slices.sort(key=lambda sl: (float(sl.position @ n), sl.instance))
     z = s.z_positions
@@ -492,7 +488,7 @@ def _finish(s: Series) -> Series:
         # Repetidos: a menos de 1 µm, o de la centésima del píxel en un micro-TAC (undécima revisión: con cortes
         # de 0,5 µm, todos eran «repetidos»).
         if np.any(dz < min(1e-3, 0.01 * min(s.pixel_spacing))):
-            _problem(s, "Hay cortes repetidos en la misma posición (¿dos adquisiciones en la misma serie?).")
+            _problem(s, "There are repeated slices at the same position (two acquisitions in the same series?).")
             return s
         # Desplazamiento de los cortes dentro de su plano: gantry inclinado.
         p0 = s.slices[0].position
@@ -500,27 +496,27 @@ def _finish(s: Series) -> Series:
         shift = np.array([[(sl.position - p0) @ rd, (sl.position - p0) @ cd] for sl in s.slices])
         tol = 0.01 * min(s.pixel_spacing)
         if np.max(np.abs(shift)) > tol:
-            _problem(s, "Los cortes están desplazados unos respecto a otros (gantry inclinado): ARGUS no "
-                        "corrige esa inclinación.")
+            _problem(s, "The slices are shifted relative to each other (tilted gantry); ARGUS does not "
+                        "correct the tilt.")
             return s
         med = float(np.median(dz))
         if np.max(dz) > 1.5 * med:
             k = int(np.argmax(dz))
-            s.notes.append(f"Falta algún corte entre z = {z[k]:.1f} y {z[k + 1]:.1f} mm; el hueco se rellena con "
-                           "los cortes vecinos.".replace(".", ",", 2))
+            s.notes.append(f"Missing slice(s) between z = {z[k]:.1f} and {z[k + 1]:.1f} mm; the gap is filled from "
+                           "the neighboring slices.")
         elif np.max(np.abs(dz - med)) > 0.01 * med:
-            s.notes.append("La distancia entre cortes no es constante; se tiene en cuenta al remuestrear.")
+            s.notes.append("The distance between slices is not constant; resampling takes it into account.")
     if s.nslices == 1:
-        th = f"{s.slice_spacing:.2f}".replace(".", ",")
-        s.notes.append(f"Un solo corte: la caja CT tendrá su grosor ({th} mm).")
+        th = f"{s.slice_spacing:.2f}"
+        s.notes.append(f"A single slice; the CT box will have its thickness ({th} mm).")
     if s.compressed:
-        s.notes.append("Las imágenes están comprimidas; si no se pueden leer, exporte la serie sin compresión.")
+        s.notes.append("The images are compressed; if they cannot be read, export the series without compression.")
     rot = np.column_stack([s.row_dir, s.col_dir, s.normal])
     if not axis_aligned(rot):
-        s.notes.append("Los cortes son oblicuos: la caja CT se colocará girada como en el TAC.")
+        s.notes.append("The slices are oblique; the CT box will be placed rotated as in the CT.")
     elif abs(abs(s.normal @ np.array([0.0, 0.0, 1.0])) - 1.0) > 1e-3:
-        s.notes.append("Los cortes no son axiales (coronales o sagitales): se reordenan para que la caja CT "
-                       "quede alineada con los ejes.")
+        s.notes.append("The slices are not axial (coronal or sagittal); they are reordered so that the CT box is "
+                       "aligned with the axes.")
     return s
 
 
@@ -587,12 +583,12 @@ def _decode(ds, frame: int, name: str) -> np.ndarray:
         arr = ds.pixel_array
     except Exception as exc:
         ts = str(getattr(getattr(ds, "file_meta", None), "TransferSyntaxUID", "") or "")
-        extra = " (imágenes comprimidas: exporte la serie sin compresión)" if ts and ts not in UNCOMPRESSED else ""
-        raise DicomError(f"No se pueden leer los píxeles de {name}{extra}: {exc}") from None
+        extra = " (compressed images; export the series without compression)" if ts and ts not in UNCOMPRESSED else ""
+        raise DicomError(f"Cannot read the pixels of {name}{extra}: {exc}") from None
     if frame >= 0 and arr.ndim == 3:
         arr = arr[frame]
     if arr.ndim != 2:
-        raise DicomError(f"{name}: la imagen no es de un solo canal (¿es un TAC?).")
+        raise DicomError(f"{name}: the image is not single-channel (is it a CT?).")
     return arr
 
 
@@ -628,7 +624,7 @@ def read_series(series: Series, progress: Progress | None = None, cancel: Callab
         raise DicomError(series.problems[0])
     n = series.nslices
     if n == 0:
-        raise DicomError("La serie no tiene cortes.")
+        raise DicomError("The series has no slices.")
     rows, cols = series.rows, series.cols
     slopes = {sl.slope for sl in series.slices}
     icpts = {sl.intercept for sl in series.slices}
@@ -650,10 +646,10 @@ def read_series(series: Series, progress: Progress | None = None, cancel: Callab
             else:
                 ds = _read_full(pydicom, sl)
         except Exception as exc:
-            raise DicomError(f"No se puede leer {sl.path.name}: {exc}") from None
+            raise DicomError(f"Cannot read {sl.path.name}: {exc}") from None
         arr = _decode(ds, sl.frame, sl.path.name)
         if arr.shape != (rows, cols):
-            raise DicomError(f"{sl.path.name}: tamaño de imagen distinto del resto de la serie.")
+            raise DicomError(f"{sl.path.name}: the image size differs from the rest of the series.")
         vals = arr.astype(np.float64) * sl.slope + sl.intercept
         if sl.padding is not None:
             vals[arr == sl.padding] = AIR_FLOOR

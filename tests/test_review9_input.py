@@ -58,30 +58,31 @@ def _edit(in_path, old: str, new: str):
 def test_a_material_name_with_a_leading_blank_is_an_error(stack):
     doc = _edit(stack, "MFNAME Si.mat  ", "MFNAME  Si.mat ")
     errors = [x.message for x in validate_case(doc, None, stack.parent).errors]
-    assert any(m.startswith("El nombre de MFNAME empieza por un espacio (columna 8 en blanco): penhmain buscaría "
-                            "« Si.mat»") for m in errors)
+    assert any(m.startswith("The file name in MFNAME starts with a space (column 8 blank): penhmain would look for "
+                            "“ Si.mat”") for m in errors)
 
 
 def test_a_geometry_name_with_a_leading_blank_is_said_once(stack):
     doc = _edit(stack, "GEOMFN 3discs.geo ", "GEOMFN  3discs.geo")
     errors = [x.message for x in validate_case(doc, None, stack.parent).errors]
-    assert any("El nombre de GEOMFN empieza por un espacio" in m for m in errors)
-    assert not any("No existe el fichero de geometría" in m for m in errors)  # (no es que falte: está mal escrito)
+    assert any("The file name in GEOMFN starts with a space" in m for m in errors)
+    # (no es que falte: está mal escrito)
+    assert not any(m.startswith("The geometry file") and "does not exist" in m for m in errors)
 
 
 def test_resume_with_a_leading_blank_is_a_warning(stack):
     doc = _edit(stack, "RESUME dump.dmp ", "RESUME  dump.dmp")
     warnings = [x.message for x in validate_case(doc, None, stack.parent) if x.severity == Severity.WARNING]
-    assert any("El nombre de RESUME empieza por un espacio" in m and "empezaría desde cero" in m for m in warnings)
+    assert any("The file name in RESUME starts with a space" in m and "would start from scratch" in m for m in warnings)
 
 
 def test_accented_file_names_are_a_warning(stack):
     shutil.copy(stack.parent / "3discs.geo", stack.parent / "discos_ñ.geo")
     doc = _edit(stack, "GEOMFN 3discs.geo ", "GEOMFN discos_ñ.geo")
     warnings = [x.message for x in validate_case(doc, None, stack.parent) if x.severity == Severity.WARNING]
-    assert any(m.startswith("«discos_ñ.geo» (GEOMFN) tiene tildes o eñes") and "penhmain de Linux" in m
-               for m in warnings)
-    assert not any("No existe" in x.message for x in validate_case(doc, None, stack.parent).errors)
+    assert any(m.startswith("“discos_ñ.geo” (GEOMFN) has non-ASCII characters (accents, ñ…)")
+               and "penhmain on Linux" in m for m in warnings)
+    assert not any("does not exist" in x.message for x in validate_case(doc, None, stack.parent).errors)
 
 
 @pytest.mark.parametrize("name", ["''", ","])
@@ -106,28 +107,28 @@ def _stop(text: str):
 
 def test_a_tab_in_the_keyword_columns_is_named():
     code, msg = _stop(BASE.replace("TIME   100", "TIME\t\t100"))
-    assert code == 3035 and "llevan un tabulador" in msg and "«TIME⇥⇥»" in msg
-    assert "no es una palabra clave" not in msg
+    assert code == 3035 and "contain a tab" in msg and "“TIME⇥⇥”" in msg
+    assert "is not a penhmain keyword" not in msg
     code, msg = _stop(BASE.replace("SKPAR  2", "SKPAR\t2"))
-    assert code == 3013 and "llevan un tabulador" in msg and "«SKPAR⇥»" in msg
+    assert code == 3013 and "contain a tab" in msg and "“SKPAR⇥”" in msg
     code, msg = _stop(BASE.replace("NSIMSH 1e5", "\t.\nNSIMSH 1e5"))
-    assert code == 3035 and "llevan un tabulador" in msg
+    assert code == 3035 and "contain a tab" in msg
 
 
 def test_a_keyword_out_of_place_before_mfname_or_geomfn():
     code, msg = _stop(BASE.replace("SKPAR  2\n", "").replace("SPOSIT", "SKPAR  2\nSPOSIT"))
-    assert code == 3013 and "Hay una línea MFNAME más abajo (línea 5)" in msg and "«SKPAR» (línea 3)" in msg
+    assert code == 3013 and "There is a MFNAME line further down (line 5)" in msg and "“SKPAR” (line 3)" in msg
     code, msg = _stop(BASE.replace("MFNAME water.mat\n", "MFNAME water.mat\nMSIMPH 1e5 1e5 1e5 0.05 0.05 2e3\n"
                                                          "MSIMPA 1e3 1e3 1e3 0.05 0.05 1e3 1e3\n"))
-    assert code == 3016 and "Hay una línea GEOMFN más abajo" in msg and "«MSIMPA»" in msg
+    assert code == 3016 and "There is a GEOMFN line further down" in msg and "“MSIMPA”" in msg
     # Sin la línea, no se dice nada de más.
     code, msg = _stop(BASE.replace("MFNAME water.mat\n", ""))
-    assert code == 3013 and "más abajo" not in msg
+    assert code == 3013 and "further down" not in msg
 
 
 def test_a_utf8_bom_is_named():
     code, msg = _stop("﻿".encode().decode("latin-1") + BASE)
-    assert code == 3001 and "BOM de UTF-8" in msg
+    assert code == 3001 and "UTF-8 byte order mark (BOM)" in msg
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -175,4 +176,4 @@ def test_goal_messages_name_the_body_without_its_blanks(stack):
     doc = parse_in_file(stack)
     geo = compile_geometry(load_geometry(stack.parent / "3discs.geo"), parinp=doc.model.parinp_list())
     msg = gl.apply(doc, "espectro", geo=geo, kb=3)
-    assert "«3»" in msg and "   3" not in msg
+    assert "“3”" in msg and "   3" not in msg

@@ -80,7 +80,7 @@ def body_finder(geo):
             seen.update(geo=g, index=index)
         i = seen["index"].get(keys[kb - 1])
         if i is None:
-            raise EditError(f"{body_title(geo, kb)} ya no está en la geometría.")
+            raise EditError(f"{body_title(geo, kb)} is no longer in the geometry.")
         return i
 
     return find

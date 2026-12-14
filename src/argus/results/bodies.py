@@ -174,17 +174,17 @@ def body_doses(case, volumes: Volumes, densities: dict[int, float], summary=None
             mass = ct_mass(geo.ct)  # exacta: la de sus vóxeles
             mass_err = 0.0
         elif kb in volumes.unbounded:
-            note = "sigue más allá de la escena (infinito o muy grande): sin masa"
+            note = "extends beyond the scene (infinite or very large): no mass"
             v = ve = None
         elif v is not None and v <= 0:
-            note = "demasiado pequeño para medir su volumen por muestreo"
+            note = "too small to measure its volume by sampling"
             v = ve = None
         elif mat == 0:
-            note = "vacío"
+            note = "void"
         else:
             rho = densities.get(mat)
             if rho is None:
-                note = f"sin la densidad del material {mat}"
+                note = f"no density for material {mat}"
             elif v is not None:
                 mass, mass_err = v * rho, (ve or 0.0) * rho
         bd = BodyDose(kb, mat, rho, v, ve, mass, mass_err, note=note)

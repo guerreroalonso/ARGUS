@@ -78,6 +78,7 @@ def _radioactive_case(folder: Path, alpha_kev: float | None, nuc_here: bool = Tr
     return folder / "caso.in"
 
 
+@pytest.mark.usefixtures("no_penhan_nearby")
 @pytest.mark.parametrize("alpha_kev,needed", [(5900.0, True), (None, False), (99.0, False), (99.1, True)])
 def test_a_radioactive_source_reads_the_endf_only_with_alphas(tmp_path, alpha_kev, needed):
     """Revisión de 0.16: con SRNUCL, ARGUS daba los ENDF por opcionales sin mirar el .nuc. penhmain llama a PHINIT
@@ -93,10 +94,10 @@ def test_a_radioactive_source_reads_the_endf_only_with_alphas(tmp_path, alpha_ke
     endf = [it for it in plan.files.items if it.kind == "endf"]
     if needed:
         assert endf and all(it.required for it in endf)
-        assert any("ENDF" in p and "Programas de penhan" in p for p in plan.problems)
+        assert any("ENDF" in p and "penhan programs (penhmat and penhmain)" in p for p in plan.problems)
     else:
         assert not endf and not any("ENDF" in p for p in plan.problems)
-        assert any("no emite alfas de más de 100 keV" in n for n in plan.files.notes)
+        assert any("emits no alphas above 100 keV" in n for n in plan.files.notes)
 
 
 def test_the_nuclide_of_the_database_also_says_it(tmp_path):
@@ -184,6 +185,7 @@ def test_endf_files_with_other_capitals_are_found(tmp_path):
     assert (dest / "pO16_ICRU63.endf").read_text() == "ENDF 16\n"
 
 
+@pytest.mark.usefixtures("no_penhan_nearby")
 def test_missing_files_are_said_in_lower_case_and_the_endf_with_where_to_choose_them(tmp_path):
     """Revisión de 0.16: «falta pO16_ICRU63.endf (Datos ENDF)», con la mayúscula a media frase y sin decir dónde se
     elige la carpeta de los ENDF."""
@@ -193,12 +195,12 @@ def test_missing_files_are_said_in_lower_case_and_the_endf_with_where_to_choose_
     (in_path.parent / "xx.nuc").unlink()
     doc = parse_in_file(in_path)
     problems = rn.plan_run(in_path, doc, penhmain=None, database=None, endf_dir=None).problems
-    assert "falta xx.nuc (nucleido)" in problems
+    assert "xx.nuc is missing (nucleide data file)" in problems
     in_path, doc = _proton_case(tmp_path / "protones")
     problems = rn.plan_run(in_path, doc, penhmain=None, database=None, endf_dir=None).problems
     endf = [p for p in problems if "ENDF" in p]
-    assert len(endf) == 1 and endf[0].startswith("faltan 2 ficheros ENDF (pO16_ICRU63.endf, pO17_TENDL.endf)")
-    assert "Opciones → Programas de penhan" in endf[0] and "Carpeta de los ENDF" in endf[0]
+    assert len(endf) == 1 and endf[0].startswith("2 ENDF files are missing (pO16_ICRU63.endf, pO17_TENDL.endf)")
+    assert "Options → “penhan programs (penhmat and penhmain)…”" in endf[0] and "“ENDF folder…”" in endf[0]
 
 
 # -- segunda pasada (0.16.2): la caja de la fuente extensa ------------------------------------------------------------
@@ -348,17 +350,20 @@ def test_a_cascade_read_twice_at_once_stays_kept_until_both_finish(tmp_path, mon
     monkeypatch.setattr(sh, "_PINNED", {})
     monkeypatch.setattr(sh, "CACHE_BYTES", 1)
     monkeypatch.setattr(sh, "_set_bytes", lambda _s: 10)
+    def key(p):  # como las guarda load_run (0.22.1: sin esto, en Windows las claves no eran las de keep_cascade)
+        return os.path.normcase(os.path.abspath(p))
+
     folder = tmp_path / "cascada"
-    runs = [str(folder / f"run-{i:02d}") for i in range(1, 4)]
+    runs = [key(folder / f"run-{i:02d}") for i in range(1, 4)]
     with sh.keep_cascade(folder):
         with sh.keep_cascade(folder):  # (el visor y la ventana de resultados a la vez)
             for r in runs:
                 sh._remember(r, ((), None, object()))
-        sh._remember(str(tmp_path / "otra"), ((), None, object()))
+        sh._remember(key(tmp_path / "otra"), ((), None, object()))
         assert len(sh._CACHE) == 4  # la otra lectura sigue: lo suyo no se va
     assert not sh._PINNED and len(sh._CACHE) == 4
-    sh._remember(str(tmp_path / "otra2"), ((), None, object()))
-    assert list(sh._CACHE) == [str(tmp_path / "otra2")]  # al guardar otra cosa, lo que sobra se va
+    sh._remember(key(tmp_path / "otra2"), ((), None, object()))
+    assert list(sh._CACHE) == [key(tmp_path / "otra2")]  # al guardar otra cosa, lo que sobra se va
 
 
 # -- segunda pasada: materiales personalizados -------------------------------------------------------------------------
@@ -469,7 +474,7 @@ def test_a_list_number_that_is_not_in_the_list_can_be_assigned(tmp_path):
     assert [r.fname for r in unidentified(rows, mlist)] == ["agua37.mat"]
     assert unidentified(rows, []) == []  # sin lista, el número del nombre vale (penhmat no la necesita)
     assert known_number(rows[0].description, mlist) is None and known_number(rows[0].description, []) == 281
-    assert "no está en su lista de PENELOPE" in describe_origin(rows[0], mlist)
+    assert "No. 281 is not in your PENELOPE list" in describe_origin(rows[0], mlist)
 
 
 def test_a_radioactive_source_without_alphas_in_the_materials_txt(tmp_path):
@@ -489,7 +494,7 @@ def test_a_radioactive_source_without_alphas_in_the_materials_txt(tmp_path):
     hadrons = hadron_data_needed(doc, db)
     assert hadrons is False
     text = materials_txt(rows, "caso.in", hadrons=hadrons, no_endf=no_endf_reason(doc))
-    assert "no emite alfas de más de 100 keV" in text and "Con electrones, fotones o positrones" not in text
+    assert "emits no alphas above 100 keV" in text and "With electrons, photons or positrons" not in text
 
 
 def test_air_mat_proposes_dry_air():
@@ -503,6 +508,7 @@ def test_air_mat_proposes_dry_air():
     assert best_guess(["aire.mat", ""], entries).number == 104
 
 
+@pytest.mark.usefixtures("no_penhan_nearby")
 def test_one_missing_endf_is_said_in_singular(tmp_path):
     """Segunda pasada: «falta 1 fichero ENDF (…): diga dónde están»."""
     from argus.penhan import run as rn
@@ -511,4 +517,4 @@ def test_one_missing_endf_is_said_in_singular(tmp_path):
     (in_path.parent / "pO17_TENDL.endf").write_text("ENDF\n")
     problems = rn.plan_run(in_path, doc, penhmain=None, database=None, endf_dir=None).problems
     endf = [p for p in problems if "ENDF" in p]
-    assert endf[0].startswith("falta 1 fichero ENDF (pO16_ICRU63.endf): diga dónde está en Opciones")
+    assert endf[0].startswith("1 ENDF file is missing (pO16_ICRU63.endf): say where it is in Options")

@@ -152,7 +152,6 @@ def test_run_saves_the_geometry_changed_with_the_dialog_open(qtbot, tmp_path, mo
 
     from argus.pengeom import edit as ge
     from argus.pengeom.writer import write_geo_text
-    from argus.penhan import run as rn
     from argus.ui.main_window import MainWindow
     from argus.ui.run_dialog import RunDialog
     from argus.ui.settings import PENHMAIN_KEY, app_settings
@@ -162,12 +161,16 @@ def test_run_saves_the_geometry_changed_with_the_dialog_open(qtbot, tmp_path, mo
     monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Save)
     monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: QMessageBox.StandardButton.Ok)
     monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: QMessageBox.StandardButton.Ok)
+    from argus.penhan import execution as ex
+    from argus.ui.run_dialog import ON_CLOSE_KEY
+    from test_run_ui import recording_start
+
     started = []
-    monkeypatch.setattr(rn, "start", lambda plan, **_kw: started.append(plan) or rn.RunHandle(
-        None, plan.folder, plan.in_path.name, rn.Terminal(["true"], plan.folder, "un terminal")))
+    monkeypatch.setattr(ex, "start", recording_start(started))  # (0.19.0: penhmain without a window)
     s = app_settings()
     s.setValue(PENHMAIN_KEY, str(_fake_penhmain(tmp_path / "programas")))
     s.setValue("cascada/al_ejecutar", "false")
+    s.setValue(ON_CLOSE_KEY, ex.ON_CLOSE_STOP)
     in_path, _doc = _case(tmp_path)
     _headers(in_path)
     w = MainWindow()
@@ -197,6 +200,7 @@ def test_run_saves_the_geometry_changed_with_the_dialog_open(qtbot, tmp_path, mo
         w.close()
         s.remove(PENHMAIN_KEY)
         s.remove("cascada")
+        s.remove(ON_CLOSE_KEY)
 
 
 # -- ficheros dañados en la ventana ----------------------------------------------------------------------------------

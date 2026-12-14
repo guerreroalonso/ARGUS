@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import codecs
 import json
+import re
 
 import numpy as np
 import pytest
@@ -55,13 +56,13 @@ def test_tissues_that_only_appear_after_averaging_get_a_material(tmp_path, split
     # Con vóxeles de 2 mm el borde del cilindro sale a medio camino entre el aire y el agua (pulmón, quizá grasa):
     # esos vóxeles tienen material y densidad, no son vacío (MC = 0) sin avisar.
     assert int((b.ct.material == 0).sum()) == 0
-    lung = [i for i, m in enumerate(b.materials) if (m.parent or m.name) == "Pulmón"]
+    lung = [i for i, m in enumerate(b.materials) if (m.parent or m.name) == "Lung"]
     assert lung and all(b.numbers[i] > 0 for i in lung) and sum(b.tissue_voxels[i] for i in lung) > 0
-    assert any(f.startswith("ct_pulmon") for _n, f, _d in b.plan.new)
+    assert any(f.startswith("ct_lung") for _n, f, _d in b.plan.new)
     assert not b.plan.problems
     imp.write(tmp_path, b)
     card = read_sidecar(tmp_path / "tac.ct")
-    pulmon = next(t for t in card["calibracion"]["tejidos"] if t["nombre"] == "Pulmón")
+    pulmon = next(t for t in card["calibracion"]["tejidos"] if t["nombre"] == "Lung")
     assert pulmon["material"] > 0 and pulmon["masa_g"] > 0
 
 
@@ -160,7 +161,7 @@ def _case(tmp_path, cal, existing, reuse=None, descriptions=None):
     (folder / "caso.geo").write_text(GEO, encoding="latin-1")
     doc = load_geometry(folder / "caso.geo")
     add_ctbox(doc, compile_geometry(doc, base_dir=folder), "tac.ct", built.rotation, built.shift, 2, "TAC", "TAC")
-    (folder / "caso.geo").write_text(write_geo_text(doc), encoding="latin-1")
+    (folder / "caso.geo").write_text(write_geo_text(doc), encoding="latin-1", newline="")
     geo = compile_geometry(load_geometry(folder / "caso.geo"), base_dir=folder)
     assert geo.ok and geo.ct is not None
     descriptions = {**LISTED, **(descriptions or {})}
@@ -191,12 +192,12 @@ def test_the_water_and_air_of_the_in_stay_the_in_materials(tmp_path):
     _mat_header(folder / "air.mat", "AIR, DRY (NEAR SEA LEVEL) (104)", 1.20479e-3)
     rows = _rows(in_doc, geo, folder)
     assert rows[1].tissue is None and rows[2].tissue is None
-    assert not rows[2].stale and not any("otra importación" in p.message for p in rows[2].problems)
+    assert not rows[2].stale and not any("another import" in p.message for p in rows[2].problems)
     jobs = {j.fname: j for j in matgen_plan(in_doc, geo, folder, mlist=MLIST).mats}
-    assert set(jobs) == {"water.mat"} and "n.º 278" in jobs["water.mat"].what and "TAC" not in jobs["water.mat"].what
+    assert set(jobs) == {"water.mat"} and "No. 278" in jobs["water.mat"].what and "CT" not in jobs["water.mat"].what
     txt = materials_txt(list(rows.values()), "caso.in", geo, "caso.geo", hadrons=False, mlist=MLIST)
-    assert "Agua (TAC)" not in txt and "otra importación" not in txt and "Materiales del TAC" not in txt
-    assert "water.mat  (n.º 278: WATER, LIQUID)" in txt
+    assert "Water (CT)" not in txt and "another import" not in txt and "CT materials: answers to penhmat" not in txt
+    assert "water.mat  (No. 278: WATER, LIQUID)" in txt
     # La ficha lo dice: esos materiales son los del .in.
     assert all(e.get("material_del_in") is True for e in card["materiales"])
     assert all("i_penhmat" not in e for e in card["materiales"])
@@ -218,10 +219,10 @@ def test_a_tissue_that_uses_the_room_air_does_not_take_it_over(tmp_path):
     assert new and all(rows[n].tissue is not None for n in new)
     jobs = {j.fname: j for j in matgen_plan(in_doc, geo, folder, mlist=MLIST).mats}
     assert "air.mat" not in jobs
-    assert all("tejido del TAC" in jobs[f].what for _n, f, _d in built.plan.new)
-    aire = next(e for e in card["materiales"] if e["nombre"] == "Aire")
+    assert all("CT tissue" in jobs[f].what for _n, f, _d in built.plan.new)
+    aire = next(e for e in card["materiales"] if e["nombre"] == "Air")
     assert aire["material"] == 2 and aire["material_del_in"] is True
-    assert next(t for t in card["calibracion"]["tejidos"] if t["nombre"] == "Aire").get("material_del_in") is True
+    assert next(t for t in card["calibracion"]["tejidos"] if t["nombre"] == "Air").get("material_del_in") is True
     assert all("material_del_in" not in e for e in card["materiales"] if e["material"] in new)
 
 
@@ -247,33 +248,34 @@ def test_reimporting_over_the_materials_of_another_import_keeps_them_as_tissues(
     ct_blando.mat): son ese tejido del TAC, se generan como él y se avisa si el .mat tiene otra densidad."""
     cal = preset("schneider5")
     old = ["water.mat"] + [t.mat_file for t in cal.tissues]
-    descriptions = {t.mat_file: f"{t.name} (TAC)" for t in cal.tissues}
+    # Since 0.18.0 ARGUS writes "<tissue> (CT)"; the "(TAC)" of 0.17 is covered in test_legacy_names_018.py.
+    descriptions = {t.mat_file: f"{t.name} (CT)" for t in cal.tissues}
     card, in_doc, geo, folder, built = _case(tmp_path, cal, old, descriptions=descriptions)
     assert not built.plan.new
-    blando = next(e for e in card["materiales"] if e["nombre"] == "Tejido blando")
+    blando = next(e for e in card["materiales"] if e["nombre"] == "Soft tissue")
     assert blando["material_del_in"] is True
-    _mat_header(folder / "ct_blando.mat", "Tejido blando (TAC)", 0.999)
+    _mat_header(folder / "ct_soft.mat", "Soft tissue (CT)", 0.999)
     rows = _rows(in_doc, geo, folder)
     n = blando["material"]
-    assert rows[n].tissue is not None and rows[n].tissue.name == "Tejido blando"
-    assert rows[n].stale and any("otra importación" in p.message for p in rows[n].problems)
+    assert rows[n].tissue is not None and rows[n].tissue.name == "Soft tissue"
+    assert rows[n].stale and any("another import" in p.message for p in rows[n].problems)
     assert rows[1].tissue is None  # el agua del .in no la usa el TAC
 
 
 def test_two_tissues_cannot_share_a_new_mat_file():
     cal = preset("schneider5")
-    cal.tissues[2].mat_file = "CT_Blando.mat"  # el adiposo con el .mat del tejido blando (otras mayúsculas)
+    cal.tissues[2].mat_file = "CT_Soft.mat"  # el adiposo con el .mat del tejido blando (otras mayúsculas)
     plan = plan_materials(cal, ["water.mat"])
-    assert any("«Adiposo» y «Tejido blando»" in p and "mismo .mat" in p for p in plan.problems)
+    assert any("“Adipose” and “Soft tissue”" in p and "same new .mat" in p for p in plan.problems)
     vol = _thorax()
     lo, hi = vol.bounds()
     g = make_grid(lo, hi, [2.0, 2.0, 2.0])
-    with pytest.raises(ValueError, match="mismo .mat"):
+    with pytest.raises(ValueError, match="same new .mat"):
         CtImport(vol, g, cal, plan.numbers, existing=["water.mat"], split="auto").build()
-    with pytest.raises(ValueError, match="mismo .mat"):  # quien importa sin decir qué tiene el .in, tampoco
+    with pytest.raises(ValueError, match="same new .mat"):  # quien importa sin decir qué tiene el .in, tampoco
         CtImport(vol, g, cal, plan.numbers, split="none").build()
     # Compartir un material que ya tiene el .in (por el nombre o con «Material del .in») o ir al vacío sí vale.
-    assert not plan_materials(cal, ["water.mat", "ct_blando.mat"]).problems
+    assert not plan_materials(cal, ["water.mat", "ct_soft.mat"]).problems
     assert not plan_materials(cal, ["water.mat"], reuse=[None, None, 1, None, None]).problems
     assert not plan_materials(cal, ["water.mat"], reuse=[None, None, 0, None, None]).problems
 
@@ -348,20 +350,21 @@ def test_the_fit_message_says_how_much_of_the_volume_sticks_out(tmp_path):
 
     chk = check(0.5)  # 1 cm de 41: un 2,4 %
     assert not chk.ok and chk.outside_fraction == pytest.approx(1.0 / 41.0, abs=0.006)
-    assert "el 2," in chk.message
+    assert re.search(r"container; 2\.\d% of its volume", chk.message), chk.message
     chk = check(0.02)  # 0,4 mm de 40 cm: un 0,1 % (antes, un 6,7 %: los puntos de las caras)
-    assert not chk.ok and chk.outside_fraction < 0.003 and "6,7" not in chk.message
+    assert not chk.ok and chk.outside_fraction < 0.003 and "6.7" not in chk.message
     chk = check(0.004)  # casi nada, pero se sale
-    assert not chk.ok and "se sale" in chk.message
-    assert "menos del 0,1 % de su volumen" in chk.message and "el menos" not in chk.message
+    assert not chk.ok and "sticks out" in chk.message
+    # (no article before "less than", as the Spanish "el menos" was checked before 0.18.0)
+    assert "container; less than 0.1% of its volume" in chk.message and "the less" not in chk.message
 
 
 # ---------------------------------------------------------------------------------------------------------------------
-# 6. El aviso de las fracciones en masa, con coma decimal
+# 6. The mass-fraction warning, with a decimal point (a decimal comma before 0.18.0)
 # ---------------------------------------------------------------------------------------------------------------------
 
-def test_the_mass_fraction_warning_uses_a_decimal_comma():
+def test_the_mass_fraction_warning_uses_a_decimal_point():
     cal = preset("schneider5")
     cal.tissues[3].composition = {1: 0.10, 8: 0.85}
     w = " ".join(cal.warnings())
-    assert "suman 0,950" in w and "0.950" not in w
+    assert "add up to 0.950" in w and "0,950" not in w

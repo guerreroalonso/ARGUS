@@ -1,7 +1,7 @@
 """Revisión de «Ejecutar penhmain» (0.13.1): los fallos que se encontraron, cada uno con su prueba.
 
 Consola de Windows sin la salida de penhmain, RESUME con un volcado vacío, cancelar o fallar la copia, el volcado por
-defecto, la nota de «anterior-…», el penhmain de la cascada, el .bat con tildes y «&», penhmain «ya simulando» con
+defecto, la nota de «previous-…», el penhmain de la cascada, el .bat con tildes y «&», penhmain «ya simulando» con
 DUMPP largo, el penhmain que se usará en un conflicto, copias del usuario, «.bak2», DLL, guiones retocados, el .in
 cambiado en el disco, Intro en el diálogo y los textos.
 """
@@ -41,7 +41,7 @@ def test_the_new_windows_console_gets_its_own_standard_handles(tmp_path, monkeyp
 
     monkeypatch.setattr(rn.os, "name", "nt")
     monkeypatch.setattr(rn.subprocess, "Popen", FakePopen)
-    rn.open_terminal(rn.Terminal(["cmd.exe", "/c", "argus-ejecutar.bat"], tmp_path, "una consola de Windows",
+    rn.open_terminal(rn.Terminal(["cmd.exe", "/c", "argus-run.bat"], tmp_path, "the Windows console (cmd)",
                                  new_console=True))
     monkeypatch.undo()
     assert not [k for k in ("stdin", "stdout", "stderr") if seen.get(k) is not None]
@@ -50,7 +50,7 @@ def test_the_new_windows_console_gets_its_own_standard_handles(tmp_path, monkeyp
 
 def test_an_empty_or_broken_resume_dump_is_not_resumed(tmp_path):
     """penhmain deja «Empty.» en el volcado de RESUME si no había nada que seguir: la vez siguiente empieza desde
-    cero y sobrescribe los resultados, que hay que guardar en «anterior-…»."""
+    cero y sobrescribe los resultados, que hay que guardar en «previous-…»."""
     in_path, _doc = _case(tmp_path)
     folder = in_path.parent
     text = in_path.read_text(encoding="latin-1").replace("DUMPTO dump.dmp", "RESUME dump1.dmp\nDUMPTO dump2.dmp")
@@ -59,11 +59,11 @@ def test_an_empty_or_broken_resume_dump_is_not_resumed(tmp_path):
         shutil.copy(CAJA / n, folder / n)
     (folder / "dump1.dmp").write_text("   Empty.\n")
     plan = rn.plan_run(in_path, parse_in_file(in_path), launch_fn=native)
-    assert plan.resume is None and plan.resume_missing == "dump1.dmp" and plan.resume_note == "está vacío"
+    assert plan.resume is None and plan.resume_missing == "dump1.dmp" and plan.resume_note == "is empty"
     assert {"penhmain-res.dat", "depth-dose.dat"} <= {p.name for p in plan.previous}
     (folder / "dump1.dmp").unlink()
     plan = rn.plan_run(in_path, parse_in_file(in_path), launch_fn=native)
-    assert plan.resume_note == "no existe" and plan.previous
+    assert plan.resume_note == "does not exist" and plan.previous
 
 
 def test_the_default_dump_is_kept_with_the_previous_results(tmp_path):
@@ -194,7 +194,7 @@ def test_the_sh_launcher_reports_the_exit_code_in_penhmain_out(tmp_path):
     r = subprocess.run(["sh", str(script)], input=b"\n", capture_output=True, timeout=30)
     out = (tmp_path / rn.RUN_OUTPUT).read_text()
     assert f"{rn.ERROR_MARK} 127" in out
-    assert "con un error (codigo 127)" in r.stdout.decode()
+    assert "with an error (exit code 127)" in r.stdout.decode()
     assert "libgfortran.so.5" in log_error(out)
 
 
@@ -244,9 +244,9 @@ def test_network_folders_with_wsl(monkeypatch):
 
 def test_log_error_recognises_programs_that_do_not_start():
     assert "libgfortran.so.5" in log_error("x: error while loading shared libraries: libgfortran.so.5: cannot open")
-    assert "permiso" in log_error(f"sh: ./penhmain.x: Permission denied\n{rn.ERROR_MARK} 126\n")
-    assert "código de salida 2" in log_error(f"algo\n{rn.ERROR_MARK} 2\n")
-    assert "otro procesador" in log_error("Illegal instruction (core dumped)\n")
+    assert "execute permission" in log_error(f"sh: ./penhmain.x: Permission denied\n{rn.ERROR_MARK} 126\n")
+    assert "exit code 2" in log_error(f"algo\n{rn.ERROR_MARK} 2\n")
+    assert "another processor" in log_error("Illegal instruction (core dumped)\n")
     assert log_error("   *** END ***\n") is None
 
 
@@ -431,11 +431,11 @@ def test_the_dialog_texts_about_resume_and_previous_results(qtbot, tmp_path, set
         shutil.copy(CAJA / n, folder / n)
     (folder / "dump1.dmp").write_text("   Empty.\n")
     dlg, _ctrl = _dialog(qtbot, in_path, settings)
-    assert "dump1.dmp está vacío: penhmain empieza desde cero" in dlg.files_state.text()
+    assert "dump1.dmp is empty: penhmain starts from scratch" in dlg.files_state.text()
     assert dlg.prev_box.isVisibleTo(dlg)
     prev = dlg.prev_state.text()
-    assert re.search(r"\d+ ficheros del .*: .* y \d+ más\.$", prev) and "…" not in prev
-    assert "ya están en la carpeta" in dlg.files_state.text()
+    assert re.search(r"\d+ files from .*: .* and \d+ more\.$", prev) and "…" not in prev
+    assert "already in the folder" in dlg.files_state.text()
 
 
 @shell
@@ -447,7 +447,7 @@ def test_a_changed_in_on_disk_is_not_run(qtbot, tmp_path, settings, started):
     time.sleep(0.05)
     in_path.write_text(in_path.read_text().replace("SKPAR  2", "SKPAR  9"))
     dlg.refresh()
-    assert ctrl.changed_on_disk() and not dlg.go.isEnabled() and "Recargar" in dlg.status.text()
+    assert ctrl.changed_on_disk() and not dlg.go.isEnabled() and "Reload" in dlg.status.text()
     dlg.run()
     assert started == []
 
@@ -463,7 +463,7 @@ def test_enter_runs_and_the_summary_lists_angular_detectors(qtbot, tmp_path, set
     dlg.show()
     qtbot.waitExposed(dlg)
     assert dlg.go.isDefault()
-    assert "detector angular" in dlg.results.text() or "detectores angulares" in dlg.results.text()
+    assert "angular detector (ANGDET)" in dlg.results.text() or "angular detectors (ANGDET)" in dlg.results.text()
     dlg.exe.setFocus()
     QTest.keyClick(dlg.exe, Qt.Key.Key_Return)
     qtbot.waitUntil(lambda: len(started) == 1, timeout=5000)

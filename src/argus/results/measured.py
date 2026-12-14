@@ -110,16 +110,16 @@ def read_table_text(text: str) -> Table:
             try:
                 vals.append(float(t.replace("D", "E").replace("d", "e")))
             except ValueError:
-                raise ValueError(f"No se entiende el número «{t}» de la línea «{s[:60]}»") from None
+                raise ValueError(f"“{t}” in the line “{s[:60]}” is not a number") from None
         if len(vals) >= 2 and np.isfinite(vals[0]) and np.isfinite(vals[1]):
             rows.append(vals)
     if not rows:
-        raise ValueError("No hay filas con al menos dos números")
+        raise ValueError("No rows with at least two numbers")
     # Las columnas de la mayoría de las filas; a las que tienen menos les quedan vacías (NaN).
     lengths = [len(r) for r in rows]
     width = max(set(lengths), key=lambda n: (lengths.count(n), n))
     data = np.array([(r + [float("nan")] * width)[:width] for r in rows], dtype=np.float64)
-    cols = header[:width] if len(header) >= width else [f"columna {i + 1}" for i in range(width)]
+    cols = header[:width] if len(header) >= width else [f"column {i + 1}" for i in range(width)]
     return Table(cols, data, delim, dec_comma)
 
 
@@ -158,8 +158,8 @@ def measured_curve(path: str | os.PathLike, x_col: int = 0, y_col: int = 1, err_
     order = np.argsort(x, kind="stable")
     title = name or Path(path).name
     return Curves("measured", title, x[order], t.columns[x_col] if x_col < len(t.columns) else "x", "cm",
-                  t.columns[y_col] if y_col < len(t.columns) else "valor", "",
-                  [Series("medida", y[order], None if err is None else err[order])], histogram=False,
+                  t.columns[y_col] if y_col < len(t.columns) else "value", "",
+                  [Series("measured", y[order], None if err is None else err[order])], histogram=False,
                   meta={"path": str(path)})
 
 

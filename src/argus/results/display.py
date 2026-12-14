@@ -104,7 +104,7 @@ class ShownCurves:
 
 
 def _per(unit: str, per_decay: bool) -> str:
-    return unit.replace("partícula", "desintegración") if per_decay else unit
+    return unit.replace("particle", "decay") if per_decay else unit
 
 
 def _x_conversion(c: Curves, opts: DisplayOptions) -> tuple[float, str]:
@@ -145,7 +145,7 @@ def _y_conversion(unit: str, ymax: float, opts: DisplayOptions, x_energy_unit: s
         shown = f"{m.group(1)}/({x_energy_unit}{rest})" if rest else f"{m.group(1)}/{x_energy_unit}"
         return 1.0 / ENERGY_SCALE[x_energy_unit], shown
     if unit == "1/s" and x_other and x_other[0] == "s" and x_other[1] != "s":
-        return 1.0 / TIME_SCALE[x_other[1]], f"1/({x_other[1]}·partícula)"
+        return 1.0 / TIME_SCALE[x_other[1]], f"1/({x_other[1]}·particle)"
     if unit == "cm³/(eV/g)" and x_other and x_other[0] == "eV/g" and x_other[1] != "eV/g":
         return 1.0 / DOSE_SCALE[x_other[1]], f"cm³/{x_other[1]}"
     return 1.0, unit
@@ -153,7 +153,7 @@ def _y_conversion(unit: str, ymax: float, opts: DisplayOptions, x_energy_unit: s
 
 def strip_per_particle(u: str) -> str:
     """La unidad sin «por partícula»: 1/(keV·partícula) → 1/keV (para los valores de N partículas)."""
-    for w in ("partícula", "desintegración"):
+    for w in ("particle", "decay"):
         u = u.replace(f"·{w})", ")").replace(f"/({w})", "").replace(f"/{w}", "")
     u = re.sub(r"/\(([^()·]+)\)$", r"/\1", u)
     return u
@@ -251,7 +251,7 @@ def show_curves(c: Curves, opts: DisplayOptions, visible: set[str] | None = None
                     if w), None)
         if why:
             eff = Normalization()
-            note = f"No se normaliza al valor en un punto: {why}. Se muestran los valores sin normalizar."
+            note = f"Not normalized to the value at a point: {why}. The values are shown without normalization."
     for s, is_extra, scaled, y, err, u, lines in prepared:
         g = 1.0
         if scaled and eff.mode != "raw":
@@ -280,7 +280,7 @@ def show_curves(c: Curves, opts: DisplayOptions, visible: set[str] | None = None
     if eff.relative:
         y_units = per
     else:
-        extra_per = "" if "partícula" in y_unit_shown or "desintegración" in y_unit_shown or not y_unit_shown else (
+        extra_per = "" if "particle" in y_unit_shown or "decay" in y_unit_shown or not y_unit_shown else (
             f" {per}")
         y_units = f"{y_unit_shown}{extra_per}" if y_unit_shown else ""
     y_label = f"{c.y_name} ({y_units})" if y_units else c.y_name
@@ -292,7 +292,7 @@ def show_curves(c: Curves, opts: DisplayOptions, visible: set[str] | None = None
 
 def line_text(line: ExactEnergy, scale: float, opts: DisplayOptions, x_unit: str = "") -> str:
     """El rótulo de una energía exacta: su probabilidad (en %) o, para N partículas o una actividad, cuántas."""
-    who = "desintegraciones" if opts.per_decay else "partículas"
+    who = "decays" if opts.per_decay else "particles"
     where = f"{line.x:.6g} {x_unit}".strip()
     if opts.norm.mode in ("count", "activity"):
         g = opts.norm.factor(np.zeros(0), np.zeros(0))
@@ -304,11 +304,11 @@ def line_text(line: ExactEnergy, scale: float, opts: DisplayOptions, x_unit: str
     txt = f"{100 * line.p * f:.4g}"
     if line.err:
         txt += f" ± {100 * line.err * f:.2g}"
-    return f"{where}: {txt} % de las {who}"
+    return f"{where}: {txt}% of the {who}"
 
 
 def _series_label(s: Series, c: Curves) -> str:
-    if s.name in ("dosis", "edad", "energía depositada") or len(c.series) == 1:
+    if s.name in ("dose", "age", "deposited energy") or len(c.series) == 1:
         return c.title
     return s.name
 
@@ -332,12 +332,12 @@ def grid_label(quantity: str, unit: str, opts: DisplayOptions) -> str:
     """Rótulo de la escala de un mapa: «Dosis (µGy por partícula)», «Dosis (% del máximo)»…"""
     norm = opts.norm
     if norm.mode == "max":
-        return f"{quantity} (% del máximo)"
+        return f"{quantity} (% of the maximum)"
     per = norm.label(opts.per_decay) if norm.mode in ("raw", "count", "activity") else \
-        ("por desintegración" if opts.per_decay else "por partícula")
+        ("per decay" if opts.per_decay else "per primary particle")
     if not unit:
         return f"{quantity} ({per})"
-    if "partícula" in unit or "desintegración" in unit:
+    if "particle" in unit or "decay" in unit:
         return f"{quantity} ({unit})"
     return f"{quantity} ({unit} {per})"
 

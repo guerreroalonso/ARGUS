@@ -93,7 +93,7 @@ def test_deleting_the_only_body_of_a_detector_removes_the_detector():
     geo2 = compile_checked(reparse(write_geo_text(doc), doc), parinp, stack)
     m = renumber_map(geo, geo2)
     notes = follow_geometry(indoc, m, {}, {geo.balias(k) for k, v in m.items() if v is None})
-    assert any("quitado el detector de energía depositada 1" in n for n in notes)
+    assert any("removed energy-deposition detector 1" in n for n in notes)
     assert sum(1 for ln in indoc.lines if ln.kw == "ENDETC") == n_det - 1
     from argus.penhan import sections as sc
 
@@ -105,7 +105,7 @@ def test_duplicating_a_body_whose_limiting_body_protrudes():
     b = geo.find_body("2").index
     ext = element_extent(geo, RayTracer(geo), b, bounds)
     chk = check_copies(geo, loc, b, (0.0, 30.0, 0.0), 1, geo.find_body("5").index, ext)
-    assert not chk.ok and "«4»" in chk.message  # la copia de L asomaría dentro de V
+    assert not chk.ok and "“4”" in chk.message  # la copia de L asomaría dentro de V
 
 
 def test_wrapping_a_body_whose_limiting_body_protrudes():
@@ -174,7 +174,7 @@ def test_an_edit_that_changes_other_bodies_is_refused():
     new = compile_checked(reparse(write_geo_text(work), work))
     p = np.array([[0.0, 0.0, 0.0], [30.0, 0.0, 0.5]])
     assert list(Locator(new).locate(p)[0]) != list(loc.locate(p)[0])  # X ha cambiado
-    with pytest.raises(EditError, match="otros cuerpos"):
+    with pytest.raises(EditError, match="other bodies"):
         guard(bounds, [geo.balias(b)])(geo, new)
     # Un cambio local sí se acepta: B con su propia superficie nueva.
     work = reparse(write_geo_text(doc), doc)
@@ -189,7 +189,7 @@ def test_a_body_across_a_thin_foil_is_refused():
     doc, geo, loc, bounds = _load(FOIL)
     water = geo.find_body("agua").index if geo.find_body("agua") else geo.find_body("2").index
     chk = check_placement(geo, loc, Primitive("sphere", center=(1.0, -2.0, -3.5), radius=4.0), water, bounds)
-    assert not chk.ok and "fino" in chk.message
+    assert not chk.ok and "very thin" in chk.message
     ok = check_placement(geo, loc, Primitive("sphere", center=(1.0, -2.0, -5.0), radius=4.0), water, bounds)
     assert ok.ok
 
@@ -205,7 +205,7 @@ def test_thin_foil_overlap_is_real_for_pengeom(tmp_path):
     doc, geo, loc, bounds = _load(FOIL)
     add_primitive(doc, geo, Primitive("sphere", center=(1.0, -2.0, -3.5), radius=4.0), 3, geo.find_body("2").index)
     p = tmp_path / "lamina.geo"
-    p.write_text(write_geo_text(doc), encoding="latin-1")
+    p.write_text(write_geo_text(doc), encoding="latin-1", newline="")
     r = run_probe(p, tables=False, rays=np.array([[1.0, -2.0, -1.0, 0.0, 0.0, 1.0]]))
     mats = [int(m) for m in r.rays[0].segments["mat"]]
     assert 2 not in mats  # el oro de la lámina no aparece: la esfera la tapa

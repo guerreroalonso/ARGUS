@@ -133,7 +133,7 @@ def test_more_daughters_than_geomin_can_store_is_an_error(nx, ny, module, bad):
     errors = [d.message for d in validate(geo).errors]
     assert bool(errors) == bad and bool(table_overflows(geo)) == bad
     if bad:
-        assert f"solo admite {NXG - 2}" in errors[0]
+        assert f"only accepts {NXG - 2}" in errors[0]
 
 
 @pytest.mark.oracle
@@ -160,5 +160,5 @@ def test_edits_cannot_create_a_daughter_overflow():
     new = compile_geometry(parse_geo_text(_grid(3, 83, True), "g.geo"))
     assert not new_overflows(old, old)
     msgs = new_overflows(old, new)
-    assert msgs and "Envolver" in msgs[0]
+    assert msgs and "Wrap in a module" in msgs[0]
     assert not new_overflows(new, new)  # si ya estaba así, se puede seguir editando lo demás

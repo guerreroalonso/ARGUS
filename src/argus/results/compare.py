@@ -27,6 +27,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from ..core.numfmt import plural
+
 
 def on_grid(x_to: np.ndarray, x_from: np.ndarray, y: np.ndarray, err: np.ndarray | None = None
             ) -> tuple[np.ndarray, np.ndarray | None]:
@@ -149,8 +151,8 @@ class GammaResult:
     criteria: str
 
     def summary(self) -> str:
-        return (f"{self.criteria}: {self.passing:.1f} % de {self.evaluated} puntos con γ ≤ 1; γ medio {self.mean:.2f}, "
-                f"γ máximo {self.maximum:.2f}")
+        return (f"{self.criteria}: {self.passing:.1f}% of {plural(self.evaluated, 'point')} with γ ≤ 1; "
+                f"mean γ {self.mean:.2f}, maximum γ {self.maximum:.2f}")
 
 
 def _interp_nd(axes: list[np.ndarray], values: np.ndarray, pts: np.ndarray) -> np.ndarray:
@@ -197,7 +199,7 @@ def gamma_index(ref_axes: list[np.ndarray], ref: np.ndarray, eval_axes: list[np.
     evaluated = np.asarray(evaluated, dtype=np.float64)
     d = ref.ndim
     if len(ref_axes) != d or len(eval_axes) != d or evaluated.ndim != d:
-        raise ValueError("Las dos distribuciones deben tener las mismas dimensiones")
+        raise ValueError("The two distributions must have the same dimensions")
     dmax = float(np.nanmax(ref)) if norm is None else float(norm)
     grids = np.meshgrid(*ref_axes, indexing="ij")
     pts = np.stack([g.ravel() for g in grids], axis=1)
@@ -445,7 +447,7 @@ def _pattern(p: np.ndarray, r: np.ndarray, dd: np.ndarray, axes: list[np.ndarray
 
 
 def _criteria(dose: float, dta: float, threshold: float, local: bool) -> str:
-    return (f"{100 * dose:g} % / {10 * dta:g} mm ({'local' if local else 'global'}, umbral {100 * threshold:g} %)")
+    return (f"{100 * dose:g}%/{10 * dta:g} mm ({'local' if local else 'global'}, threshold {100 * threshold:g}%)")
 
 
 __all__ = ["Chi2", "GammaResult", "chi2_test", "difference", "gamma_index", "on_grid", "paired", "ratio", "zscores"]

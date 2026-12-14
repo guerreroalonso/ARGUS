@@ -177,7 +177,7 @@ def test_a_thin_inclined_lamina_has_its_whole_box_and_wrapping_does_not_cut_it(t
     assert check_wrap(geo, s.locator, [1], prim, cont, [ext], s.bounds).ok
     wrap(s.doc, geo, [1], prim, None, "", s.parinp)
     out = tmp_path / "envuelta.geo"
-    out.write_text(write_geo_text(s.doc), encoding="latin-1")
+    out.write_text(write_geo_text(s.doc), encoding="latin-1", newline="")
     geo2 = compile_geometry(load_geometry(out), base_dir=tmp_path)
     p = np.random.default_rng(1).uniform(-half - 0.01, half + 0.01, (400000, 3))
     m1, m2 = Locator(geo).locate(p)[1], Locator(geo2).locate(p)[1]
@@ -284,7 +284,7 @@ def test_an_open_module_cannot_be_duplicated(tmp_path):
 
     s = _write(tmp_path, "abierto.geo", OPEN_MODULE)
     kb = s.geo.find_body("   2").index
-    with pytest.raises(EditError, match="no es un módulo cerrado"):
+    with pytest.raises(EditError, match="is not a closed module"):
         duplicate(s.doc, s.geo, kb, np.array([0.0, 20.0, 0.0]), 1, s.geo.find_body("   3").index)
 
 

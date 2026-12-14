@@ -41,6 +41,7 @@ class CampaignData:
     outputs: list[tuple[str, str]]  # (clave, nombre) de los resultados que son curvas
     load: object  # load(clave, i) -> Curves (o lanza ValueError)
     primary: int | None = None  # partícula primaria (para elegir las medidas)
+    beam: list | None = None  # coseno z del eje del haz de cada variante (0.22.2: el sentido de las curvas en z)
 
 
 class CampaignView(QWidget):
@@ -50,21 +51,21 @@ class CampaignView(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         row = QHBoxLayout()
         row.setContentsMargins(6, 4, 6, 0)
-        row.addWidget(QLabel("Resultado:"))
+        row.addWidget(QLabel("Output:"))
         self.output = QComboBox()
         self.output.currentIndexChanged.connect(self._output_changed)
         row.addWidget(self.output, 2)
-        row.addWidget(QLabel("Serie:"))
+        row.addWidget(QLabel("Series:"))
         self.series = QComboBox()
         self.series.currentIndexChanged.connect(self.recompute)
         row.addWidget(self.series, 1)
-        row.addWidget(QLabel("Medida:"))
+        row.addWidget(QLabel("Measurement:"))
         self.metric_box = QComboBox()
         self.metric_box.currentIndexChanged.connect(self.redraw)
         row.addWidget(self.metric_box, 2)
-        row.addWidget(QLabel("Ajuste:"))
+        row.addWidget(QLabel("Fit:"))
         self.model = QComboBox()
-        self.model.addItem("ninguno", "")
+        self.model.addItem("none", "")
         for k, t in MODELS.items():
             self.model.addItem(t, k)
         self.model.currentIndexChanged.connect(self.redraw)
@@ -172,7 +173,9 @@ class CampaignView(QWidget):
                 self.units = (sc.x_unit, sc.y_unit)
             # Las energías exactas de un espectro (NaN en la curva) cuentan aparte, con su probabilidad.
             xs, ys, es, edges, lines = mt.usable(s.x, s.y, s.err, s.edges, [(ln.x, ln.p * s.scale) for ln in s.lines])
-            ms = mt.compute(preset, xs, ys, es, edges, lines=lines)
+            ms = mt.compute(preset, xs, ys, es, edges, lines=lines,
+                            beam=d.beam[i] if d.beam and i < len(d.beam) and mt.along_z(c.kind, c.x_name)
+                            else None)
             self.results.append({m.key: m for m in ms})
         cur = self.metric_box.currentData()
         self.metric_box.blockSignals(True)
@@ -191,7 +194,7 @@ class CampaignView(QWidget):
         """Posición de cada variante en el eje x (el primer parámetro) y el grupo (el segundo)."""
         d = self.data
         params = d.parameters
-        p1 = params[0] if params else {"name": "variante", "kind": ""}
+        p1 = params[0] if params else {"name": "variant", "kind": ""}
         xs, groups = [], []
         cats: list = []
         for i, vals in enumerate(d.values):
@@ -210,7 +213,7 @@ class CampaignView(QWidget):
             else:
                 groups.append("")
         unit = p1.get("unit") or ""
-        xlabel = p1.get("name", "variante") + (f" ({unit})" if unit else "")
+        xlabel = p1.get("name", "variant") + (f" ({unit})" if unit else "")
         return xs, xlabel, groups, "material" if p1.get("kind") == "material" else ""
 
     def redraw(self, *_args) -> None:
@@ -279,7 +282,7 @@ class CampaignView(QWidget):
             t.setColumnCount(0)
             return
         pnames = [p.get("name", "") for p in d.parameters]
-        cols = ["Variante"] + pnames + [self.metric_box.currentText(), "σ"]
+        cols = ["Variant"] + pnames + [self.metric_box.currentText(), "σ"]
         t.setColumnCount(len(cols))
         t.setRowCount(len(d.labels))
         t.setHorizontalHeaderLabels(cols)

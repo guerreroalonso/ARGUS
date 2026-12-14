@@ -125,6 +125,27 @@ class ShowerSet:
         """El índice de trayectoria de cada punto."""
         return np.repeat(np.arange(self.count, dtype=np.int32), self.lengths())
 
+    def track_summary(self, i: int) -> dict:
+        """Lo que se sabe de la trayectoria ``i`` (para su ficha en el visor, 0.22.0): partícula, lluvia, generación,
+        madre (índice y partícula, -1 y 0 si es primaria o no se conoce), cuántas hijas tiene, la energía en su
+        primer y su último punto (eV), cuándo empieza y acaba (ns), lo que recorre (cm) y sus extremos."""
+        sl = self.track(i)
+        pts = np.asarray(self.points[sl], dtype=np.float64)
+        e = np.asarray(self.energy[sl], dtype=np.float64)
+        t = np.asarray(self.time[sl], dtype=np.float64)
+        parent = int(self.parent[i])
+        length = float(np.linalg.norm(np.diff(pts, axis=0), axis=1).sum()) if len(pts) > 1 else 0.0
+        return {
+            "track": int(i), "particle": int(self.particle[i]), "shower": int(self.shower[i]),
+            "generation": int(self.generation[i]), "parent": parent,
+            "parent_particle": int(self.particle[parent]) if 0 <= parent < self.count else 0,
+            "daughters": int(np.count_nonzero(self.parent == i)),
+            "e_start": float(e[0]) if len(e) else 0.0, "e_end": float(e[-1]) if len(e) else 0.0,
+            "t_start": float(t[0]) if len(t) else 0.0, "t_end": float(t[-1]) if len(t) else 0.0,
+            "length": length, "points": int(len(pts)),
+            "start": pts[0].copy() if len(pts) else np.zeros(3), "end": pts[-1].copy() if len(pts) else np.zeros(3),
+        }
+
     def counts(self) -> dict[int, int]:
         """Trayectorias por tipo de partícula."""
         kp, n = np.unique(self.particle, return_counts=True)
@@ -1227,7 +1248,8 @@ def run_source(folder: str | os.PathLike, in_name: str, showers: int | None = No
     return RunSource(int(src.kparp), False, n_showers=n, points=pts, extended=extended)
 
 
-CUTS_FILE = "argus-cortes.json"  # los cortes de una ejecución de la cascada (los escribe ``penhan.cascade``)
+CUTS_FILE = "argus-cuts.json"  # los cortes de una ejecución de la cascada (los escribe ``penhan.cascade``)
+LEGACY_CUTS_FILES = ("argus-cortes.json",)  # the name before 0.18.0 (still read)
 
 
 def trk_files(folder: str | os.PathLike) -> dict[str, int]:
@@ -1252,6 +1274,15 @@ def stream_points(folder: str | os.PathLike) -> dict[int, int]:
     return out
 
 
+def cuts_path(folder: str | os.PathLike) -> Path:
+    """The cuts file of a run: «argus-cuts.json» or, from a cascade made before 0.18.0, «argus-cortes.json»."""
+    folder = Path(folder)
+    for name in (CUTS_FILE, *LEGACY_CUTS_FILES):
+        if (folder / name).is_file():
+            return folder / name
+    return folder / CUTS_FILE
+
+
 def read_cuts(folder: str | os.PathLike) -> dict[int, dict[int, int]]:
     """Los cortes de una ejecución ({b: {KPAR: puntos}}), si son de sus trayectorias de ahora (los ficheros, del
     mismo tamaño que cuando se cortaron)."""
@@ -1259,7 +1290,7 @@ def read_cuts(folder: str | os.PathLike) -> dict[int, dict[int, int]]:
 
     folder = Path(folder)
     try:
-        data = json.loads((folder / CUTS_FILE).read_text(encoding="utf-8"))
+        data = json.loads(cuts_path(folder).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
     if not isinstance(data, dict) or data.get("kind") != "cortes":
@@ -1282,7 +1313,7 @@ def load_run(folder: str | os.PathLike, primary: int | None = None, *, in_name: 
     antes de 0.16.0 también contaba y, como al abrir la cascada se pide una vez sin ella (¿está terminada?) y otra con
     ella (sus lluvias), cada ejecución se reconstruía dos veces cada vez."""
     folder = Path(folder)
-    sig = _trk_signature(folder, ((in_name,) if in_name else ()) + (CUTS_FILE,)) + (showers,)
+    sig = _trk_signature(folder, ((in_name,) if in_name else ()) + (CUTS_FILE, *LEGACY_CUTS_FILES)) + (showers,)
     key = os.path.normcase(os.path.abspath(folder))
     hit = _cached(key, sig, primary)
     if hit is not None:
@@ -1352,6 +1383,6 @@ def load_cascade(info, primary: int | None = None, only_finished: bool = True) -
     return merge(sets, names, offsets)
 
 
-__all__ = ["CUTS_FILE", "C_CM_NS", "FORT_UNITS", "FortTracks", "MASS_EV", "RunSource", "ShowerSet", "load_cascade",
-           "load_run", "merge", "read_cuts", "read_run_tracks", "reconstruct", "run_source", "separate_tracks", "speed",
-           "stream_points", "trk_files"]
+__all__ = ["CUTS_FILE", "LEGACY_CUTS_FILES", "cuts_path", "C_CM_NS", "FORT_UNITS", "FortTracks", "MASS_EV",
+           "RunSource", "ShowerSet", "load_cascade", "load_run", "merge", "read_cuts", "read_run_tracks",
+           "reconstruct", "run_source", "separate_tracks", "speed", "stream_points", "trk_files"]

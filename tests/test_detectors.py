@@ -73,7 +73,7 @@ def test_polygon_measures():
     assert ge.prism_radius(3, "flats", 1.5) == pytest.approx(1.0)  # altura del triángulo = R + r = 1,5 R
     p = ge.Primitive("prism4", radius=ge.prism_radius(4, "side", 2.0), height=1.0)
     assert p.side == pytest.approx(2.0) and p.half_extent(0) == pytest.approx(1.0)  # con giro 0, lados paralelos
-    assert "Prisma cuadrado lado=2" in p.describe()
+    assert "Square prism side=2" in p.describe()
 
 
 def test_prisms_inside_a_turned_module_and_as_modules():
@@ -151,7 +151,7 @@ def test_every_detector_of_a_cell_is_exactly_its_shape(kw):
     assert len(res.elements) == len(plan.elements) == plan.spec.count
     for e, lab in list(zip(plan.elements, res.elements))[:: max(1, len(plan.elements) // 20)]:
         kb = geo.find_body(lab).index
-        assert f"fila {e.row}, columna {e.col}" in geo.body(kb).element.description
+        assert f"row {e.row}, column {e.col}" in geo.body(kb).element.description
         lo, hi = e.prim.box()
         pts = lo + (rng.random((500, 3)) * 1.2 - 0.1) * (hi - lo)
         ib, _ = loc.locate(pts)
@@ -300,7 +300,7 @@ def test_the_structure_respects_the_limits_of_pengeom():
     assert plan.ok and plan.structure == "filas" and plan.modules == 17
     # 256 hexágonos en panal: las filas encajan unas en otras y no se pueden separar en módulos.
     plan = dc.plan_cell(dc.CellSpec(shape="prism6", size=1.0, rows=16, cols=16, layout="offset"))
-    assert not plan.ok and "248 hijas" in plan.problems[0] and "encajan" in plan.problems[0]
+    assert not plan.ok and "248 daughters" in plan.problems[0] and "interlock" in plan.problems[0]
     # 240 cilindros al tresbolillo: 240 superficies propias; con la caja y las bases, 244 (caben).
     plan = dc.plan_cell(dc.CellSpec(shape="cylinder", size=0.5, rows=15, cols=16, layout="offset"))
     assert plan.ok and plan.structure == "plano"
@@ -308,7 +308,7 @@ def test_the_structure_respects_the_limits_of_pengeom():
     assert geo.ok
     # 248 cilindros: 253 superficies en el módulo (más de 249).
     plan = dc.plan_cell(dc.CellSpec(shape="cylinder", size=0.5, rows=8, cols=31, layout="offset"))
-    assert not plan.ok and "superficies" in plan.problems[0]
+    assert not plan.ok and "surfaces" in plan.problems[0]
 
 
 def test_bad_specs_are_refused():
@@ -334,7 +334,7 @@ def test_detector_groups_stay_within_the_limits_of_penhmain():
     assert dc.suggest_grouping(plan, "energy", 0) == "none"
     plan = dc.plan_cell(dc.CellSpec(shape="prism4", size=0.5, rows=8, cols=10, layers=3))  # 240, capas de 80
     assert dc.detector_problem(plan, "layers", "energy", 0) is None
-    assert "ya tiene 3" in dc.detector_problem(plan, "layers", "energy", 3)
+    assert "already has 3" in dc.detector_problem(plan, "layers", "energy", 3)
     assert dc.detector_problem(plan, "layers", "impact", 0) is not None  # 80 > 50 cuerpos
     assert dc.suggest_grouping(plan, "energy", 0) == "layers"
     plan = dc.plan_cell(dc.CellSpec(shape="prism6", rows=2, cols=2))
@@ -427,7 +427,7 @@ def test_add_a_hexagonal_detector_with_its_energy_detector(qtbot, window, case_d
     before_in, before_geo = w.input.doc.text(), w.geo_ctrl.text
 
     def fill(dlg):
-        assert dlg.windowTitle() == "Añadir un detector" and [dlg.kind.itemText(i) for i in range(dlg.kind.count())] \
+        assert dlg.windowTitle() == "Add a detector" and [dlg.kind.itemText(i) for i in range(dlg.kind.count())] \
             == list(dc.CELL_SHAPES.values())
         dlg.kind.setCurrentIndex(dlg.kind.findData("prism6"))
         dlg.pmeasure.setCurrentIndex(dlg.pmeasure.findData("flats"))
@@ -442,7 +442,7 @@ def test_add_a_hexagonal_detector_with_its_energy_detector(qtbot, window, case_d
     w.add_detector_dialog(cube, None)
     assert "✔" in seen["status"]
     geo = w.session.geo
-    hexa = [kb for kb in range(1, geo.nbodys + 1) if "Prisma hexagonal" in (geo.body(kb).element.description
+    hexa = [kb for kb in range(1, geo.nbodys + 1) if "Hexagonal prism" in (geo.body(kb).element.description
                                                                              if geo.body(kb).element else "")]
     assert len(hexa) == 1
     lab = geo.balias(hexa[0])
@@ -486,7 +486,7 @@ def test_add_a_cell_of_detectors_grouped_by_rows(qtbot, window, case_dir, monkey
     assert len(dets) == 4 and all(len(d.bodies) == 6 for d in dets)
     for i, d in enumerate(dets, start=1):
         for b in d.bodies:
-            assert f"fila {i}," in geo.body(geo.find_body(b.label).index).element.description
+            assert f"row {i}," in geo.body(geo.find_body(b.label).index).element.description
     w.undo()
     assert w.input.doc.text() == before_in and w.geo_ctrl.text == before_geo
 
@@ -509,7 +509,7 @@ def test_the_cell_dialog_refuses_what_penhmain_would_not_accept(qtbot, window, c
     seen = _drive(monkeypatch, fill)
     before = w.geo_ctrl.text
     w.add_cell_dialog(cube, None)
-    assert "✖" in seen["status"] and "12 detectores" in seen["status"] and w.geo_ctrl.text == before
+    assert "✖" in seen["status"] and "12 energy-deposition detectors" in seen["status"] and w.geo_ctrl.text == before
 
 
 def test_without_an_in_the_detector_is_only_the_body(qtbot, window, case_dir, monkeypatch):
@@ -653,7 +653,7 @@ def test_long_names_keep_the_row_and_column_of_every_detector():
     descs = [geo2.body(geo2.find_body(lab).index).element.description.strip() for lab in res.elements]
     assert len(set(descs)) == len(descs)
     for e, d in zip(plan.elements, descs):
-        assert d.endswith(f"fila {e.row}, columna {e.col}, capa {e.layer}") and len(d) <= ge.MAX_DESCRIPTION
+        assert d.endswith(f"row {e.row}, column {e.col}, layer {e.layer}") and len(d) <= ge.MAX_DESCRIPTION
 
 
 def test_labels_are_found_below_the_largest_one():
@@ -739,6 +739,6 @@ def test_the_detector_options_say_what_penhmain_would_say(qtbot, tmp_path):
     doc = parse_in_text(pixe.read_text(encoding="latin-1"), str(pixe))
     opts = DetectorOptions(doc, cell=False)
     opts.kind.setCurrentIndex(opts.kind.findData("energy"))
-    assert "forzado" in (opts.problem() or "")
+    assert "forcing" in (opts.problem() or "")
     opts.kind.setCurrentIndex(opts.kind.findData("impact"))
-    assert opts.problem() is None or "forzado" not in opts.problem()
+    assert opts.problem() is None or "forcing" not in opts.problem()

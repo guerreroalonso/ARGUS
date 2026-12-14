@@ -11,11 +11,12 @@ from __future__ import annotations
 from pathlib import Path
 
 from ..core.diagnostics import DiagnosticList
+from ..core.numfmt import plural
 from ..pengeom.compiler import CompiledGeometry
 from .inputfile import InDocument
 
 NB = 5000  # PENGEOM_mod
-PARTICLES = {0: "fuente radiactiva", 1: "electrones", 2: "fotones", 3: "positrones", 4: "protones", 5: "alfas"}
+PARTICLES = {0: "radioactive source", 1: "electrons", 2: "photons", 3: "positrons", 4: "protons", 5: "alphas"}
 
 
 def _loc(doc: InDocument, line) -> dict:
@@ -33,10 +34,13 @@ def source_energy_max(doc: InDocument) -> float | None:
 
 
 def validate_case(doc: InDocument, geo: CompiledGeometry | None = None,
-                  folder: str | Path | None = None, cttrack_fixed: bool = False) -> DiagnosticList:
+                  folder: str | Path | None = None, cttrack_fixed: bool = False,
+                  database: str | Path | None = None) -> DiagnosticList:
     """Comprueba el .in frente a la geometría y a la carpeta de trabajo.
 
-    ``cttrack_fixed``: el penhmain del usuario tiene corregido CTTRACK (ADR-011).
+    ``cttrack_fixed``: el penhmain del usuario tiene corregido CTTRACK (ADR-011). ``database``: la base de datos de
+    penhan del usuario (0.22.0): lo que falta en la carpeta y ARGUS copia de ella al ejecutar (el .nuc de una fuente
+    radiactiva y sus ficheros de relajación) no es un error, se dice que se copiará.
     """
     d = DiagnosticList()
     if not doc.model.ok:
@@ -49,16 +53,16 @@ def validate_case(doc: InDocument, geo: CompiledGeometry | None = None,
     _file_names(doc, d)
     for n, mat in enumerate(m.materials, start=1):
         if not mat.fname.strip():  # PEINIT: OPEN(IRD,FILE=PMFILE(M),IOSTAT=KODE) falla con un nombre en blanco
-            d.error(f"Material {n}: la línea MFNAME tiene el nombre de fichero en blanco: PENELOPE (PEINIT) no puede "
-                    "abrir el fichero de material.", code=1006,
+            d.error(f"Material {n}: the MFNAME line has a blank file name: PENELOPE (PEINIT) cannot open the material "
+                    "data file.", code=1006,
                     fortran_reason="The material data file could not be opened", **_loc(doc, mat.line))
     if geo is not None and geo.ok:
         if geo.nmat < 1:
-            d.error("La geometría no tiene ningún cuerpo con material (NMATG = 0).", code=3037,
+            d.error("The geometry has no body with a material (NMATG = 0).", code=3037,
                     fortran_reason="NMATG must be greater than 0.", **_loc(doc, geomfn_line))
         if geo.nmat > len(m.materials):
-            d.error(f"La geometría usa materiales hasta el {geo.nmat}, pero el .in solo declara "
-                    f"{len(m.materials)} (líneas MFNAME).", code=3054,
+            d.error(f"The geometry uses materials up to {geo.nmat}, but the .in declares only {len(m.materials)} "
+                    "(MFNAME lines).", code=3054,
                     fortran_reason="Too many different materials.", **_loc(doc, geomfn_line))
     # Fuente. Con ficheros de espacio de fases (IPSFN) penhmain no lee el resto de la fuente.
     if src.psf:
@@ -66,22 +70,22 @@ def validate_case(doc: InDocument, geo: CompiledGeometry | None = None,
         if ln is not None and ln.values and len(ln.values) >= 2:
             wmin, wmax = abs(float(ln.values[0] or 0.0)), min(abs(float(ln.values[1] or 0.0)), 1.0e10)
             if wmin > wmax:
-                d.error(f"WGTWIN: la ventana de pesos está al revés ({wmin:g} > {wmax:g}).", code=3039,
+                d.error(f"WGTWIN: the weight window is reversed ({wmin:g} > {wmax:g}).", code=3039,
                         fortran_reason="Inconsistent window end points.", **_loc(doc, ln))
     if not src.psf:
         if not src.radioactive:
             _check_energy_and_angles(doc, d)
         elif not src.nuclide.strip() and doc.first("SRNUCL") is not None:
             # «SRNUCL ,» o «SRNUCL ''»: PENNUC0 no tiene qué abrir (penhmain.f, SOURCE0).
-            d.error("SRNUCL no tiene el nombre del fichero del nucleido: penhmain no puede inicializar la fuente "
-                    "radiactiva.", code=3120, fortran_reason="SOURCE0: PENNUC initialisation failed.",
+            d.error("SRNUCL has no nucleide data file name: penhmain cannot initialize the radioactive source.",
+                    code=3120, fortran_reason="SOURCE0: PENNUC initialisation failed.",
                     **_loc(doc, doc.first("SRNUCL")))
         elif src.nuclide and folder is not None:
-            _check_nuclide(doc, folder, d)
+            _check_nuclide(doc, folder, d, Path(database) if database else None)
         # Posición, caja y cuerpos activos (también para fuentes radiactivas).
         if src.bodies:
             if not src.extended:
-                d.error("SBODY exige una caja de fuente (SBOX) con lados distintos de cero.", code=3049,
+                d.error("SBODY requires a source box (SBOX) with nonzero sides.", code=3049,
                         fortran_reason="A extended source box has not been defined.",
                         **_loc(doc, src.bodies[0].line))
             elif geo is not None and geo.ok:
@@ -97,14 +101,17 @@ def validate_case(doc: InDocument, geo: CompiledGeometry | None = None,
                 continue
             p = folder / r.fname
             if p.is_dir() or not p.parent.is_dir():
-                d.error(f"Material {r.number}: '{r.fname}' " + ("es una carpeta" if p.is_dir() else
-                                                                 "está en una carpeta que no existe")
-                        + ": PENELOPE (PEINIT) no puede abrir el fichero de material.", code=1006,
+                d.error(f"Material {r.number}: '{r.fname}' " + ("is a folder" if p.is_dir() else
+                                                                 "is in a folder that does not exist")
+                        + ": PENELOPE (PEINIT) cannot open the material data file.", code=1006,
                         fortran_reason="The material data file could not be opened", **_loc(doc, r.line))
             elif not r.exists:
-                d.info(f"Material {r.number}: falta el fichero '{r.fname}' en la carpeta (hay que generarlo con "
-                       "penhmat: si ARGUS conoce su composición, lo hace el botón «Generar .mat y ENDF…» del panel "
-                       "Materiales; al guardar el .in se anota en materiales.txt).", **_loc(doc, r.line))
+                # 0.22.3: o el .mat que el usuario ya tiene (el panel Materiales lo copia a la carpeta).
+                d.info(f"Material {r.number}: the file '{r.fname}' is missing from the folder (it has to be generated "
+                       "with penhmat: if ARGUS knows its composition, the “Generate .mat and ENDF…” button of "
+                       "the Materials panel does it; if you already have it, “Use a .mat file you already have” in "
+                       "that panel copies it here; when the .in is saved, it is noted in materials.txt).",
+                       **_loc(doc, r.line))
             for prob in r.problems:
                 add = d.error if prob.error else d.warning
                 add(f"Material {r.number} ({r.fname}): {prob.message}", code=prob.code, **_loc(doc, r.line))
@@ -112,8 +119,9 @@ def validate_case(doc: InDocument, geo: CompiledGeometry | None = None,
         iso = distinct_isotopes(rows)
         if hadrons is not False and len(iso) > MNIS:
             add = d.error if hadrons else d.warning
-            add(f"Entre todos los materiales hay {len(iso)} isótopos distintos con datos ENDF y penhan admite "
-                f"{MNIS} (MNIS).", code=40029, fortran_reason="Too many isotopes.", **_loc(doc, doc.first("MFNAME")))
+            add(f"All the materials together have {len(iso)} different isotopes with ENDF data and penhan allows at "
+                f"most {MNIS} (MNIS).", code=40029, fortran_reason="Too many isotopes.",
+                **_loc(doc, doc.first("MFNAME")))
     # Resto de secciones: parámetros, cuerpos, campos, reducción de varianza, detectores, dosis y trabajo.
     from .simcheck import check_sections
 
@@ -132,7 +140,7 @@ def _source_bodies(doc: InDocument, geo: CompiledGeometry, d: DiagnosticList) ->
         kb = ref.resolve(geo)
         what = f"'{ref.label}'" if ref.label is not None else str(ref.kb)
         if kb is None or kb < 1 or kb > NB:
-            why = blank_ref_why(ref.label, ref.kb) or "no hay ningún cuerpo con esa etiqueta en la geometría"
+            why = blank_ref_why(ref.label, ref.kb) or "there is no body with that label in the geometry"
             d.error(f"SBODY {what}: {why}.", code=3050, fortran_reason="SBODY: Incorrect body label.",
                     **_loc(doc, ref.line))
             return False
@@ -141,7 +149,7 @@ def _source_bodies(doc: InDocument, geo: CompiledGeometry, d: DiagnosticList) ->
             (d.warning if warn else d.info)(msg, **_loc(doc, ref.line))
         kmax = max(kmax, kb)
     if kmax > geo.nbodys:
-        d.error(f"SBODY: el cuerpo {kmax} no existe (la geometría tiene {geo.nbodys}).", code=3051,
+        d.error(f"SBODY: body {kmax} does not exist (the geometry has {plural(geo.nbodys, 'body')}).", code=3051,
                 fortran_reason="Some source bodies are undefined.", **_loc(doc, bodies[0].line))
         return False
     return True
@@ -187,9 +195,9 @@ def _source_box_hits(doc: InDocument, geo: CompiledGeometry, d: DiagnosticList) 
         return
     where = _loc(doc, doc.first("SBOX") or doc.first("SBODY"))
     if f == 0.0:
-        d.error("Ningún punto de la caja de la fuente (SPOSIT y SBOX) cae en los cuerpos activos (SBODY): penhmain "
-                "repetiría el sorteo de la posición inicial sin fin (y escribiría un aviso en cada intento). Mueva la "
-                "caja sobre esos cuerpos o elija otros.", **where)
+        d.error("No point of the source box (SPOSIT and SBOX) falls in the active bodies (SBODY): penhmain would "
+                "sample the initial position over and over without end (and write a warning at each attempt). Move the "
+                "box over those bodies or choose other bodies.", **where)
         return
     v = sc.value(doc, "NSIMSH")
     showers = float(v[0]) if v and float(v[0]) >= 1.0 else 2.0e9
@@ -199,14 +207,13 @@ def _source_box_hits(doc: InDocument, geo: CompiledGeometry, d: DiagnosticList) 
     per_shower = (1.0 - f) ** limit / f  # intentos de más (cada uno, una línea de aviso) por lluvia
     if per_shower * showers > SOURCE_LOG_LINES:
         lines = per_shower * showers
-        d.warning(f"Solo un {100 * f:.2g} % de la caja de la fuente (SPOSIT y SBOX) está en los cuerpos activos "
-                  f"(SBODY): a partir del intento {limit} de cada {'desintegración' if radio else 'partícula'} "
-                  "penhmain escribe el aviso «the sampling of "
-                  f"initial positions may be very inefficient», unas {lines:.2g} líneas"
-                  + (" (penhmain.dat crecería sin medida)" if not math.isfinite(lines) or lines > 1e7 else "")
-                  + ". Ajuste la caja a esos cuerpos (panel Fuente: «Ajustar la caja a los cuerpos activos»). Si ya "
-                  "está justo alrededor, es por su forma (una capa fina, como la piel, ocupa poco de su caja): la "
-                  "simulación es correcta, pero penhmain escribirá esos avisos.", **where)
+        d.warning(f"Only {100 * f:.2g}% of the source box (SPOSIT and SBOX) is in the active bodies (SBODY): from "
+                  f"attempt {limit} of each {'decay' if radio else 'primary particle'} on, penhmain writes the warning "
+                  f"“the sampling of initial positions may be very inefficient”, about {lines:.2g} lines"
+                  + (" (penhmain.dat would grow without limit)" if not math.isfinite(lines) or lines > 1e7 else "")
+                  + ". Fit the box to those bodies (Source panel: “Fit the box to the active bodies”). If it already "
+                  "fits tightly around them, it is because of their shape (a thin layer, like the skin, fills little "
+                  "of its box): the simulation is correct, but penhmain will write those warnings.", **where)
 
 
 def _geometry_file(doc: InDocument, folder: Path | None, d: DiagnosticList) -> None:
@@ -222,23 +229,23 @@ def _geometry_file(doc: InDocument, folder: Path | None, d: DiagnosticList) -> N
     if name.strip() and name[:1].isspace():
         return  # empieza por un blanco: lo dice ``_file_names`` (penhmain no lo encontraría)
     if not name.strip():
-        what = ("La línea GEOMFN tiene el nombre del fichero de geometría en blanco" if line is not None else
-                "Falta la línea GEOMFN (el fichero de geometría) tras los materiales")
-        d.error(f"{what}: penhmain no puede abrir la geometría.", code=3036, fortran_reason=reason,
+        what = ("The GEOMFN line has a blank geometry file name" if line is not None else
+                "The GEOMFN line (the geometry file) is missing after the materials")
+        d.error(f"{what}: penhmain cannot open the geometry file.", code=3036, fortran_reason=reason,
                 **_loc(doc, line if line is not None else (doc.lines[-1] if doc.lines else None)))
         return
     if folder is None:
         return
     path = folder / name
     if path.is_dir():
-        d.error(f"GEOMFN '{name}' es una carpeta, no el fichero de geometría: penhmain no puede abrirlo.", code=3036,
+        d.error(f"GEOMFN '{name}' is a folder, not the geometry file: penhmain cannot open it.", code=3036,
                 fortran_reason=reason, **_loc(doc, line))
     elif not path.parent.is_dir():
-        d.error(f"No existe la carpeta del fichero de geometría '{name}': penhmain no puede abrirlo.", code=3036,
+        d.error(f"The folder of the geometry file '{name}' does not exist: penhmain cannot open it.", code=3036,
                 fortran_reason=reason, **_loc(doc, line))
     elif not path.is_file():
-        d.error(f"No existe el fichero de geometría '{name}' en la carpeta del .in: penhmain crearía un fichero vacío "
-                "con ese nombre y se detendría con un error de lectura (End of file).", **_loc(doc, line))
+        d.error(f"The geometry file '{name}' does not exist in the folder of the .in: penhmain would create an empty "
+                "file with that name and stop with a read error (End of file).", **_loc(doc, line))
 
 
 def _file_names(doc: InDocument, d: DiagnosticList) -> None:
@@ -269,8 +276,8 @@ def _file_names(doc: InDocument, d: DiagnosticList) -> None:
             continue
         text = prob[:1].upper() + prob[1:] + "."
         if kw == "RESUME":  # penhmain no se para: empieza desde cero y sobrescribe los resultados anteriores
-            d.warning(text[:-1] + " (penhmain no seguiría la simulación guardada: empezaría desde cero y "
-                      "sobrescribiría los resultados anteriores).", **_loc(doc, line))
+            d.warning(text[:-1] + " (penhmain would not continue the saved simulation: it would start from scratch and "
+                      "overwrite the previous results).", **_loc(doc, line))
         else:
             d.error(text, **_loc(doc, line))
     nuc = doc.first("SRNUCL")
@@ -279,19 +286,19 @@ def _file_names(doc: InDocument, d: DiagnosticList) -> None:
     for kw, raw, line in names:
         name = raw.strip()
         if not name.isascii():
-            d.warning(f"«{name}» ({kw}) tiene tildes o eñes: el .in se guarda en Latin-1 y un penhmain de Linux o de "
-                      "macOS (también con WSL, en Windows) buscaría otro nombre y no encontraría el fichero, cuyo "
-                      "nombre va en UTF-8 en el disco (uno de Windows sí lo encuentra). Mejor un nombre sin tildes ni "
-                      "eñes.", **_loc(doc, line))
+            d.warning(f"“{name}” ({kw}) has non-ASCII characters (accents, ñ…): the .in is saved in Latin-1 and a "
+                      "penhmain on Linux or macOS (also with WSL, on Windows) would look for another name and not find "
+                      "the file, whose name is stored in UTF-8 on the disk (a penhmain on Windows does find it). Use a "
+                      "name with ASCII characters only.", **_loc(doc, line))
 
 
 def _check_energy_and_angles(doc: InDocument, d: DiagnosticList) -> None:
     src = doc.model.source
     if src.spectrum and len(src.spectrum) < 2:
-        d.error("El espectro necesita al menos dos líneas SPECTR (la última con P<0).", code=3040,
+        d.error("The spectrum needs at least two SPECTR lines (the last one with P<0).", code=3040,
                 fortran_reason="The source energy spectrum is not defined.", **_loc(doc, doc.first("SPECTR")))
     if src.lines and len(src.lines) < 2:
-        d.error("El espectro de líneas necesita al menos dos líneas SLINES.", code=3041,
+        d.error("A spectrum of discrete lines needs at least two SLINES lines.", code=3041,
                 fortran_reason="The source energy spectrum is not defined.", **_loc(doc, doc.first("SLINES")))
     if len(src.spectrum) >= 2 or len(src.lines) >= 2:
         from .sections import analyze_spectrum
@@ -301,7 +308,7 @@ def _check_energy_and_angles(doc: InDocument, d: DiagnosticList) -> None:
         lines = doc.find(kw)
         for prob in info.problems:
             target = lines[0]
-            if "misma energía" in prob:  # la segunda línea con esa energía
+            if "same energy" in prob or "misma energía" in prob:  # the second line with that energy
                 seen: set[float] = set()
                 for ln in lines:
                     e = float(ln.values[0]) if ln.values else None
@@ -314,62 +321,101 @@ def _check_energy_and_angles(doc: InDocument, d: DiagnosticList) -> None:
     if se is not None and se.values and not src.spectrum and not src.lines:
         v = float(se.values[0])
         if v < 50.0:  # penhmain.f: IF(SE0.LT.50.0D0) SE0=1.0D9, sin decir nada
-            d.warning(f"SENERG = {v:g} eV: con menos de 50 eV penhmain simula partículas de 1 GeV. Las energías "
-                      "del .in van en eV (15 MeV se escribe 15e6; en el panel Fuente, «15 MeV»).", **_loc(doc, se))
+            d.warning(f"SENERG = {v:g} eV: below 50 eV penhmain simulates particles of 1 GeV. Energies in the .in are "
+                      "in eV (15 MeV is written 15e6; in the Source panel, “15 MeV”).", **_loc(doc, se))
     emax = source_energy_max(doc)
     if emax is not None:
         eline = doc.first("SENERG") or doc.first("SPECTR") or doc.first("SLINES")
         if 0 < src.kparp < 4 and emax < 50.0:
-            d.error("La energía de la fuente es menor que 50 eV.", code=3042,
+            d.error("The source energy is less than 50 eV.", code=3042,
                     fortran_reason="The energy EPMAX is too small.", **_loc(doc, eline))
         if src.kparp > 3 and emax < 1.0e5:
-            d.error("Para protones y alfas la energía debe ser al menos 100 keV.", code=3043,
+            d.error("For protons and alphas the energy must be at least 100 keV.", code=3043,
                     fortran_reason="The energy EHMAX is too small.", **_loc(doc, eline))
     kind, ang = src.angular()
     if kind == "cone" and src.cone is not None:
         th, ph, al = src.cone
         ln = doc.first("SCONE")
         if th < -1e-9 or th - 180.0 > 1e-9:
-            d.error("SCONE: θ debe estar entre 0 y 180°.", code=3044,
+            d.error("SCONE: θ must be between 0 and 180°.", code=3044,
                     fortran_reason="THETA must be between 0 and 180 deg", **_loc(doc, ln))
         elif ph < -1e-9 or ph - 360.0 > 1e-9:
-            d.error("SCONE: φ debe estar entre 0 y 360°.", code=3045,
+            d.error("SCONE: φ must be between 0 and 360°.", code=3045,
                     fortran_reason="PHI must be between 0 and 360 deg", **_loc(doc, ln))
         elif al < -1e-9 or al - 180.0 > 1e-9:
-            d.error("SCONE: α debe estar entre 0 y 180°.", code=3046,
+            d.error("SCONE: α must be between 0 and 180°.", code=3046,
                     fortran_reason="ALPHA must be between 0 and 180 deg", **_loc(doc, ln))
     elif kind == "rect":
         thl, thu, phl, phu = ang
         ln = doc.first("SRECTA")
         if min(thl, thu) < -1e-9 or max(thl, thu) - 180.0 > 1e-9:
-            d.error("SRECTA: θ debe estar entre 0 y 180°.", code=3047,
+            d.error("SRECTA: θ must be between 0 and 180°.", code=3047,
                     fortran_reason="THETA must be between 0 and 180 deg", **_loc(doc, ln))
         elif min(phl, phu) < -1e-9 or max(phl, phu) - 360.0 > 1e-9:
-            d.error("SRECTA: φ debe estar entre 0 y 360°.", code=3048,
+            d.error("SRECTA: φ must be between 0 and 360°.", code=3048,
                     fortran_reason="PHI must be between 0 and 360 deg", **_loc(doc, ln))
     if src.cone is not None and src.rect is not None:
-        d.warning("Hay SCONE y SRECTA: penhmain usa SCONE e ignora SRECTA.", **_loc(doc, doc.first("SRECTA")))
+        d.warning("There are SCONE and SRECTA lines: penhmain uses SCONE and ignores SRECTA.",
+                  **_loc(doc, doc.first("SRECTA")))
 
 
-def _check_nuclide(doc: InDocument, folder: Path, d: DiagnosticList) -> None:
+def _check_nuclide(doc: InDocument, folder: Path, d: DiagnosticList, database: Path | None = None) -> None:
     """Fuente radiactiva: PENNUC0 lee el .nuc (con sus límites) y los ficheros de relajación atómica de la carpeta
-    en la que se ejecuta penhmain; si algo falla, SOURCE0 se detiene (IRETRN 3120)."""
+    en la que se ejecuta penhmain; si algo falla, SOURCE0 se detiene (IRETRN 3120).
+
+    Con ``database`` (la base de datos de penhan), el .nuc que no está en la carpeta pero sí en su ``nucleide-files``
+    no es un error (0.22.0): «Run penhmain…» y «Prepare simulation folder…» lo copian, como los ENDF (hasta 0.21.0
+    era un error que no dejaba ejecutar sin marcar «aunque ARGUS vea errores»). Se comprueba el de la base de datos.
+    """
     from .simcheck import read_nuclide
 
     src = doc.model.source
     where = _loc(doc, doc.first("SRNUCL"))
     reason = "SOURCE0: PENNUC initialisation failed."
     path = folder / src.nuclide
+    copies = "“Run penhmain…” and File → “Prepare simulation folder…” copy"
     if not path.is_file():
-        d.error(f"No se encuentra el fichero del nucleido '{src.nuclide}' en la carpeta: penhmain no puede "
-                "inicializar la fuente radiactiva.", code=3120, fortran_reason=reason, **where)
-        return
+        stock = _database_file(database, "nucleide-files", src.nuclide)
+        if stock is None:
+            hint = (" Choose one of the nuclide files of the penhan database in the Source section, or copy the file "
+                    "to the folder." if database is not None else
+                    " Copy it there, or set the penhan folder (Options → “penhan programs…”): ARGUS then copies it "
+                    "from its database.")
+            d.error(f"The nucleide data file '{src.nuclide}' is not in the folder: penhmain cannot initialize the "
+                    "radioactive source." + hint, code=3120, fortran_reason=reason, **where)
+            return
+        d.info(f"The nucleide data file '{src.nuclide}' is not in the folder yet: it is in the penhan database, and "
+               f"{copies} it.", **where)
+        path = stock
     _emax, why = read_nuclide(path)
     if why:
-        d.error(f"El fichero del nucleido '{src.nuclide}' {why}: penhmain no puede inicializar la fuente "
-                "radiactiva.", code=3120, fortran_reason=reason, **where)
+        d.error(f"The nucleide data file '{src.nuclide}' {why}: penhmain cannot initialize the radioactive source.",
+                code=3120, fortran_reason=reason, **where)
     missing = [f for f in ("pdatconf.p14", "pdrelax.p11") if not (folder / f).is_file()]
     if missing:
-        d.warning("La fuente radiactiva necesita " + " y ".join(missing) + " en la carpeta en la que se ejecute "
-                  "penhmain (sin ellos se detiene al empezar, IRETRN 3120). Están en penhan/database/pdfiles; "
-                  "«Preparar la carpeta de simulación» los copia.", **where)
+        text = ("The radioactive source needs " + " and ".join(missing) + " in the folder where penhmain runs "
+                "(without them it stops at the start, IRETRN 3120). They are in penhan/database/pdfiles; "
+                f"{copies} them.")
+        if all(_database_file(database, "pdfiles", f) is not None for f in missing):
+            d.info(text, **where)  # (ARGUS has them at hand: they are copied when it runs)
+        else:
+            d.warning(text, **where)
+
+
+def _database_file(database: Path | None, sub: str, name: str) -> Path | None:
+    """``name`` en la subcarpeta ``sub`` de la base de datos de penhan (sin distinguir mayúsculas, como lo encuentra
+    quien lo copia en Windows), o None."""
+    if database is None or not name or not name.strip():
+        return None
+    folder = Path(database) / sub
+    p = folder / name.strip()
+    try:
+        if p.is_file():
+            return p
+        low = name.strip().casefold()
+        for q in folder.iterdir():
+            if q.name.casefold() == low and q.is_file():
+                return q
+    except OSError:
+        return None
+    return None

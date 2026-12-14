@@ -41,8 +41,8 @@ from .inputfile import BLANK_KW, InDocument, InLine
 from .keywords import SPEC
 
 MFNAME_COMMENT = SPEC["MFNAME"].comment  # «[Material file, up to 20 chars]»
-MATERIALS_TXT = "materiales.txt"
-TXT_MARK = "ARGUS · materiales"
+MATERIALS_TXT = "materials.txt"  # «materiales.txt» before 0.18.0
+TXT_MARK = "ARGUS · materials"
 MAXMAT = 10  # PENELOPE_mod (penhmain 2025)
 MNIS = 30  # isótopos con datos ENDF, entre todos los materiales (penhan.f)
 _ENDF_HEADER = re.compile(r"ENDF filenames and abundances of isotopes,\s*NISOT\s*=\s*(-?\d+)")
@@ -50,6 +50,9 @@ _NALPHA = re.compile(r"^\s*(-?\d+)\s*=\s*NALPHA")
 _VALID_NAME = re.compile(r"^[A-Za-z0-9._+\-()\[\]#@~]+$")
 _HEADER_NAME = re.compile(r"^\s*Material:\s*(.*?)\s*(?:\((\d+)\))?\s*$")
 _HEADER_DENSITY = re.compile(r"Mass density\s*=\s*([-+0-9.EeDd]+)")
+# La primera línea de un .mat que lee PEMATR (penelope.f): con la de otra versión (un .mat de PENELOPE 2008 o 2014) se
+# para con «Corrupt material data file» (IRETRN 1009). Lee 55 caracteres (A55) y los compara tal cual (0.22.3).
+PENELOPE_MAT_LINE = " PENELOPE (v. 2018)  Material data file ..............."
 
 
 # ---------------------------------------------------------------------------
@@ -74,13 +77,13 @@ def description_comment(description: str) -> str:
 def mat_filename_problem(name: str) -> str | None:
     """Motivo por el que penhmain no podría usar este nombre de fichero (None si vale)."""
     if not name:
-        return "El nombre del fichero está vacío."
+        return "The file name is empty."
     if len(name) > 20:
-        return f"«{name}» tiene {len(name)} caracteres; penhmain solo lee 20 (columnas 8-27)."
+        return f"“{name}” has {len(name)} characters; penhmain reads only 20 (columns 8-27)."
     if "/" in name or "\\" in name:
-        return f"«{name}» está en otra carpeta: ARGUS solo escribe y genera los .mat de la carpeta del .in."
+        return f"“{name}” is in another folder; ARGUS writes and generates .mat files only in the folder of the .in."
     if not _VALID_NAME.match(name):
-        return f"«{name}» tiene espacios u otros caracteres que no conviene usar en un nombre de fichero."
+        return f"“{name}” has spaces or other characters that should not be used in a file name."
     return None
 
 
@@ -112,7 +115,7 @@ def set_material(doc: InDocument, number: int, fname: str | None = None, descrip
     tiene y ningún otro material usa el fichero de antes) pasa al nuevo.
     """
     if number < 1:
-        raise ValueError("El número de material empieza en 1")
+        raise ValueError("Material numbers start at 1")
     mf = doc.find("MFNAME")
     if number > len(mf):
         _append_materials(doc, number)
@@ -136,7 +139,7 @@ def add_material(doc: InDocument, fname: str, description: str = "") -> int:
     """Declara un material más (línea MFNAME y sus parámetros de simulación): devuelve su número."""
     n = len(doc.find("MFNAME")) + 1
     if n > MAXMAT:
-        raise ValueError(f"penhmain admite como máximo {MAXMAT} materiales.")
+        raise ValueError(f"penhmain accepts at most {MAXMAT} materials.")
     set_material(doc, n, fname=fname, description=description)
     return n
 
@@ -146,7 +149,7 @@ def remove_last_material(doc: InDocument) -> int:
     otro material usa su fichero): devuelve su número."""
     groups = _material_groups(doc)
     if len(groups) < 2:
-        raise ValueError("penhmain necesita al menos un material (una línea MFNAME).")
+        raise ValueError("penhmain needs at least one material (one MFNAME line).")
     drop = set(groups[-1])
     fname = doc.lines[groups[-1][0]].text.strip()
     others = {doc.lines[g[0]].text.strip() for g in groups[:-1]}
@@ -242,7 +245,7 @@ def set_recipe(doc: InDocument, number: int, comp: Composition | None) -> None:
     diga su nombre). Va en comentarios justo detrás de su línea MFNAME. ``ValueError`` si no vale."""
     mf = doc.find("MFNAME")
     if not 1 <= number <= len(mf):
-        raise ValueError(f"No hay material {number} en el .in.")
+        raise ValueError(f"There is no material {number} in the .in.")
     line = mf[number - 1]
     fname = line.text.strip()
     if comp is not None:
@@ -307,6 +310,7 @@ class MatHeader:
     penelope_id: int | None
     density: float | None
     version: str
+    current: bool = True  # False: de una versión de PENELOPE anterior a 2018, que penhmain no lee (0.22.3)
 
 
 def read_mat_header(path: str | Path) -> MatHeader | None:
@@ -329,7 +333,11 @@ def read_mat_header(path: str | Path) -> MatHeader | None:
             dens = float(d.group(1).replace("D", "E").replace("d", "e"))
         except ValueError:
             dens = None
-    return MatHeader(m.group(1).strip(), int(m.group(2)) if m.group(2) else None, dens, version)
+    # Solo se da por antiguo el de un año anterior a 2018 (2001-2014: los de hace años que el usuario enlaza); uno que
+    # no dice el año o dice otro posterior no se marca (penhmat escribe la línea exacta).
+    year = re.search(r"\(v\.\s*(\d{4})\)", first[0])
+    current = year is None or int(year.group(1)) >= 2018
+    return MatHeader(m.group(1).strip(), int(m.group(2)) if m.group(2) else None, dens, version, current)
 
 
 @dataclass
@@ -573,12 +581,12 @@ def no_endf_reason(doc: InDocument | None) -> str:
     """Por qué penhmain no leerá los ficheros ENDF (con :func:`hadron_data_needed` False), para los textos."""
     src = doc.model.source if doc is not None else None
     if src is not None and src.psf:
-        return ("Con una fuente de espacio de fases penhmain no inicializa los datos de hadrones (PENHAN): no lee los "
-                "ficheros ENDF")
+        return ("With input phase-space files (IPSFN) penhmain does not initialize the heavy-particle data (PENHAN): "
+                "it does not read the ENDF files")
     if src is not None and src.kparp == 0:
-        return ("El nucleido de la fuente no emite alfas de más de 100 keV: penhmain no inicializa los datos de "
-                "hadrones ni lee los ficheros ENDF")
-    return "Con electrones, fotones o positrones penhmain no lee los ficheros ENDF"
+        return ("The radionuclide of the source emits no alphas above 100 keV: penhmain does not initialize the "
+                "heavy-particle data or read the ENDF files")
+    return "With electrons, photons or positrons penhmain does not read the ENDF files"
 
 
 def nuclide_heavy(doc: InDocument, database: str | os.PathLike | None = None,
@@ -667,8 +675,8 @@ def materials_table(doc: InDocument | None, geo=None, folder: str | Path | None 
             if rec is not None:
                 r.recipe, r.recipe_error = rec.composition, rec.error
                 if rec.error:
-                    r.problems.append(MatProblem(f"su composición en el .in («[ARGUS {rec.fname}: …]») no se entiende: "
-                                                 f"{rec.error}.", None, False))
+                    r.problems.append(MatProblem(f"its composition in the .in (“[ARGUS {rec.fname}: …]”) "
+                                                 f"cannot be read: {rec.error}.", None, False))
             if folder is not None and r.fname:
                 p = folder / r.fname
                 r.exists = p.is_file()
@@ -721,8 +729,9 @@ def _is_ct_tissue(r: MaterialRow, t, reused: bool) -> bool:
     los materiales reutilizados).
     """
     if reused:
-        written = description_comment(f"{t.name} (TAC)")[1:-1]  # como lo escribe ARGUS en la línea MFNAME
-        return (r.description.strip().casefold() == written.casefold()
+        # As ARGUS writes it in the MFNAME line: "<tissue> (CT)", or "<tissue> (TAC)" before 0.18.0.
+        written = {description_comment(f"{t.name} ({tag})")[1:-1].casefold() for tag in ("CT", "TAC")}
+        return (r.description.strip().casefold() in written
                 and r.fname.strip().casefold() == t.mat_file.strip().casefold())
     return listed_number(r.description) is None
 
@@ -767,40 +776,42 @@ def _check_listed(r: MaterialRow) -> None:
     n = listed_number(r.description)
     if n is None or r.header is None or r.header.penelope_id == n:
         return
-    what = f"el n.º {r.header.penelope_id} ({r.header.name})" if r.header.penelope_id else \
-        f"otro material ({r.header.name}, de composición propia)"
+    what = f"No. {r.header.penelope_id} ({r.header.name})" if r.header.penelope_id else \
+        f"another material ({r.header.name}, with a custom composition)"
     r.stale, r.stale_kind = True, "lista"
-    r.problems.append(MatProblem(f"es {what} y el .in dice el n.º {n} de la lista de PENELOPE: penhmain usaría ese. "
-                                 "Para generar el que dice el .in, cambie en la tabla el nombre del fichero (ARGUS no "
-                                 "sustituye ficheros) y use «Generar .mat y ENDF…».", None, False))
+    r.problems.append(MatProblem(f"it is {what}, and the .in says No. {n} of the PENELOPE list: penhmain would use "
+                                 "this file. To generate the material of the .in, change the file name in the table "
+                                 "(ARGUS does not replace files) and use “Generate .mat and ENDF…”.", None, False))
 
 
 def _header_text(r: MaterialRow) -> str:
     h = r.header
     if h is None:
-        return "otro material"
-    return f"el n.º {h.penelope_id} ({h.name})" if h.penelope_id else f"otro material ({h.name})"
+        return "another material"
+    return f"No. {h.penelope_id} ({h.name})" if h.penelope_id else f"another material ({h.name})"
 
 
 def stale_state(r: MaterialRow) -> str:
     """El estado de un .mat que ya estaba y no es el que dice el .in (para materiales.txt)."""
     if r.stale_kind == "lista":
-        return f"existe, pero es {_header_text(r)}: hay que generarlo con otro nombre"
+        return f"exists, but it is {_header_text(r)}: generate it with another name"
     if r.stale_kind == "receta" or (not r.stale_kind and r.recipe is not None):
-        return "existe, pero no tiene la composición del .in: hay que generarlo de nuevo"
-    return "existe, pero es de otra importación del TAC: hay que generarlo de nuevo"
+        return "exists, but without the composition of the .in: generate it again"
+    return "exists, but from another import of the CT: generate it again"
 
 
 def stale_reason(r: MaterialRow) -> str:
     """Por qué ARGUS no genera un .mat que ya estaba y no es el que dice el .in («Generar .mat y ENDF…»)."""
     if r.stale_kind == "lista":
-        return (f"ya hay un fichero con ese nombre y es {_header_text(r)}, no el material del .in: ARGUS no lo "
-                "sustituye; cambie en la tabla el nombre del fichero (o borre el que hay) y vuelva a generarlo")
+        return (f"there is already a file with that name and it is {_header_text(r)}, not the material of the .in; "
+                "ARGUS does not replace it: change the file name in the table (or delete the existing file) and "
+                "generate it again")
     if r.stale_kind == "receta" or (not r.stale_kind and r.recipe is not None):
-        return ("ya hay un fichero con ese nombre y no tiene la composición del .in: ARGUS no lo sustituye; cambie en "
-                "la tabla el nombre del fichero (o borre el que hay) y vuelva a generarlo")
-    return ("ya hay un fichero con ese nombre, de otra importación del TAC (otra densidad): ARGUS no lo sustituye; "
-            "bórrelo o cámbielo de nombre y vuelva a generarlo")
+        return ("there is already a file with that name and it does not have the composition of the .in; ARGUS "
+                "does not replace it: change the file name in the table (or delete the existing file) and generate "
+                "it again")
+    return ("there is already a file with that name, from another import of the CT (another density); ARGUS does not "
+            "replace it: delete or rename it and generate it again")
 
 
 def _match_recipe(found: dict[str, Recipe], fname: str) -> Recipe | None:
@@ -819,9 +830,10 @@ def _check_recipe(r: MaterialRow, path: Path) -> None:
     diffs = r.recipe.differences(mc)
     if diffs:
         r.stale, r.stale_kind = True, "receta"
-        r.problems.append(MatProblem(f"no tiene la composición que dice el .in ({', '.join(diffs)}): penhmain usaría "
-                                     "ese. Para generarlo de nuevo, cambie en la tabla el nombre del fichero (o borre "
-                                     "el que hay: ARGUS no sustituye ficheros) y use «Generar .mat y ENDF…».",
+        r.problems.append(MatProblem(f"it does not have the composition given in the .in ({', '.join(diffs)}): "
+                                     "penhmain would use this file. To generate it again, change the file name in the "
+                                     "table (or delete the existing file: ARGUS does not replace files) and use "
+                                     "“Generate .mat and ENDF…”.",
                                      None, False))
 
 
@@ -835,9 +847,9 @@ def _check_ct_density(r: MaterialRow, t) -> None:
     want = float(f"{(t.voxel_density or t.density):.6g}")
     if want > 0 and abs(r.header.density - want) > 1e-4 * want:
         r.stale, r.stale_kind = True, "tac"
-        r.problems.append(MatProblem(f"su densidad ({r.header.density:.6g} g/cm³) no es la de este TAC "
-                                     f"({want:.6g} g/cm³): parece de otra importación; genérelo de nuevo con "
-                                     "penhmat (los pasos están en materiales.txt).", None, False))
+        r.problems.append(MatProblem(f"its density ({r.header.density:.6g} g/cm³) is not that of this CT "
+                                     f"({want:.6g} g/cm³): it seems to come from another import; generate it "
+                                     "again with penhmat (the steps are in materials.txt).", None, False))
 
 
 def _ct_card(geo) -> dict | None:
@@ -861,37 +873,45 @@ def ct_tissues(geo) -> dict:
 def _check_mat(r: MaterialRow, path: Path, folder: Path, hadrons: bool | None = True) -> None:
     """Lo que haría fallar a penhmain al leer este .mat (PEINIT y, con hadrones, PHINIT)."""
     if r.header is None:
-        r.problems.append(MatProblem("no es un fichero de material de PENELOPE (falta la cabecera «Material data "
-                                     "file»)."))
+        r.problems.append(MatProblem("it is not a PENELOPE material data file (the “Material data file” header is "
+                                     "missing)."))
+        return
+    if not r.header.current:
+        # 0.22.3: un .mat de otra versión de PENELOPE (uno de hace años que el usuario enlaza) se daba por bueno.
+        version = r.header.version or "another version of PENELOPE"
+        r.problems.append(MatProblem(f"it is a material data file of {version} and penhmain reads only those of "
+                                     "PENELOPE 2018 (“Corrupt material data file”): generate it again with penhmat "
+                                     "(with another file name: ARGUS does not replace files).", 1009))
         return
     nuc = read_mat_nuclear(path)
     r.nuclear = nuc
     if hadrons is False:
         return  # electrones, fotones o positrones, o espacio de fases: penhmain no lee los datos de hadrones
     error = hadrons is True
-    note = "" if error else " (solo importa si el nucleido emite partículas pesadas de más de 100 keV)"
+    note = "" if error else " (this matters only if the radionuclide emits heavy particles above 100 keV)"
     if nuc is None or nuc.nisot is None:
-        r.problems.append(MatProblem("no tiene datos de hadrones ni la lista final de ficheros ENDF: está "
-                                     "incompleto o no se generó con penhmat" + note + ".", None, error))
+        r.problems.append(MatProblem("it has no heavy-particle data and no final list of ENDF files: it is "
+                                     "incomplete or was not generated with penhmat" + note + ".", None, error))
         return
     if not nuc.uses_endf:
         return  # reacciones nucleares absorbentes (NISOT < 0) o sin ellas (0): no hacen falta ficheros ENDF
     if not nuc.complete:
-        r.problems.append(MatProblem(f"la lista de ficheros ENDF está incompleta ({len(nuc.isotopes)} de "
-                                     f"{abs(nuc.nisot)} isótopos): el fichero está truncado" + note + ".",
+        r.problems.append(MatProblem(f"the list of ENDF files is incomplete ({len(nuc.isotopes)} of "
+                                     f"{abs(nuc.nisot)} isotopes): the file is truncated" + note + ".",
                                      None, error))
     if abs(nuc.nisot) > MNIS:
-        r.problems.append(MatProblem(f"tiene {abs(nuc.nisot)} isótopos con datos ENDF y penhan admite {MNIS} "
-                                     "(MNIS): penhmain falla al leerlo; hay que quitar de la lista final los de "
-                                     "menor abundancia" + note + ".", None, error))
+        r.problems.append(MatProblem(f"it has {abs(nuc.nisot)} isotopes with ENDF data and penhan accepts {MNIS} "
+                                     "(MNIS): penhmain fails when reading it; remove the least abundant ones from "
+                                     "the final list" + note + ".", None, error))
     r.missing_endf = [f for f, _, _ in nuc.isotopes if not (folder / f).is_file()]
     if r.missing_endf:
         n = len(r.missing_endf)
-        r.problems.append(MatProblem(f"{'falta' if n == 1 else 'faltan'} en la carpeta {plural(n, 'fichero')} ENDF "
-                                     "que cita: "
+        r.problems.append(MatProblem(f"{plural(n, 'ENDF file')} that it lists {'is' if n == 1 else 'are'} "
+                                     "missing from the folder: "
                                      f"{', '.join(r.missing_endf[:6])}" + (" …" if n > 6 else "")
-                                     + " (el botón «Generar .mat y ENDF…» del panel Materiales los copia de la "
-                                     "carpeta de los ENDF: Opciones → Programas de penhan)" + note + ".", 40028,
+                                     + " (the “Generate .mat and ENDF…” button of the Materials panel copies them "
+                                     "from the ENDF folder: Options → “penhan programs (penhmat and "
+                                     "penhmain)…”)" + note + ".", 40028,
                                      error))
 
 
@@ -910,23 +930,23 @@ def _bodies_text(geo, kbs: list[int], limit: int = 6) -> str:
     names = []
     for kb in kbs[:limit]:
         lab = geo.balias(kb).strip()
-        names.append(f"«{lab}»" if lab else f"n.º {kb}")
-    more = f" y {len(kbs) - limit} más" if len(kbs) > limit else ""
+        names.append(f"“{lab}”" if lab else f"body {kb}")
+    more = f" and {len(kbs) - limit} more" if len(kbs) > limit else ""
     return ", ".join(names) + more
 
 
 def _cttrack_paragraph(geo, cttrack_fixed: bool) -> str:
     """Lo que hay que saber de la densidad de los .mat del TAC (penhmain 2025, CTTRACK)."""
     if cttrack_fixed:
-        return ("La densidad de cada .mat es la media de sus vóxeles; con CTTRACK corregido en penhmain no cambia los "
-                "alcances.")
+        return ("The density of each .mat is the mean of its voxels; with CTTRACK fixed in penhmain, the ranges do "
+                "not change.")
     from .simcheck import cttrack_state_text
 
     ok, text = cttrack_state_text(geo)
-    head = ("La densidad de cada .mat es la media de sus vóxeles: penhmain (2025) resta la pérdida continua de "
-            "energía de las partículas cargadas dentro del CT con la densidad del .mat y no con la de cada vóxel "
-            "(CTTRACK; ADR-010 y ADR-011 de ARGUS).")
-    return head + text + (" La corrección completa hay que hacerla en penhmain." if ok else " O corrija penhmain.")
+    head = ("The density of each .mat is the mean of its voxels: penhmain (2025) subtracts the continuous energy "
+            "loss of charged particles inside the CT with the density of the .mat, not with that of each voxel "
+            "(CTTRACK; ARGUS ADR-010 and ADR-011).")
+    return head + text + (" The complete correction has to be made in penhmain." if ok else " Or fix penhmain.")
 
 
 def _paragraph(text: str, width: int = 95, indent: str = "") -> list[str]:
@@ -947,62 +967,62 @@ def materials_txt(rows: list[MaterialRow], in_name: str, geo=None, geo_name: str
     ``mlist``: la lista de materiales de PENELOPE (para dar el número de los que tienen su nombre).
     """
     now = now or _dt.datetime.now()
-    out = [f"{TXT_MARK} de {in_name}  (ARGUS {__version__}, {now:%Y-%m-%d %H:%M})"]
+    out = [f"{TXT_MARK} for {in_name}  (ARGUS {__version__}, {now:%Y-%m-%d %H:%M})"]
     if geo_name:
-        out.append(f"Geometría: {geo_name}")
+        out.append(f"Geometry: {geo_name}")
     out += [
         "",
-        "penhmain lee el material N de la geometría (MATERIAL(N) en el .geo) del fichero de la",
-        "N-ésima línea MFNAME del .in, en la carpeta donde se ejecuta.",
+        "penhmain reads material M of the geometry (MATERIAL(M) in the .geo) from the file named in the",
+        "M-th MFNAME line of the .in, in the folder where it runs.",
         "",
-        "Cómo generar un .mat que falta: ejecutar penhmat en penhan/database (lee ./pdfiles,",
-        "./pdhan y ./ENDF_data), con la opción 2 y el número del material en la lista de PENELOPE",
-        "(el número entre paréntesis; database/material-list.txt) o con la opción 1 dando la",
-        "composición, y guardar con el nombre de la tabla. Después copiar a la carpeta de trabajo",
-        "el .mat y los ficheros ENDF que aparecen al final del .mat (están en database/ENDF_data).",
-        "ARGUS lo hace solo con el penhmat del usuario (Opciones → Programas de penhan; panel Materiales →",
-        "«Generar .mat y ENDF…») para los materiales de la lista de PENELOPE, los que tienen una",
-        "composición propia (panel Materiales, menú contextual → «Composición…») y los tejidos de un TAC.",
-        f"penhan admite como mucho {MNIS} isótopos con datos ENDF entre todos los materiales.",
+        "How to generate a missing .mat: run penhmat in penhan/database (it reads ./pdfiles, ./pdhan and",
+        "./ENDF_data) with option 2 and the number of the material in the PENELOPE material list (the",
+        "number in parentheses; database/material-list.txt), or with option 1 giving the composition,",
+        "and save it with the file name of the table. Then copy the .mat and the ENDF files listed at the",
+        "end of the .mat (they are in database/ENDF_data) to the folder where penhmain runs.",
+        "ARGUS does this by itself with the user's penhmat (Options → “penhan programs (penhmat and penhmain)…”;",
+        "Materials panel → “Generate .mat and ENDF…”) for the materials of the PENELOPE list, those with a",
+        "custom composition (Materials panel, context menu → “Composition of material M…”) and CT tissues.",
+        f"penhan accepts at most {MNIS} isotopes with ENDF data among all the materials.",
         "",
     ]
-    names = [r.display_name or "(sin nombre)" for r in rows]
+    names = [r.display_name or "(no name)" for r in rows]
     bodies = [_bodies_text(geo, r.bodies) for r in rows]
     # Columnas tan anchas como el texto más largo (los nombres en español pasan a veces de 40 caracteres).
     wf = max([20] + [len(r.fname or "—") for r in rows])
     wn = max([40] + [len(n) for n in names])
     wb = max([28] + [len(b) for b in bodies])
-    head = f"{'N.º':>3}  {'Fichero .mat':<{wf}}  {'Material':<{wn}}  {'Cuerpos':<{wb}}  Estado"
+    head = f"{'M':>3}  {'.mat file':<{wf}}  {'Material':<{wn}}  {'Bodies':<{wb}}  Status"
     out.append(head)
     out.append("-" * len(head))
     missing, undeclared, problems = [], [], []
     for r, name, where in zip(rows, names, bodies, strict=True):
         if not r.declared:
-            state = "FALTA la línea MFNAME en el .in"
+            state = "NO MFNAME line in the .in"
             undeclared.append(r)
         elif r.stale:
             state = stale_state(r)
             missing.append(r)
             problems.append(r)
         elif r.exists:
-            state = "existe, CON PROBLEMAS (ver abajo)" if any(x.error for x in r.problems) else "existe"
+            state = "exists, WITH PROBLEMS (see below)" if any(x.error for x in r.problems) else "exists"
             if r.header is not None:
                 state += f" ({r.header.name}"
                 state += f", {r.header.density:.4g} g/cm³)" if r.header.density else ")"
             if r.nuclear is not None and r.nuclear.nisot is not None:
-                state += f", {abs(r.nuclear.nisot)} isótopos ENDF"
+                state += f", {plural(abs(r.nuclear.nisot), 'ENDF isotope')}"
             if r.problems:
                 problems.append(r)
         else:
-            state = "FALTA: hay que generarlo"
+            state = "MISSING: generate it"
             missing.append(r)
         if r.declared and not r.used and geo is not None:
-            state += "; no lo usa ningún cuerpo"
+            state += "; no body uses it"
         fname = r.fname or "—"
         out.append(f"{r.number:>3}  {fname:<{wf}}  {name:<{wn}}  {where:<{wb}}  {state}")
     out.append("")
     if missing:
-        out.append("Ficheros .mat que hay que generar:")
+        out.append(".mat files to generate:")
         for r in missing:
             out.append(f"  - {r.fname}" + (f"  ({r.display_name})" if r.display_name else ""))
         out.append("")
@@ -1010,8 +1030,8 @@ def materials_txt(rows: list[MaterialRow], in_name: str, geo=None, geo_name: str
 
         own = [r for r in missing if r.recipe is not None]
         if own:
-            out.append("Materiales con composición propia: respuestas a penhmat (opción 1), en el orden en que")
-            out.append("pregunta (la composición está en el .in, en las líneas «[ARGUS fichero.mat: …]»).")
+            out.append("Materials with a custom composition: answers to penhmat (option 1), in the order in which")
+            out.append("it asks (the composition is in the .in, in the lines “[ARGUS file.mat: …]”).")
             for r in own:
                 out.append(f"  {r.fname}  ({r.description or r.fname}: {r.recipe.summary()})")
                 for step in r.recipe.penhmat_steps(r.fname, r.description or r.fname):
@@ -1026,23 +1046,22 @@ def materials_txt(rows: list[MaterialRow], in_name: str, geo=None, geo_name: str
                 if item is not None:
                     listed.append((r, item))
         if listed:
-            out.append("Materiales de la lista de PENELOPE: penhmat con la opción 2 y el número del material;")
-            out.append("después, 2 (no cambiar Fcb y Wcb), el nombre del fichero e Intro.")
+            out.append("Materials of the PENELOPE list: penhmat with option 2 and the number of the material; then 2")
+            out.append("(do not change Fcb and Wcb), the file name and Enter.")
             for r, (k, name) in listed:
-                out.append(f"  {r.fname}  (n.º {k}" + (f": {name})" if name else ")"))
+                out.append(f"  {r.fname}  (No. {k}" + (f": {name})" if name else ")"))
             out.append("")
 
         tissues = [r for r in missing if r.tissue is not None and r.recipe is None]
         if tissues:
             from ..ct.calibration import penhmat_composition
 
-            out.append("Materiales del TAC: respuestas a penhmat para cada uno, en el orden en que pregunta")
-            out.append("(composición de la importación; véase la ficha .ct.json junto al .ct).")
+            out.append("CT materials: answers to penhmat for each one, in the order in which it asks (composition")
+            out.append("from the import; see the CT info file .ct.json next to the .ct).")
             out += _paragraph(
-                "La energía media de excitación sigue la regla de ARGUS, la misma para cualquier composición "
-                "(ADR-011): en sólidos y líquidos, la aditividad de Bragg con los valores atómicos de fase "
-                "condensada de ICRU 37 y el agua en 78 eV (ICRU 90); en los gases y los elementos, la que calcula "
-                "PENELOPE.")
+                "The mean excitation energy follows the ARGUS rule, the same for any composition (ADR-011): for "
+                "solids and liquids, Bragg additivity with the condensed-phase atomic values of ICRU 37 and water at "
+                "78 eV (ICRU 90); for gases and elements, the value calculated by PENELOPE.")
             out += _paragraph(_cttrack_paragraph(geo, cttrack_fixed))
             ct_rows = [r for r in rows if r.tissue is not None and r.declared]
             if hadrons is not False and ct_rows:
@@ -1051,50 +1070,51 @@ def materials_txt(rows: list[MaterialRow], in_name: str, geo=None, geo_name: str
                 n_el = sum(len(r.tissue.elements()) or 1 for r in ct_rows)
                 minutes = max(1, round(n_el * PHINIT_S_PER_ELEMENT / 60))
                 out += _paragraph(
-                    "Con protones o alfas, penhmain prepara cada material al empezar cada simulación: unos "
-                    f"{round(PHINIT_S_PER_ELEMENT)} s de CPU por elemento; con los {len(ct_rows)} materiales del "
-                    f"TAC, unos {minutes} minutos antes de la primera lluvia. Para pruebas rápidas se puede importar "
-                    "el TAC sin partir por densidad o con menos tejidos.")
+                    "With protons or alphas, penhmain prepares each material at the start of each simulation: "
+                    f"about {round(PHINIT_S_PER_ELEMENT)} s of CPU time per element; with "
+                    f"{plural(len(ct_rows), 'CT material')}, about {plural(minutes, 'minute')} before the first "
+                    "shower. For quick tests, import the CT without splitting it by density, or with fewer tissues.")
             for r in tissues:
                 t = r.tissue
                 out.append(f"  {r.fname}  ({t.name}; {t.source})")
                 if t.penelope_id is not None and not penhmat_composition(t):
-                    note = "      (Con la opción 2 la densidad es la de la lista de PENELOPE"
+                    note = "      (With option 2 the density is that of the PENELOPE list"
                     if t.voxel_density:
-                        rho = f"{t.voxel_density:.4g}".replace(".", ",")
-                        note += f"; la media de sus vóxeles es {rho} g/cm³"
+                        rho = f"{t.voxel_density:.4g}"
+                        note += f"; the mean of its voxels is {rho} g/cm³"
                     out.append(note + ".)")
                 for step in penhmat_steps(t, r.fname, density=t.voxel_density):
                     out.append(f"      {step}")
             out.append("")
     if problems:
-        out.append("Ficheros .mat con problemas (penhmain se detendría o podría detenerse):")
+        out.append(".mat files with problems (penhmain would stop or might stop):")
         for r in problems:
             for prob in r.problems:
                 out.append(f"  - {r.fname}: {prob.message}" + (f" [IRETRN {prob.code}]" if prob.code else ""))
         out.append("")
     if hadrons is False:
         if no_endf:
-            out += textwrap.wrap(f"{no_endf} de los .mat; basta con los .mat de PENELOPE.", 100)
+            out += textwrap.wrap(f"{no_endf} listed in the .mat files; PENELOPE .mat files are enough.", 100)
         else:
-            out.append("Con electrones, fotones o positrones (o con una fuente de espacio de fases) penhmain no lee")
-            out.append("los datos de hadrones ni los ficheros ENDF de los .mat: basta con los .mat de PENELOPE.")
+            out.append("With electrons, photons or positrons (or with input phase-space files) penhmain does not read")
+            out.append("the heavy-particle data or the ENDF files of the .mat files: PENELOPE .mat files are enough.")
         out.append("")
     iso = distinct_isotopes(rows)
     if hadrons is not False and len(iso) > MNIS:
-        out.append(f"Entre todos los materiales hay {len(iso)} isótopos distintos con datos ENDF y penhan admite "
-                   f"{MNIS} (MNIS): penhmain se detendría con IRETRN 40029.")
+        out.append(f"Among all the materials there are {len(iso)} different isotopes with ENDF data and penhan "
+                   f"accepts {MNIS} (MNIS): penhmain would stop with IRETRN 40029.")
         out.append("")
     if undeclared:
         nums = ", ".join(str(r.number) for r in undeclared)
-        out.append(f"La geometría usa los materiales {nums}, que no tienen línea MFNAME en el .in "
-                   "(penhmain se detendría con IRETRN 3054).")
+        many = len(undeclared) > 1
+        out.append(f"The geometry uses material{'s' if many else ''} {nums}, which {'have' if many else 'has'} no "
+                   "MFNAME line in the .in (penhmain would stop with IRETRN 3054).")
         out.append("")
     if len(rows) and max(r.number for r in rows) > MAXMAT:
-        out.append(f"penhmain admite como mucho {MAXMAT} materiales (MAXMAT).")
+        out.append(f"penhmain accepts at most {MAXMAT} materials (MAXMAT).")
         out.append("")
     if not (missing or problems or undeclared or len(iso) > MNIS):
-        out.append("Están todos los ficheros de material y no se ha encontrado ningún problema.")
+        out.append("All the material files are present and no problems were found.")
     return "\n".join(line.rstrip() for line in out).rstrip() + "\n"
 
 
@@ -1112,7 +1132,7 @@ def write_materials_txt(folder: str | Path, text: str) -> Path:
         except OSError:
             first = []
         if not first or not first[0].startswith(TXT_MARK):
-            target = folder / "materiales_ARGUS.txt"
+            target = folder / "materials_ARGUS.txt"
     # UTF-8 con BOM para que el Bloc de notas de Windows muestre bien las tildes.
     target.write_text(text, encoding="utf-8-sig", newline="\r\n")
     return target

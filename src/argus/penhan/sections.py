@@ -27,7 +27,7 @@ from .inputfile import InDocument, InLine
 from .keywords import DEFAULTS, SPEC
 from .materials import _material_groups
 
-PARTICLE_NAMES = {1: "electrones", 2: "fotones", 3: "positrones", 4: "protones", 5: "alfas", 6: "neutrones"}
+PARTICLE_NAMES = {1: "electrons", 2: "photons", 3: "positrons", 4: "protons", 5: "alphas", 6: "neutrons"}
 MAX_DETECTORS = 5
 MAX_BODY_LIST = {"DSMAX": 50, "EABSB": 50, "EABSBH": 50, "EFIELD": 100, "BFIELD": 100, "IFORCE": 100,
                  "IBRSPL": 100, "IXRSPL": 100}
@@ -109,10 +109,10 @@ def check_label(label: str | None) -> str | None:
     caracteres; con otra longitud intentaría leerlo como un número.
     """
     if label is not None and len(label) != 4:
-        raise ValueError(f"La etiqueta '{label}' no tiene 4 caracteres: penhmain no la reconocería.")
+        raise ValueError(f"The label “{label}” does not have 4 characters: penhmain would not recognize it.")
     if label is not None and "'" in label:
-        raise ValueError(f"La etiqueta «{label}» tiene un apóstrofo: penhmain no la puede leer entre apóstrofos. "
-                         "Nombre ese cuerpo por su número (o cámbiele la etiqueta en la geometría).")
+        raise ValueError(f"The label “{label}” contains an apostrophe: penhmain cannot read it between apostrophes. "
+                         "Refer to that body by its number (or change its label in the geometry).")
     return label
 
 
@@ -147,7 +147,7 @@ def set_body_list(doc: InDocument, keyword: str, entries: list[BodyValue]) -> No
     """Todas las líneas de una lista de cuerpos, en el sitio de la sección."""
     limit = MAX_BODY_LIST.get(keyword.strip())
     if limit is not None and len(entries) > limit:
-        raise ValueError(f"penhmain admite como máximo {limit} líneas {keyword.strip()}.")
+        raise ValueError(f"penhmain accepts at most {limit} {keyword.strip()} lines.")
     lines = [new_line(keyword, e.values, label=check_label(e.label), kb=e.kb if e.label is None else None)
              for e in entries]
     replace_lines(doc, [keyword], lines)
@@ -181,7 +181,7 @@ def set_material_param(doc: InDocument, number: int, keyword: str, values: list 
         raise ValueError(keyword)
     groups = _material_groups(doc)
     if not 1 <= number <= len(groups):
-        raise ValueError(f"No hay material {number} en el .in.")
+        raise ValueError(f"There is no material {number} in the .in.")
     group = groups[number - 1]
     existing = [i for i in group[1:] if doc.lines[i].kw.strip() == key]
     if values is None:
@@ -247,7 +247,7 @@ def parinp(doc: InDocument) -> dict[int, float]:
 def set_parinp(doc: InDocument, values: dict[int, float]) -> None:
     """Líneas PARINP (justo tras GEOMFN, en orden de índice)."""
     if len(values) > 50:
-        raise ValueError("penhmain admite como máximo 50 parámetros PARINP.")
+        raise ValueError("penhmain accepts at most 50 PARINP parameters.")
     old = {int(ln.values[0]): ln for ln in doc.find("PARINP") if ln.values}
     lines = []
     for ip, v in sorted(values.items()):
@@ -260,7 +260,7 @@ def set_parinp(doc: InDocument, values: dict[int, float]) -> None:
     if not idx:
         g = next((i for i, ln in enumerate(doc.lines) if ln.kw == "GEOMFN"), None)
         if g is None:
-            raise ValueError("El .in no tiene línea GEOMFN: PARINP va justo después.")
+            raise ValueError("The .in has no GEOMFN line: PARINP goes right after it.")
     replace_lines(doc, ["PARINP"], lines, anchor="PARINP")
 
 
@@ -360,11 +360,11 @@ def impact_detectors(doc: InDocument) -> list[ImpactDetector]:
 
 def set_impact_detectors(doc: InDocument, dets: list[ImpactDetector]) -> None:
     if len(dets) > MAX_DETECTORS:
-        raise ValueError(f"penhmain admite como máximo {MAX_DETECTORS} detectores de impacto.")
+        raise ValueError(f"penhmain accepts at most {MAX_DETECTORS} impact detectors.")
     lines = []
     for d in dets:
         if len(d.bodies) > MAX_DETECTOR_BODIES["IDBODY"]:
-            raise ValueError("Un detector de impacto admite como máximo 50 cuerpos.")
+            raise ValueError("An impact detector accepts at most 50 bodies.")
         lines.append(new_line("IMPDET", [float(d.el), float(d.eu), int(d.nbe), int(d.ipsf), int(d.idcut)]))
         if d.spc:
             lines.append(new_line("IDSPC", text=d.spc))
@@ -405,7 +405,7 @@ def angular_detectors(doc: InDocument) -> list[AngularDetector]:
 
 def set_angular_detectors(doc: InDocument, dets: list[AngularDetector]) -> None:
     if len(dets) > MAX_DETECTORS:
-        raise ValueError(f"penhmain admite como máximo {MAX_DETECTORS} detectores angulares.")
+        raise ValueError(f"penhmain accepts at most {MAX_DETECTORS} angular detectors.")
     lines = []
     for d in dets:
         lines.append(new_line("ANGDET", [float(d.theta1), float(d.theta2), float(d.phi1), float(d.phi2)]))
@@ -438,11 +438,11 @@ def energy_detectors(doc: InDocument) -> list[EnergyDetector]:
 
 def set_energy_detectors(doc: InDocument, dets: list[EnergyDetector]) -> None:
     if len(dets) > MAX_DETECTORS:
-        raise ValueError(f"penhmain admite como máximo {MAX_DETECTORS} detectores de energía depositada.")
+        raise ValueError(f"penhmain accepts at most {MAX_DETECTORS} energy-deposition detectors.")
     lines = []
     for d in dets:
         if len(d.bodies) > MAX_DETECTOR_BODIES["EDBODY"]:
-            raise ValueError("Un detector de energía depositada admite como máximo 100 cuerpos.")
+            raise ValueError("An energy-deposition detector accepts at most 100 bodies.")
         lines.append(new_line("ENDETC", [float(d.el), float(d.eu), int(d.nbe)]))
         if d.spc:
             lines.append(new_line("EDSPC", text=d.spc))
@@ -455,8 +455,8 @@ def set_energy_detectors(doc: InDocument, dets: list[EnergyDetector]) -> None:
 # Rejilla de dosis
 # ---------------------------------------------------------------------------
 
-GRID_KINDS = {"none": "sin rejilla", "box": "caja (x, y, z)", "cylinder": "cilindro de eje z (r, z)",
-              "sphere": "esfera (r)"}
+GRID_KINDS = {"none": "no grid", "box": "box (x, y, z)", "cylinder": "cylinder with z axis (r, z)",
+              "sphere": "sphere (r)"}
 
 
 @dataclass
@@ -506,14 +506,14 @@ def grid_text(g: DoseGrid) -> str:
         ns = [int(t[2]) for t in ts]
         vox = " × ".join(fmt_num(abs(t[1] - t[0]) / max(int(t[2]), 1), 4) for t in ts)
         n = " × ".join(fmt_int(v) for v in ns)
-        return f"{n} {'vóxel' if ns == [1, 1, 1] else 'vóxeles'} de {vox} cm"
+        return f"{n} {'voxel' if ns == [1, 1, 1] else 'voxels'} of {vox} cm"
     if g.kind == "cylinder":
         zlo, zhi = sorted(g.z[:2])
-        return (f"r = {cm(g.r[0])} cm en {plural(int(g.r[1]), 'anillo')}, z {cm(zlo)}…{cm(zhi)} cm en "
-                f"{plural(int(g.z[2]), 'capa')}")
+        return (f"r = {cm(g.r[0])} cm in {plural(int(g.r[1]), 'ring')}, z {cm(zlo)}…{cm(zhi)} cm in "
+                f"{plural(int(g.z[2]), 'layer')}")
     if g.kind == "sphere":
-        return f"r = {cm(g.r[0])} cm en {plural(int(g.r[1]), 'capa')}"
-    return "sin rejilla"
+        return f"r = {cm(g.r[0])} cm in {plural(int(g.r[1]), 'shell')}"
+    return "no grid"
 
 
 def dose_grid_from_model(grids: dict | None) -> DoseGrid:
@@ -563,7 +563,7 @@ def round_bound(v: float, span: float) -> float:
 
 def _es(v: float) -> str:
     """Un número para los textos, con coma decimal."""
-    return f"{v:.4g}".replace(".", ",")
+    return f"{v:.4g}"
 
 
 def bins_for_voxel(lo: float, hi: float, size: float, max_bins: int, odd: bool = True, anchor: str = "centre"
@@ -574,11 +574,11 @@ def bins_for_voxel(lo: float, hi: float, size: float, max_bins: int, odd: bool =
     «start» deja el principio (la profundidad: la rejilla empieza en la superficie). Si harían falta más de
     ``max_bins``, se dejan los extremos con ``max_bins`` intervalos (y se dice)."""
     if not (size > 0) or not math.isfinite(size):
-        raise ValueError("El tamaño del vóxel tiene que ser positivo.")
+        raise ValueError("The voxel size must be positive.")
     lo, hi = min(lo, hi), max(lo, hi)  # penhmain da la vuelta a un eje escrito al revés: empieza en el menor
     length = hi - lo
     if not (length > 0) or not math.isfinite(length):
-        raise ValueError("El eje de la rejilla no tiene longitud.")
+        raise ValueError("The grid axis has zero length.")
     ratio = length / size
     # Muchos más intervalos de los que caben (o un cociente que no es un número): como cualquier otro «demasiados»,
     # se dejan los extremos y se avisa. (Antes, max_bins + 1 pasaba por el ajuste a impar y quedaba en max_bins:
@@ -589,8 +589,8 @@ def bins_for_voxel(lo: float, hi: float, size: float, max_bins: int, odd: bool =
         n = n + 1 if n + 1 <= max_bins else n - 1
     if n > max_bins:
         n = max_bins if not odd or max_bins % 2 else max_bins - 1
-        return lo, hi, n, (f"Como mucho {max_bins} intervalos: con la rejilla de ahora el vóxel mide "
-                           f"{_es(length / n)} cm (para que sea de {_es(size)} cm, reduzca la rejilla).")
+        return lo, hi, n, (f"At most {max_bins} bins: with the current grid the voxel measures "
+                           f"{_es(length / n)} cm (to make it {_es(size)} cm, reduce the grid).")
     span = n * size
     if anchor == "start":
         a, b = lo, lo + span
@@ -603,14 +603,14 @@ def bins_for_voxel(lo: float, hi: float, size: float, max_bins: int, odd: bool =
 def radial_bins_for(radius: float, size: float, max_bins: int = 101) -> tuple[float, int, str | None]:
     """Como :func:`bins_for_voxel` para el radio (de 0 a R): R = N·Δr."""
     if not (size > 0) or not math.isfinite(size):
-        raise ValueError("El grosor de las capas tiene que ser positivo.")
+        raise ValueError("The layer thickness must be positive.")
     if not (radius > 0) or not math.isfinite(radius):
-        raise ValueError("El radio de la rejilla tiene que ser positivo.")
+        raise ValueError("The grid radius must be positive.")
     ratio = radius / size
     n = max(1, int(round(ratio))) if math.isfinite(ratio) and ratio <= 10 * max_bins else max_bins + 1
     if n > max_bins:
-        return radius, max_bins, (f"Como mucho {max_bins} capas: con el radio de ahora miden "
-                                  f"{_es(radius / max_bins)} cm.")
+        return radius, max_bins, (f"At most {max_bins} layers: with the current radius they are "
+                                  f"{_es(radius / max_bins)} cm thick.")
     return _nice6(n * size), n, None
 
 
@@ -671,23 +671,23 @@ def dose_grid_cells(g: DoseGrid) -> int:
 def set_dose_grid(doc: InDocument, g: DoseGrid) -> None:
     """Escribe las líneas GRIDX/GRIDY/GRIDZ/GRIDR (quita las que no se usan)."""
     if g.kind == "invalid":
-        raise ValueError("Esa combinación de líneas GRID no es válida: caja (X, Y, Z), cilindro (Z y R) o esfera "
-                         "(solo R).")
+        raise ValueError("That combination of GRID lines is not valid: box (X, Y, Z), cylinder (Z and R) or sphere "
+                         "(only R).")
     if g.kind == "none" and doc.first("EPROF ") is not None:
-        raise ValueError("EPROF (el proceso externo) se registra en la rejilla de dosis y penhmain no la puede quitar "
-                         "sin él (3110): quite antes EPROF (panel «Simulación», «Proceso externo»).")
+        raise ValueError("EPROF (the external process) is mapped on the dose grid, and penhmain needs the grid when "
+                         "EPROF is present (3110): remove EPROF first (“Simulation” panel, “External process”).")
     for key in ("x", "y", "z"):
         t = getattr(g, key)
         if t is not None and not (abs(t[1] - t[0]) >= GRID_MIN_LENGTH):
-            raise ValueError(f"GRID{key.upper()}: los dos extremos tienen que estar separados al menos 1e-6 cm.")
+            raise ValueError(f"GRID{key.upper()}: the two ends must be at least 1e-6 cm apart.")
     if g.r is not None and not (g.r[0] >= GRID_MIN_LENGTH):
-        raise ValueError("GRIDR: el radio tiene que medir al menos 1e-6 cm.")
+        raise ValueError("GRIDR: the radius must be at least 1e-6 cm.")
     for key in ("x", "y", "z"):
         t = getattr(g, key)
         if t is not None and ((key in "xy" and t[2] > 101) or (key == "z" and t[2] > 401)):
-            raise ValueError(f"GRID{key.upper()}: como máximo {101 if key in 'xy' else 401} intervalos.")
+            raise ValueError(f"GRID{key.upper()}: at most {101 if key in 'xy' else 401} bins.")
     if g.r is not None and g.r[1] > 101:
-        raise ValueError("GRIDR: como máximo 101 intervalos radiales.")
+        raise ValueError("GRIDR: at most 101 radial bins.")
     for key in ("x", "y", "z"):
         t = getattr(g, key)
         set_value(doc, "GRID" + key.upper(), None if t is None else [float(t[0]), float(t[1]), int(t[2])])
@@ -722,7 +722,7 @@ def psf_files(doc: InDocument) -> list[str]:
 
 def set_psf_files(doc: InDocument, names: list[str]) -> None:
     if len(names) > 100:
-        raise ValueError("penhmain admite como máximo 100 ficheros de espacio de fases.")
+        raise ValueError("penhmain accepts at most 100 phase-space files.")
     replace_lines(doc, ["IPSFN"], [new_line("IPSFN", text=n.strip()) for n in names if n.strip()], anchor="IPSFN")
 
 
@@ -750,7 +750,7 @@ def energy_lines(doc: InDocument) -> list[tuple[float, float]]:
 def set_spectrum(doc: InDocument, rows: list[tuple[float, float]]) -> None:
     """Espectro continuo (quita SENERG y SLINES, que no pueden ir con él: IRETRN 3004/3006)."""
     if len(rows) > MAX_SPECTRUM:
-        raise ValueError(f"penhmain admite como máximo {MAX_SPECTRUM} líneas SPECTR.")
+        raise ValueError(f"penhmain accepts at most {MAX_SPECTRUM} SPECTR lines.")
     doc.remove("SENERG")
     doc.remove("SLINES")
     replace_lines(doc, ["SPECTR"], [new_line("SPECTR", [float(e), float(p)]) for e, p in rows], anchor="SPECTR")
@@ -759,7 +759,7 @@ def set_spectrum(doc: InDocument, rows: list[tuple[float, float]]) -> None:
 def set_energy_lines(doc: InDocument, rows: list[tuple[float, float]]) -> None:
     """Espectro de líneas (quita SENERG y SPECTR)."""
     if len(rows) > MAX_SPECTRUM:
-        raise ValueError(f"penhmain admite como máximo {MAX_SPECTRUM} líneas SLINES.")
+        raise ValueError(f"penhmain accepts at most {MAX_SPECTRUM} SLINES lines.")
     doc.remove("SENERG")
     doc.remove("SPECTR")
     replace_lines(doc, ["SLINES"], [new_line("SLINES", [float(e), float(p)]) for e, p in rows], anchor="SLINES")
@@ -838,10 +838,10 @@ def analyze_spectrum(rows: list[tuple[float, float]], lines: bool = False) -> Sp
     problems: list[str] = []
     errors: list[str] = []
     if len(rows) > MAX_SPECTRUM:
-        errors.append(f"Hay {len(rows)} líneas y penhmain admite como máximo {MAX_SPECTRUM}.")
+        errors.append(f"There are {len(rows)} lines and penhmain accepts at most {MAX_SPECTRUM}.")
     if len(rows) < 2:
-        errors.append("Hacen falta al menos dos líneas" + (" (IRETRN 3041)." if lines else
-                      ": un intervalo y la energía máxima, con probabilidad negativa (IRETRN 3040)."))
+        errors.append("At least two lines are needed" + (" (IRETRN 3041)." if lines else
+                      ": one energy bin and the maximum energy, with a negative probability (IRETRN 3040)."))
     raw_p = [float(p) for _, p in rows]
     es, ps = sort2([float(e) for e, _ in rows], [max(p, 0.0) for p in raw_p])
     if lines:
@@ -851,28 +851,28 @@ def analyze_spectrum(rows: list[tuple[float, float]], lines: bool = False) -> Sp
     total = sum(b[2] for b in bins)
     real = [b for b in bins if b[2] > 1.0e-70]  # las P <= 0 valen 1e-75 tras SORT2
     if bins and not real:
-        problems.append("Todas las probabilidades son cero o negativas: penhmain no se detiene, reparte las "
-                        "partículas por igual entre " + ("las líneas." if lines else "los intervalos."))
+        problems.append("All probabilities are zero or negative: penhmain does not stop; it distributes the "
+                        "particles equally among " + ("the lines." if lines else "the energy bins."))
     if total > 0:
         bins = [(a, b, p / total) for a, b, p in bins]
     if not lines and len(rows) >= 2:
         order = sorted(range(len(rows)), key=lambda i: rows[i][0])
         last = rows[order[-1]]
         if last[1] >= 0 and sum(1 for r in rows if r[0] == last[0]) == 1:
-            problems.append(f"La probabilidad de la energía máxima ({_fmt_e(last[0])}) no se usa: por convenio se "
-                            "escribe negativa (p. ej. -1).")
+            problems.append(f"The probability of the maximum energy ({_fmt_e(last[0])}) is not used: by convention "
+                            "it is written negative (e.g. -1).")
         neg = sorted({e for e, p in rows if p < 0 and e != last[0]})
         for e in neg:
-            problems.append(f"La línea de {_fmt_e(e)} tiene probabilidad negativa: su intervalo no se muestreará "
-                            "(solo la energía máxima debe llevar P < 0).")
+            problems.append(f"The line at {_fmt_e(e)} has a negative probability: its energy bin will not be sampled "
+                            "(only the maximum energy should have P < 0).")
         for a, b, p in bins:
             if b == a:
-                msg = f"Dos líneas con la misma energía ({_fmt_e(a)}): el intervalo entre ellas tiene anchura cero"
+                msg = f"Two lines with the same energy ({_fmt_e(a)}): the energy bin between them has zero width"
                 if p > 1.0e-12:
-                    msg += (f" y probabilidad {100 * p:.3g} %: penhmain emitiría esa fracción de las partículas "
-                            f"exactamente a {_fmt_e(a)}.")
+                    msg += (f" and probability {100 * p:.3g}%: penhmain would emit that fraction of the particles "
+                            f"exactly at {_fmt_e(a)}.")
                 else:
-                    msg += " (no afecta: su probabilidad es cero)."
+                    msg += " (no effect: its probability is zero)."
                 problems.append(msg)
     mean = sum(0.5 * (a + b) * p for a, b, p in bins) if total > 0 else 0.0
     emin = es[0] if es else 0.0

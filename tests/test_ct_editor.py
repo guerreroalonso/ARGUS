@@ -79,7 +79,7 @@ def _case(tmp_path, kind="module", transform="", parinp=None, other=True):
     kb = geo.find_body(cont).index if cont else None
     add_ctbox(doc, geo, "tac.ct", np.eye(3), np.array([-4.0, -4.0, -4.0]), kb, "TAC", "TAC de prueba",
               parinp=parinp)
-    p.write_text(write_geo_text(doc))
+    p.write_text(write_geo_text(doc), newline="")
     geo = compile_geometry(load_geometry(p), parinp=parinp, base_dir=folder)
     assert geo.ok, [d.message for d in geo.diagnostics.errors]
     return p, geo
@@ -89,7 +89,7 @@ def test_modules_that_hold_the_ct_cannot_move_rotate_or_be_copied(tmp_path):
     _p, geo = _case(tmp_path)
     kb = geo.find_body("1").index
     assert ge.contains_ct(geo, kb) and ge.contains_ct(geo, geo.ct_body)
-    with pytest.raises(EditError, match="caja CT"):
+    with pytest.raises(EditError, match="CT box"):
         pl.placeable(geo, kb)
     for linked in (True, False):
         with pytest.raises(EditError):
@@ -143,7 +143,7 @@ def test_the_ct_can_be_deleted_to_replace_it(tmp_path):
     doc = geo.document
     notes = ge.delete_ct(doc, geo)
     assert isinstance(notes, list)
-    p.write_text(write_geo_text(doc))
+    p.write_text(write_geo_text(doc), newline="")
     geo2 = compile_geometry(load_geometry(p), base_dir=p.parent)
     assert geo2.ok and geo2.ct is None and "CTBOX" not in p.read_text()
     assert (p.parent / "tac.ct").is_file()  # el .ct no se borra
@@ -172,5 +172,5 @@ def test_penhmain_rules_with_a_ct(tmp_path):
     msgs = [d.message for d in validate_case(doc, geo, folder)]
     assert any("FORCER" in m and ("CT" in m or "TAC" in m) for m in msgs), msgs
     # CTTRACK: la densidad media no basta en el pulmón (ADR-010).
-    assert any("CTTRACK" in m and "pulmón" in m for m in msgs), msgs
+    assert any("CTTRACK" in m and "after much lung" in m for m in msgs), msgs
     assert Path(folder / "tac.ct").is_file()

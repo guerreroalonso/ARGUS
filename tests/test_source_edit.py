@@ -124,7 +124,7 @@ def test_extended_source_and_bodies():
     assert se.active_bodies(doc, geo) == {1}
     # La caja está en z = -100 ± 5 y el cuerpo 1 (el agua) empieza en z = 0: penhmain no terminaría nunca.
     errs = validate_case(doc, geo).errors
-    assert errs and "sin fin" in errs[0].message
+    assert errs and "without end" in errs[0].message
     inside = reparse(doc)
     se.set_position(inside, [0, 0, 10])
     assert not validate_case(inside, geo).has_errors

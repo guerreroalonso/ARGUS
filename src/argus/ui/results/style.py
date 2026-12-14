@@ -106,7 +106,7 @@ def colormap(name: str):
     return mpl.colormaps[name]
 
 
-CMAP_TITLES = {"azul": "Azul (secuencial)", "calor": "Calor", "grises": "Grises"}
+CMAP_TITLES = {"azul": "Blue (sequential)", "calor": "Heat", "grises": "Greys"}
 
 __all__ = ["AXIS", "BAND_ALPHA", "BLUE_RAMP", "CATEGORICAL", "CMAP_TITLES", "GRID", "INK", "INK_2", "LINE_WIDTH",
            "MUTED", "NEUTRAL_MID", "PARTICLE_COLORS", "SURFACE", "apply_style", "colormap", "dataset_color",

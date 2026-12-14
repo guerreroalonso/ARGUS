@@ -11,11 +11,11 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWi
 from .style import INK_2, apply_style
 
 _TIPS = {
-    "Home": "Volver a la vista completa",
-    "Back": "Vista anterior",
-    "Forward": "Vista siguiente",
-    "Pan": "Desplazar (botón izquierdo) y ampliar/reducir (botón derecho)",
-    "Zoom": "Ampliar un rectángulo",
+    "Home": "Back to the full view",
+    "Back": "Previous view",
+    "Forward": "Next view",
+    "Pan": "Pan (left button) and zoom in/out (right button)",
+    "Zoom": "Zoom to a rectangle",
 }
 
 

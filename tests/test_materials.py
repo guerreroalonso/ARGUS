@@ -105,13 +105,13 @@ def test_materials_table_and_txt(tmp_path):
                                                                      (2, "aire.mat", True, False)]
     assert rows[0].bodies == [1] and rows[1].header.name == "AIR, DRY"
     text = materials_txt(rows, "maniqui.in", geo, "cubo-esfera.geo", now=dt.datetime(2026, 9, 23, 12, 0))
-    assert text.startswith(TXT_MARK + " de maniqui.in")
-    assert "water.mat" in text and "FALTA: hay que generarlo" in text
-    assert "Ficheros .mat que hay que generar:\n  - water.mat" in text
-    assert "no lo usa ningún cuerpo" in text
+    assert text.startswith(TXT_MARK + " for maniqui.in")
+    assert "water.mat" in text and "MISSING: generate it" in text
+    assert ".mat files to generate:\n  - water.mat" in text
+    assert "no body uses it" in text
     assert "penhmat" in text
     # aire.mat solo tiene la cabecera: le falta la lista final de ficheros ENDF.
-    assert rows[1].problems and "lista final de ficheros ENDF" in rows[1].problems[0].message
+    assert rows[1].problems and "final list of ENDF files" in rows[1].problems[0].message
 
 
 def test_hadron_data_only_checked_for_protons_and_alphas(tmp_path):
@@ -163,15 +163,15 @@ def test_mat_nuclear_checks(tmp_path):
     rows = materials_table(doc, None, tmp_path)
     water_row, bone, brain = rows
     assert water_row.problems == [] and water_row.status == "existe"
-    assert any("incompleta" in m for m, _ in bone.problems)
-    assert any("penhan admite 30" in m for m, _ in brain.problems)
+    assert any("list of ENDF files is incomplete" in m for m, _ in bone.problems)
+    assert any("penhan accepts 30" in m for m, _ in brain.problems)
     assert any(code == 40028 for _, code in brain.problems) and len(brain.missing_endf) == 36
     assert len(distinct_isotopes(rows)) > MNIS
     d = validate_case(doc, None, tmp_path)
     codes = [x.code for x in d.errors]
     assert 40028 in codes and 40029 in codes
     text = materials_txt(rows, "maniqui.in")
-    assert "CON PROBLEMAS" in text and "IRETRN 40029" in text
+    assert "WITH PROBLEMS" in text and "IRETRN 40029" in text
 
 
 def test_undeclared_material_is_reported():
@@ -196,14 +196,14 @@ def test_ct_materials_count_as_used():
 
 
 def test_write_policy(tmp_path):
-    p = write_materials_txt(tmp_path, TXT_MARK + " de a.in\n")
-    assert p.name == "materiales.txt"
+    p = write_materials_txt(tmp_path, TXT_MARK + " for a.in\n")
+    assert p.name == "materials.txt"
     assert p.read_bytes().startswith(b"\xef\xbb\xbf")  # UTF-8 con BOM
-    p2 = write_materials_txt(tmp_path, TXT_MARK + " de b.in\n")
+    p2 = write_materials_txt(tmp_path, TXT_MARK + " for b.in\n")
     assert p2 == p  # lo escribió ARGUS: se reescribe
     p.write_text("mis notas\n")
-    p3 = write_materials_txt(tmp_path, TXT_MARK + " de c.in\n")
-    assert p3.name == "materiales_ARGUS.txt" and p.read_text() == "mis notas\n"
+    p3 = write_materials_txt(tmp_path, TXT_MARK + " for c.in\n")
+    assert p3.name == "materials_ARGUS.txt" and p.read_text() == "mis notas\n"
 
 
 @pytest.mark.parametrize("n", [1, 2, 3])

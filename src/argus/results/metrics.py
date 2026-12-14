@@ -30,9 +30,9 @@ from dataclasses import dataclass
 
 import numpy as np
 
-PRESETS = {"general": "General", "bragg": "Pico de Bragg", "pdd": "Dosis en profundidad (fotones, electrones)",
-           "perfil": "Perfil lateral", "espectro": "Espectro", "lineas": "Líneas discretas",
-           "dvh": "Histograma dosis-volumen"}
+PRESETS = {"general": "General", "bragg": "Bragg peak", "pdd": "Depth dose (photons, electrons)",
+           "perfil": "Lateral profile", "espectro": "Spectrum", "lineas": "Discrete lines",
+           "dvh": "Dose-volume histogram"}
 RESAMPLES = 200
 
 
@@ -186,16 +186,52 @@ def local_peaks(x, y, rel: float = 0.05, top: int = 5, err=None) -> list[tuple[f
 def _general(x, y, edges, err=None, lines=()) -> list[Metric]:
     xm, ym, _ = peak(x, y, refine=False)
     i = int(np.nanargmin(y)) if len(y) else 0
-    return [Metric("xmax", "Posición del máximo", xm, unit="x"), Metric("ymax", "Máximo", ym, unit="y"),
-            Metric("ymin", "Mínimo", float(np.nanmin(y)) if len(y) else None, unit="y"),
-            Metric("xmin", "Posición del mínimo", float(x[i]) if len(y) else None, unit="x"),
-            Metric("area", "Área", area(x, y, edges) + sum(a for _p, a in lines), unit="x·y"),
-            Metric("mean", "Posición media", mean_position(x, y, edges, lines), unit="x")]
+    return [Metric("xmax", "Position of the maximum", xm, unit="x"), Metric("ymax", "Maximum", ym, unit="y"),
+            Metric("ymin", "Minimum", float(np.nanmin(y)) if len(y) else None, unit="y"),
+            Metric("xmin", "Position of the minimum", float(x[i]) if len(y) else None, unit="x"),
+            Metric("area", "Area", area(x, y, edges) + sum(a for _p, a in lines), unit="x·y"),
+            Metric("mean", "Mean position", mean_position(x, y, edges, lines), unit="x")]
 
 
 def _minus(a: float | None, b: float | None) -> float | None:
     """a − b, o None si falta alguna (una posición 0,0 es una posición: no se toma por que falte)."""
     return None if a is None or b is None else float(a - b)
+
+
+def beam_cosine(src) -> float | None:
+    """El coseno director z del eje del haz de una fuente del .in (``SourceDef``), para saber hacia dónde va en una
+    curva a lo largo de z (0.22.2): SCONE θ; SRECTA, la media de cos θ en su ventana (penhmain sortea cos θ uniforme
+    entre los dos); sin SCONE ni SRECTA, +1 (haz lápiz hacia +z). None si no hay un sentido: fuente radiactiva,
+    espacio de fases, cono de 90° o más, o ángulos que no son números."""
+    try:
+        if src is None or src.radioactive or src.from_psf:
+            return None
+        kind, par = src.angular()
+        if kind == "cone":
+            th, _ph, al = (float(v) for v in par)
+            if not (math.isfinite(th) and math.isfinite(al)) or al >= 90.0:
+                return None
+            return math.cos(math.radians(th))
+        thl, thu = float(par[0]), float(par[1])
+        if not (math.isfinite(thl) and math.isfinite(thu)):
+            return None
+        return 0.5 * (math.cos(math.radians(thl)) + math.cos(math.radians(thu)))
+    except (AttributeError, TypeError, ValueError, IndexError):
+        return None
+
+
+def along_z(kind: str, x_name: str = "") -> bool:
+    """¿Es x la coordenada z de la geometría en esta curva? (Las del TAC van por los ejes del TAC, que puede estar
+    girado; los perfiles, solo si van a lo largo de z.)"""
+    return kind in ("depth-dose", "z-dose", "p3d-depth", "p3d-z") or (kind == "profile" and x_name == "z")
+
+
+def _direction(beam: float | None, fallback: bool) -> float:
+    """+1 si el haz va hacia x creciente, −1 si va hacia x decreciente: por el eje del haz (``beam``, su coseno con
+    el eje de la curva) cuando va claramente a lo largo de ella (|cos| ≥ 0,5); si no, ``fallback``."""
+    if beam is not None and math.isfinite(beam) and abs(beam) >= 0.5:
+        return 1.0 if beam > 0 else -1.0
+    return 1.0 if fallback else -1.0
 
 
 def beam_forward(x, y) -> bool:
@@ -232,15 +268,16 @@ def _proximal_crossing(xb, yb, level: float, ipk: int) -> float | None:
     return float(xb[j - 1] + (level - yb[j - 1]) * (xb[j] - xb[j - 1]) / (yb[j] - yb[j - 1]))
 
 
-def _bragg(x, y, edges, err=None) -> list[Metric]:
+def _bragg(x, y, edges, err=None, beam: float | None = None) -> list[Metric]:
     """Pico de Bragg (o SOBP): lo distal se busca desde el final de la curva en el sentido del haz (también hacia −z),
-    y la entrada es el primer valor con dosis en ese sentido."""
+    y la entrada es el primer valor con dosis en ese sentido. El sentido, el del haz del .in (``beam``) si se sabe;
+    si no, el que se deduce de la curva (:func:`beam_forward`)."""
     xm, ym, i = peak(x, y)
-    out = [Metric("xpeak", "Posición del pico", xm, unit="x"), Metric("ypeak", "Valor en el pico", ym, unit="y")]
+    out = [Metric("xpeak", "Peak position", xm, unit="x"), Metric("ypeak", "Peak value", ym, unit="y")]
     xc, yc = _clean(x, y)
     order = np.argsort(xc, kind="stable")
     xc, yc = xc[order], yc[order]
-    sign = 1.0 if beam_forward(xc, yc) else -1.0
+    sign = _direction(beam, beam_forward(xc, yc))
     xb, yb = (xc, yc) if sign > 0 else (xc[::-1], yc[::-1])
     ok = i >= 0 and len(yb) >= 2 and math.isfinite(ym)
     r = {p: (_distal_crossing(xb, yb, p / 100.0 * ym) if ok else None) for p in (90, 80, 50, 20, 10)}
@@ -252,37 +289,59 @@ def _bragg(x, y, edges, err=None) -> list[Metric]:
         d = _minus(a, b)
         return None if d is None else sign * d
 
-    out.append(Metric("fall8020", "Caída distal 80-20", along(r[20], r[80]), unit="x"))
-    out.append(Metric("fall9010", "Caída distal 90-10", along(r[10], r[90]), unit="x"))
+    out.append(Metric("fall8020", "Distal falloff 80-20", along(r[20], r[80]), unit="x"))
+    out.append(Metric("fall9010", "Distal falloff 90-10", along(r[10], r[90]), unit="x"))
     ipk = int(np.argmax(yb)) if len(yb) else -1
     p80 = _proximal_crossing(xb, yb, 0.8 * ym, ipk) if ok else None
-    out.append(Metric("width80", "Anchura del pico al 80 %", along(r[80], p80), unit="x"))
+    out.append(Metric("width80", "Peak width at 80%", along(r[80], p80), unit="x"))
     pos = np.nonzero(yb > 0)[0]
     entrance = float(np.mean(yb[pos[:2]])) if len(pos) >= 2 else None
-    out.append(Metric("peak_entrance", "Cociente pico/entrada", ym / entrance if entrance and ok else None, unit=""))
+    out.append(Metric("peak_entrance", "Peak-to-entrance ratio", ym / entrance if entrance and ok else None, unit=""))
     return out
 
 
-def _pdd(x, y, edges, err=None, electrons: bool = True) -> list[Metric]:
+def _pdd(x, y, edges, err=None, electrons: bool = True, beam: float | None = None) -> list[Metric]:
+    """Dosis en profundidad de fotones o electrones. Los alcances se buscan en el sentido del haz (0.22.2: hasta
+    0.22.1 siempre hacia x creciente, y con un haz hacia −z salían del lado de la entrada o no salían): el del .in
+    (``beam``) si se sabe; si no, hacia x creciente salvo que la curva diga claramente lo contrario (la cola de
+    frenado en el extremo de x pequeña, :func:`beam_forward`, y el máximo en la mitad de x grande: con fotones la
+    dosis en el fondo no baja tanto y no se adivina). Las PDD a 10 y 20 cm, a esa profundidad desde z = 0 en el
+    sentido del haz."""
     xm, ym, i = peak(x, y)
-    out = [Metric("dmax", "Profundidad del máximo", xm, unit="x"), Metric("ymax", "Máximo", ym, unit="y")]
+    out = [Metric("dmax", "Depth of the maximum", xm, unit="x"), Metric("ymax", "Maximum", ym, unit="y")]
+    xc, yc = _clean(x, y)
+    reverse = False
+    if len(yc) >= 2 and (beam is None or not math.isfinite(beam) or abs(beam) < 0.5):
+        o = np.argsort(xc, kind="stable")
+        xs, ys = xc[o], yc[o]
+        reverse = not beam_forward(xs, ys) and xs[int(np.argmax(ys))] > 0.5 * (xs[0] + xs[-1])
+    sign = _direction(beam, not reverse)
+    # t: la profundidad en el sentido del haz (creciente); las posiciones se devuelven en x (= sign·t).
+    t = sign * xc
+    order = np.argsort(t, kind="stable")
+    t, yt = t[order], yc[order]
+    it = int(np.argmax(yt)) if len(yt) else -1
+
+    def back(v: float | None) -> float | None:
+        return None if v is None else float(sign * v)
+
     for p in (90, 80, 50):
-        out.append(Metric(f"R{p}", f"R{p}", crossing(x, y, p / 100.0 * ym, "right", i) if i >= 0 else None,
-                          unit="x"))
+        out.append(Metric(f"R{p}", f"R{p}", back(crossing(t, yt, p / 100.0 * ym, "right", it)) if i >= 0 and it >= 0
+                          else None, unit="x"))
     if electrons:
-        out.append(Metric("Rp", "Alcance práctico Rp", practical_range(x, y), unit="x",
-                          note="Tangente en la bajada más pronunciada hasta el fondo de frenado"))
-    p10 = value_at(x, y, 10.0)  # profundidades de 10 y 20 cm (las posiciones de penhmain están en cm)
-    p20 = value_at(x, y, 20.0)
-    out.append(Metric("pdd10", "PDD a 10 cm", 100 * p10 / ym if p10 is not None and ym else None, unit="%"))
-    out.append(Metric("pdd20", "PDD a 20 cm", 100 * p20 / ym if p20 is not None and ym else None, unit="%"))
-    out.append(Metric("pdd2010", "Cociente PDD20/PDD10", p20 / p10 if p10 and p20 is not None else None, unit=""))
+        out.append(Metric("Rp", "Practical range Rp", back(practical_range(t, yt)), unit="x",
+                          note="Tangent at the steepest falloff, extended to the bremsstrahlung background"))
+    p10 = value_at(t, yt, 10.0)  # profundidades de 10 y 20 cm (las posiciones de penhmain están en cm)
+    p20 = value_at(t, yt, 20.0)
+    out.append(Metric("pdd10", "PDD at 10 cm", 100 * p10 / ym if p10 is not None and ym else None, unit="%"))
+    out.append(Metric("pdd20", "PDD at 20 cm", 100 * p20 / ym if p20 is not None and ym else None, unit="%"))
+    out.append(Metric("pdd2010", "PDD20/PDD10 ratio", p20 / p10 if p10 and p20 is not None else None, unit=""))
     return out
 
 
 def practical_range(x, y) -> float | None:
     """Rp: la tangente en el punto de mayor pendiente (bajando, tras el máximo) corta el fondo (media del
-    último 10 % de la curva)."""
+    último 10 % de la curva). ``x``, creciente en el sentido del haz."""
     x, y = _clean(x, y)
     if len(y) < 6:
         return None
@@ -308,33 +367,33 @@ def _profile(x, y, edges, err=None) -> list[Metric]:
     right50 = crossing(x, y, 0.5 * ym, "right", i)
     center = 0.5 * (left50 + right50) if left50 is not None and right50 is not None else xm
     ycen = value_at(x, y, center) or ym
-    out = [Metric("center", "Centro (mitad de la anchura al 50 %)", center, unit="x"),
-           Metric("ycenter", "Valor en el centro", ycen, unit="y"),
-           Metric("fwhm", "Anchura a media altura (tamaño de campo)",
+    out = [Metric("center", "Center (midpoint of the width at 50%)", center, unit="x"),
+           Metric("ycenter", "Value at the center", ycen, unit="y"),
+           Metric("fwhm", "Full width at half maximum (field size)",
                   (right50 - left50) if left50 is not None and right50 is not None else None, unit="x")]
     c = int(np.argmin(np.abs(x - center)))
-    for side, name in (("left", "izquierda"), ("right", "derecha")):
+    for side, name in (("left", "Left"), ("right", "Right")):
         l80 = crossing(x, y, 0.8 * ycen, side, c)
         l20 = crossing(x, y, 0.2 * ycen, side, c)
         l90 = crossing(x, y, 0.9 * ycen, side, c)
         l10 = crossing(x, y, 0.1 * ycen, side, c)
         d82, d91 = _minus(l20, l80), _minus(l10, l90)
-        out.append(Metric(f"pen8020_{side}", f"Penumbra 80-20 {name}", abs(d82) if d82 is not None else None,
+        out.append(Metric(f"pen8020_{side}", f"{name} penumbra 80-20", abs(d82) if d82 is not None else None,
                           unit="x"))
-        out.append(Metric(f"pen9010_{side}", f"Penumbra 90-10 {name}", abs(d91) if d91 is not None else None,
+        out.append(Metric(f"pen9010_{side}", f"{name} penumbra 90-10", abs(d91) if d91 is not None else None,
                           unit="x"))
     if left50 is not None and right50 is not None and right50 > left50:
         half = 0.4 * (right50 - left50)  # 80 % central
         m = (x >= center - half) & (x <= center + half)
         if m.sum() >= 2:
             ymx, ymn = float(np.max(y[m])), float(np.min(y[m]))
-            out.append(Metric("flatness", "Planitud (80 % central)", 100 * (ymx - ymn) / (ymx + ymn) if ymx + ymn
-                              else None, unit="%", note="(máx − mín)/(máx + mín)"))
+            out.append(Metric("flatness", "Flatness (central 80%)", 100 * (ymx - ymn) / (ymx + ymn) if ymx + ymn
+                              else None, unit="%", note="(max − min)/(max + min)"))
             xs = x[m]
             mirror = np.interp(2 * center - xs, x, y)
-            out.append(Metric("symmetry", "Simetría (80 % central)",
+            out.append(Metric("symmetry", "Symmetry (central 80%)",
                               100 * float(np.max(np.abs(y[m] - mirror))) / ycen if ycen else None, unit="%",
-                              note="máx |D(x) − D(simétrico)| / D(centro)"))
+                              note="max |D(x) − D(mirrored)| / D(center)"))
     return out
 
 
@@ -343,10 +402,10 @@ def _lines(x, y, edges, err=None) -> list[Metric]:
     y = np.nan_to_num(np.asarray(y, dtype=np.float64))
     x = np.asarray(x, dtype=np.float64)
     tot = float(y.sum())
-    out = [Metric("emean", "Energía media", float((x * y).sum() / tot) if tot > 0 else None, unit="x"),
-           Metric("epeak", "Línea más probable", float(x[int(np.argmax(y))]) if len(y) else None, unit="x"),
-           Metric("area", "Probabilidad total", tot, unit="y"),
-           Metric("nlines", "Número de líneas", float(np.count_nonzero(y > 0)), unit="")]
+    out = [Metric("emean", "Mean energy", float((x * y).sum() / tot) if tot > 0 else None, unit="x"),
+           Metric("epeak", "Most probable line", float(x[int(np.argmax(y))]) if len(y) else None, unit="x"),
+           Metric("area", "Total probability", tot, unit="y"),
+           Metric("nlines", "Number of lines", float(np.count_nonzero(y > 0)), unit="")]
     return out
 
 
@@ -354,22 +413,22 @@ def _spectrum(x, y, edges, err=None, lines=()) -> list[Metric]:
     """Espectro (densidad por unidad de energía); ``lines``: energías exactas (posición, probabilidad), que cuentan
     en la energía media y en el área."""
     xm, ym, i = peak(x, y, refine=False)
-    out = [Metric("emean", "Energía media", mean_position(x, y, edges, lines), unit="x"),
-           Metric("epeak", "Energía del pico principal", xm, unit="x")]
+    out = [Metric("emean", "Mean energy", mean_position(x, y, edges, lines), unit="x"),
+           Metric("epeak", "Energy of the main peak", xm, unit="x")]
     if i >= 0:
         l50 = crossing(x, y, 0.5 * ym, "left", i)
         r50 = crossing(x, y, 0.5 * ym, "right", i)
-        out.append(Metric("fwhm", "Anchura a media altura del pico", (r50 - l50) if l50 is not None and r50 is not None
+        out.append(Metric("fwhm", "Peak width at half maximum", (r50 - l50) if l50 is not None and r50 is not None
                           else None, unit="x"))
     exact = float(sum(a for _p, a in lines))
     total = area(x, y, edges) + exact
-    out.append(Metric("area", "Área (probabilidad total)", total, unit="x·y"))
+    out.append(Metric("area", "Area (total probability)", total, unit="x·y"))
     if lines:
-        out.append(Metric("exact", "Con energía exacta", 100.0 * exact / total if total > 0 else None, unit="%",
-                          note="Intervalos de anchura cero del espectro (una energía repetida en SPECTR)"))
+        out.append(Metric("exact", "With an exact energy", 100.0 * exact / total if total > 0 else None, unit="%",
+                          note="Zero-width bins of the spectrum (an energy repeated in SPECTR)"))
     peaks = local_peaks(x, y, err=err)
     for k, (px, _py) in enumerate(peaks[1:4], start=2):
-        out.append(Metric(f"peak{k}", f"Pico {k}", px, unit="x"))
+        out.append(Metric(f"peak{k}", f"Peak {k}", px, unit="x"))
     return out
 
 
@@ -401,9 +460,9 @@ def _dvh(x, y, edges, err=None) -> list[Metric]:
     mean = float(np.trapezoid(ys, xs) / 100.0)
     pos = np.nonzero(y > 0)[0]
     dmax = float(x[pos[-1]]) if len(pos) else None
-    return [Metric("D98", "D98 (casi mínima)", d_at(98.0), unit="x"), Metric("D95", "D95", d_at(95.0), unit="x"),
-            Metric("D50", "D50 (mediana)", d_at(50.0), unit="x"), Metric("D2", "D2 (casi máxima)", d_at(2.0), unit="x"),
-            Metric("Dmean", "Dosis media", mean, unit="x"), Metric("Dmax", "Dosis máxima", dmax, unit="x")]
+    return [Metric("D98", "D98 (near minimum)", d_at(98.0), unit="x"), Metric("D95", "D95", d_at(95.0), unit="x"),
+            Metric("D50", "D50 (median)", d_at(50.0), unit="x"), Metric("D2", "D2 (near maximum)", d_at(2.0), unit="x"),
+            Metric("Dmean", "Mean dose", mean, unit="x"), Metric("Dmax", "Maximum dose", dmax, unit="x")]
 
 
 _PRESET_FUNCS: dict[str, Callable] = {"general": _general, "bragg": _bragg, "pdd": _pdd, "perfil": _profile,
@@ -411,13 +470,17 @@ _PRESET_FUNCS: dict[str, Callable] = {"general": _general, "bragg": _bragg, "pdd
 
 
 def compute(preset: str, x, y, err=None, edges=None, *, resamples: int = RESAMPLES, seed: int = 12345,
-            lines=None) -> list[Metric]:
+            lines=None, beam: float | None = None) -> list[Metric]:
     """Medidas de un conjunto, con su incertidumbre (si se da ``err``, 1 sigma). ``lines``: posiciones exactas con
-    su área, [(x, área)] (las energías exactas de un espectro), en las medidas que las cuentan (área y medias)."""
+    su área, [(x, área)] (las energías exactas de un espectro), en las medidas que las cuentan (área y medias).
+    ``beam``: el coseno del eje del haz con el eje x de la curva (:func:`beam_cosine`, si la curva va a lo largo de z:
+    :func:`along_z`), para las de dosis en profundidad; None si no se sabe."""
     fn = _PRESET_FUNCS[preset]
     if lines and preset in ("general", "espectro"):
         fixed = [(float(p), float(a)) for p, a in lines]
         fn = (lambda f: lambda x_, y_, ed_, er_: f(x_, y_, ed_, er_, fixed))(fn)
+    elif beam is not None and preset in ("bragg", "pdd"):
+        fn = (lambda f, b: lambda x_, y_, ed_, er_: f(x_, y_, ed_, er_, beam=b))(fn, float(beam))
     x = np.asarray(x, dtype=np.float64)
     y = np.asarray(y, dtype=np.float64)
     base = fn(x, y, edges, err)
@@ -445,13 +508,13 @@ def guess_preset(kind: str, x_name: str = "", primary: int | None = None, discre
     if kind == "ct-dvh" or kind.startswith("dvh"):
         return "dvh"
     if kind in ("depth-dose", "ct-ddose", "p3d-depth") or (kind in ("z-dose", "ct-z-dose", "profile")
-                                                          and x_name in ("z", "profundidad")):
+                                                          and x_name in ("z", "depth")):
         if primary in (4, 5):
             return "bragg"
         return "pdd"
     if kind in ("x-dose", "y-dose", "ct-x-dose", "ct-y-dose", "p3d-x", "p3d-y") or x_name in ("x", "y", "r"):
         return "perfil"
-    if x_name in ("E", "E depositada"):
+    if x_name in ("E", "deposited energy"):
         return "espectro"
     return "general"
 
@@ -478,5 +541,5 @@ def unit_of(metric: Metric, x_unit: str, y_unit: str) -> str:
                                                                                                 metric.unit)
 
 
-__all__ = ["Metric", "PRESETS", "area", "beam_forward", "compute", "crossing", "guess_preset", "local_peaks",
-           "mean_position", "peak", "practical_range", "product_unit", "unit_of", "usable", "value_at"]
+__all__ = ["Metric", "PRESETS", "along_z", "area", "beam_cosine", "beam_forward", "compute", "crossing", "guess_preset",
+           "local_peaks", "mean_position", "peak", "practical_range", "product_unit", "unit_of", "usable", "value_at"]

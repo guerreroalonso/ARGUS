@@ -61,6 +61,27 @@ def penhan_setup(settings: QSettings | None = None) -> PenhanSetup:
     return PenhanSetup(path(PENHAN_DB_KEY), path(PENHMAT_KEY), path(PENHMAIN_KEY), off, path(ENDF_KEY))
 
 
+def effective_penhan_setup(settings: QSettings | None = None) -> PenhanSetup:
+    """0.23.0 (ADR-036): what ARGUS uses to generate .mat files and find the database: the user's choices, with
+    PENHAN of ARGUS for what they have not chosen (its penhmat if they have not chosen theirs nor said that it is not
+    needed; its database if they have not chosen one). ``penhan_setup`` stays what the user chose (the dialog
+    «penhan programs» shows and saves that)."""
+    from ..penhan.bundle import find_bundle
+
+    setup = penhan_setup(settings)
+    b = find_bundle()
+    if b is None or not b.ok:
+        return setup
+    out = PenhanSetup(setup.database, setup.penhmat, setup.penhmain, setup.penhmat_off, setup.endf)
+    if not setup.configured:
+        out.penhmat = b.penhmat
+        out.bundled_penhmat = True
+        out.database = b.database  # (the one its penhmat reads)
+    elif setup.database is None:
+        out.database = b.database
+    return out
+
+
 def save_penhan_setup(setup: PenhanSetup, settings: QSettings | None = None) -> None:
     """Guarda dónde está todo. La carpeta de los ENDF que es la ENDF_data de la base de datos se guarda vacía («la
     de la base de datos»): así sigue a la base de datos si esta cambia (revisión de 0.16)."""
@@ -194,3 +215,62 @@ def saved_material_colors(session, settings: QSettings | None = None) -> dict[in
     except (ValueError, TypeError, AttributeError):
         pass
     return colors
+
+
+# 0.23.0 (ADR-036): which program runs the simulations (Rafael, 14-12-2026: «elegir si usar la ruta de penhan, penhan
+# CPU o penhan GPU»): «own» (the user's penhmain), «cpu» or «gpu» (PENHAN of ARGUS); its processes and the version of
+# the GPU program («fast» or «exact»).
+RUN_ENGINE_KEY = "run/engine"
+RUN_JOBS_KEY = "run/jobs"
+RUN_GPU_KEY = "run/gpu"
+
+
+def run_engine(settings: QSettings | None = None, bundle=None) -> str:
+    """The program chosen last time; the first time, PENHAN of ARGUS on the CPU if it is installed and the user has
+    not chosen a penhmain of their own (and their own penhmain otherwise)."""
+    from ..penhan import bundle as bd
+
+    s = settings or app_settings()
+    v = str(s.value(RUN_ENGINE_KEY, "") or "")
+    if v in bd.ENGINES:
+        return v
+    b = bundle if bundle is not None else bd.find_bundle()
+    if b is None or penhan_setup(s).penhmain is not None:
+        return bd.ENGINE_OWN
+    # 0.23.1 (ADR-037): the first time, what suits this computer: the NVIDIA card when the test of PENHAN ran on it
+    # (penhan/machine.py; the installer does it), the processors otherwise.
+    from ..penhan import machine
+
+    prof = machine.load_profile()
+    return prof.recommended_engine() if prof is not None else bd.ENGINE_CPU
+
+
+def run_engine_chosen(settings: QSettings | None = None) -> bool:
+    """0.23.1: has the user chosen a program already (if not, ARGUS chooses what suits this computer and the case)?"""
+    from ..penhan import bundle as bd
+
+    s = settings or app_settings()
+    return str(s.value(RUN_ENGINE_KEY, "") or "") in bd.ENGINES
+
+
+def run_jobs(settings: QSettings | None = None, default: int = 1) -> int:
+    """Processes of PENHAN of ARGUS on the CPU chosen last time (``default`` the first time)."""
+    s = settings or app_settings()
+    try:
+        return max(int(s.value(RUN_JOBS_KEY, default)), 1)
+    except (TypeError, ValueError):
+        return max(int(default), 1)
+
+
+def run_gpu(settings: QSettings | None = None) -> str:
+    s = settings or app_settings()
+    v = str(s.value(RUN_GPU_KEY, "") or "")
+    return v if v in ("fast", "exact") else "fast"
+
+
+def save_run_choice(engine: str, jobs: int, gpu: str, settings: QSettings | None = None) -> None:
+    s = settings or app_settings()
+    s.setValue(RUN_ENGINE_KEY, engine)
+    s.setValue(RUN_JOBS_KEY, int(jobs))
+    s.setValue(RUN_GPU_KEY, gpu)
+    s.sync()

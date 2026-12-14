@@ -44,9 +44,9 @@ def test_rename_body_updates_every_reference():
     # Las mismas tablas (salvo la etiqueta) y los mismos materiales.
     pts, dirs = random_points(*SCENE, 4000)
     assert np.array_equal(materials(geo, pts, dirs)[1], materials(geo2, pts, dirs)[1])
-    with pytest.raises(EditError, match="Ya hay"):
+    with pytest.raises(EditError, match="There is already"):
         sf.rename_body(doc2, geo2, geo2.find_body("CUBO").index, "2")
-    with pytest.raises(EditError, match="envolvente"):
+    with pytest.raises(EditError, match="enclosure"):
         sf.rename_body(doc2, geo2, geo2.nbodys, "X")
 
 
@@ -83,8 +83,8 @@ def test_side_flip_and_overlap_guard(tmp_path):
     sf.set_side(doc, geo, a, lab_x, +1)  # la caja pasa a ser «fuera de los planos x»: invade a la otra
     _, doc, geo = roundtrip(doc)
     rep = new_problems(old, geo, [SCENE, (np.array([900.0, -60, -60]), np.array([1300.0, 60, 60]))])
-    assert not rep.ok and "se solapan" in rep.message()
-    with pytest.raises(EditError, match="solapan"):
+    assert not rep.ok and "overlap" in rep.message()
+    with pytest.raises(EditError, match="overlap"):
         guard(SCENE, ["3"])(old, geo)
     # Volver a dejarlo como estaba no crea nada nuevo.
     sf.set_side(doc, geo, geo.find_body("3").index, lab_x, -1)
@@ -108,9 +108,9 @@ def test_cut_a_body_with_a_new_plane(tmp_path, need_probe):
     # Quitarla deja el cubo como estaba (y la superficie, que ya no usa nadie, se borra).
     notes = sf.remove_surface(doc, geo, geo.find_body("1").index, lab)
     _, doc, geo = roundtrip(doc)
-    assert any("borrada" in n for n in notes) and find_element(doc, "surface", lab) is None
+    assert any("deleted" in n for n in notes) and find_element(doc, "surface", lab) is None
     assert list(materials(geo, pts)[1]) == [1, 1, 1]
-    with pytest.raises(EditError, match="única"):
+    with pytest.raises(EditError, match="only surface"):
         d, g = load_text("t\n" + "0" * 64 + "\nSURFACE (   1)\nINDICES=( 1, 1, 1, 0,-1)\n" + "0" * 64 +
                          "\nBODY    (   1)\nMATERIAL(   1)\nSURFACE (   1), SIDE POINTER=(-1)\n" + "0" * 64 +
                          "\nEND      " + "0" * 55 + "\n", tmp_path, "una.geo")
@@ -166,7 +166,7 @@ def test_edit_implicit_coefficients(tmp_path, need_probe):
     # Elipsoide: el doble de ancho en x.
     sf.set_implicit(s, {"AXX": 1 / 10000.0 ** 2})
     text, doc, geo = roundtrip(doc)
-    assert sf.classify(geo.surface(geo.body(geo.find_body("2").index).surfaces[0]).q) in ("elipsoide", "esfera")
+    assert sf.classify(geo.surface(geo.body(geo.find_body("2").index).surfaces[0]).q) in ("ellipsoid", "sphere")
     assert list(materials(geo, np.array([[8000.0, 0, 0], [0.0, 8000, 0]]))[0]) == [2, geo.nbodys]
     # Con giro y desplazamiento tras la línea de unos.
     sf.set_implicit(find_element(doc, "surface", "5"), {}, {"PHI": 90.0, "Z-SHIFT": 10.0})
@@ -175,9 +175,9 @@ def test_edit_implicit_coefficients(tmp_path, need_probe):
     assert list(materials(geo, np.array([[0.0, 8000, 10], [8000.0, 0, 10]]))[0]) == [2, geo.nbodys]
     pts, dirs = random_points(np.full(3, -11000.0), np.full(3, 11000.0), 3000)
     assert_pengeom_agrees(text, tmp_path, pts, dirs)
-    with pytest.raises(EditError, match="cero"):
+    with pytest.raises(EditError, match="zero"):
         sf.set_implicit(find_element(doc, "surface", "5"), dict.fromkeys(("AXX", "AYY", "AZZ", "A0"), 0.0))
-    with pytest.raises(EditError, match="reducida"):
+    with pytest.raises(EditError, match="reduced"):
         sf.set_implicit(find_element(doc, "surface", "1"), {"AXX": 1.0})
 
 
@@ -187,7 +187,7 @@ def test_new_implicit_surface_limits_a_body(tmp_path, need_probe):
     # Cono de eje z con vértice en (0, 0, 600): x² + y² − (z − 600)² = 0; el cubo queda por dentro (F < 0).
     lab = sf.new_implicit(doc, geo, cube, {"AXX": 1.0, "AYY": 1.0, "AZZ": -1.0}, {"Z-SHIFT": 600.0})
     _, doc, geo = roundtrip(doc)
-    assert "cono" in find_element(doc, "surface", lab).description
+    assert "cone" in find_element(doc, "surface", lab).description
     sf.add_surface(doc, geo, geo.find_body("1").index, lab, -1)
     text, doc, geo = roundtrip(doc)
     pts = np.array([[240.0, 0, 450], [100.0, 0, 450], [200.0, 200, 100]])
@@ -197,17 +197,17 @@ def test_new_implicit_surface_limits_a_body(tmp_path, need_probe):
 
 
 def test_classify_every_reduced_form():
-    expected = {"plano": "plano", "esfera": "esfera", "esfera imaginaria": "vacía (sin puntos reales)",
-                "cilindro": "cilindro", "par de planos": "par de planos paralelos",
-                "hiperboloide de una hoja": "hiperboloide de una hoja",
-                "hiperboloide de dos hojas": "hiperboloide de dos hojas", "cono": "cono",
-                "paraboloide": "paraboloide de revolución", "cilindro hiperbólico": "cilindro hiperbólico",
-                "cilindro parabólico": "cilindro parabólico", "paraboloide hiperbólico": "paraboloide hiperbólico"}
+    expected = {"plane": "plane", "sphere": "sphere", "imaginary sphere": "empty (no real points)",
+                "cylinder": "cylinder", "pair of parallel planes": "pair of parallel planes",
+                "one-sheet hyperboloid": "one-sheet hyperboloid",
+                "two-sheet hyperboloid": "two-sheet hyperboloid", "cone": "cone",
+                "paraboloid": "paraboloid of revolution", "hyperbolic cylinder": "hyperbolic cylinder",
+                "parabolic cylinder": "parabolic cylinder", "hyperbolic paraboloid": "hyperbolic paraboloid"}
     for idx, name in REDUCED_NAMES.items():
         q = rotshf(0.3, 0.7, 1.1, 150.0, -2.0, 0.5, reduced_to_implicit(idx, 2.0, 2.0, 2.0))
         assert sf.classify(q) == expected[name], (idx, name)
-    assert sf.classify(reduced_to_implicit((1, 1, 1, 0, -1), 1.0, 2.0, 3.0)) == "elipsoide"
-    assert sf.classify(reduced_to_implicit((1, 1, 0, 0, -1), 1.0, 2.0, 1.0)) == "cilindro elíptico"
+    assert sf.classify(reduced_to_implicit((1, 1, 1, 0, -1), 1.0, 2.0, 3.0)) == "ellipsoid"
+    assert sf.classify(reduced_to_implicit((1, 1, 0, 0, -1), 1.0, 2.0, 1.0)) == "elliptic cylinder"
 
 
 def test_transform_surface_moves_reduced_and_implicit_forms():
@@ -237,7 +237,7 @@ def test_overlap_report_on_the_user_geometries_is_clean():
     path = CORPUS / "pengeomjar/well"
     geo = compile_geometry(load_geometry(path), base_dir=path.parent)
     rep = check_overlaps(geo, random_points(np.full(3, -4.0), np.full(3, 5.2), 40000, seed=3)[0], 1e-9)
-    assert not rep.ok and "«5»" in rep.message() and "«6»" in rep.message()
+    assert not rep.ok and "“5”" in rep.message() and "“6”" in rep.message()
 
 
 def test_locator_sees_the_same_regions_as_the_overlap_envelopes():

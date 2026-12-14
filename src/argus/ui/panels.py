@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 
 from ..core.diagnostics import Severity
 from ..core.fortran_io import display_record
+from ..core.numfmt import plural
 from ..pengeom.compiler import body_title
 from ..pengeom.model import SurfaceElement
 from ..pengeom.quadric import reduced_name
@@ -52,7 +53,7 @@ class GeometryTree(QTreeWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setHeaderLabels(["Elemento", "Material"])
+        self.setHeaderLabels(["Element", "Material"])
         self.setColumnWidth(0, 230)
         self.setUniformRowHeights(True)
         self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -139,7 +140,7 @@ class PropertiesPanel(QTextBrowser):
 
     def show_body(self, session, kb: int | None) -> None:
         if session is None or not session.ok:
-            self.setHtml("<p style='color:#777'>Sin geometría.</p>")
+            self.setHtml("<p style='color:#777'>No geometry.</p>")
             return
         geo = session.geo
         if not kb:
@@ -147,49 +148,49 @@ class PropertiesPanel(QTextBrowser):
             return
         b = geo.body(kb)
         rows = []
-        rows.append(("Índice PENGEOM", str(kb)))
+        rows.append(("PENGEOM index", str(kb)))
         lab = geo.balias(kb).strip()
-        rows.append(("Etiqueta", html.escape(lab) if lab else "<i>sin etiqueta propia</i>"))
-        kind = "envolvente" if b.origin == "enclosure" else ("caja CT" if b.origin == "ct" else
-                                                            ("módulo" if b.is_module else "cuerpo"))
+        rows.append(("Label", html.escape(lab) if lab else "<i>no user label</i>"))
+        kind = "enclosure" if b.origin == "enclosure" else ("CT box" if b.origin == "ct" else
+                                                           ("module" if b.is_module else "body"))
         if b.origin == "clone":
-            kind += f" (clon del n.º {b.clone_of})"
-        rows.append(("Tipo", kind))
-        mat = "0 (vacío)" if b.material == 0 else ("CT (vóxeles)" if b.material == 9999 else str(b.material))
+            kind += f" (clone of no. {b.clone_of})"
+        rows.append(("Type", kind))
+        mat = "0 (void)" if b.material == 0 else ("CT (voxels)" if b.material == 9999 else str(b.material))
         if b.material in self.material_names:
             mat += f" · {html.escape(self.material_names[b.material])}"
         rows.append(("Material", mat))
-        rows.append(("Madre", str(b.mother) if b.mother else "—"))
+        rows.append(("Mother", str(b.mother) if b.mother else "—"))
         if b.is_module:
             ds = [d for d in dict.fromkeys(b.daughters) if d != kb]
-            rows.append(("Hijas", ", ".join(map(str, ds)) or "—"))
+            rows.append(("Daughters", ", ".join(map(str, ds)) or "—"))
         else:
-            rows.append(("Cuerpos limitantes", ", ".join(map(str, b.limiting)) or "—"))
+            rows.append(("Limiting bodies", ", ".join(map(str, b.limiting)) or "—"))
         if b.element is not None and b.document is not None:
             name = b.document.path or ""
-            rows.append(("Definido en", f"{html.escape(name.split('/')[-1].split(chr(92))[-1])}, línea "
-                                        f"{b.element.first_line + 1}"))
+            rows.append(("Defined in", f"{html.escape(name.split('/')[-1].split(chr(92))[-1])}, line "
+                                       f"{b.element.first_line + 1}"))
         out = [f"<h3 style='margin:4px 0'>{html.escape(body_title(geo, kb))}</h3><table cellspacing=3>"]
         for k, v in rows:
             out.append(f"<tr><td style='color:#666'>{k}</td><td><b>{v}</b></td></tr>")
         out.append("</table>")
         own = list(b.own_surfaces())
         if own:
-            out.append("<h4 style='margin:8px 0 2px 0'>Superficies limitantes</h4>")
-            out.append("<table cellspacing=2><tr style='color:#666'><td>Sup.</td><td>Etiqueta</td>"
-                       "<td>Tipo</td><td>Lado</td></tr>")
+            out.append("<h4 style='margin:8px 0 2px 0'>Limiting surfaces</h4>")
+            out.append("<table cellspacing=2><tr style='color:#666'><td>Surf.</td><td>Label</td>"
+                       "<td>Type</td><td>Side</td></tr>")
             for ks, side in own:
                 s = geo.surface(ks)
-                slab = s.label.strip() if s.origin == "user" else ("clon" if s.origin == "clone" else "—")
+                slab = s.label.strip() if s.origin == "user" else ("clone" if s.origin == "clone" else "—")
                 kind = "?"
                 el = s.element
                 if isinstance(el, SurfaceElement):
-                    kind = "implícita" if el.implicit else reduced_name(el.indices)
+                    kind = "implicit" if el.implicit else reduced_name(el.indices)
                 elif s.origin == "ct":
-                    kind = "plano (CT)"
+                    kind = "plane (CT)"
                 elif s.origin == "enclosure":
-                    kind = "esfera envolvente"
-                sgn = "−1 (dentro, F&lt;0)" if side < 0 else "+1 (fuera, F&gt;0)"
+                    kind = "enclosure sphere"
+                sgn = "−1 (inside, F&lt;0)" if side < 0 else "+1 (outside, F&gt;0)"
                 out.append(f"<tr><td>{ks}</td><td>{html.escape(slab)}</td><td>{kind}</td><td>{sgn}</td></tr>")
             out.append("</table>")
         self.setHtml("".join(out))
@@ -199,33 +200,33 @@ class PropertiesPanel(QTextBrowser):
         nb = sum(1 for b in geo.bodies if not b.is_module and b.origin != "enclosure")
         nm = sum(1 for b in geo.bodies if b.is_module and b.origin != "enclosure")
         mats = geo.materials()
-        rows = [("Fichero", html.escape(session.name)),
-                ("Título", html.escape(session.doc.title)),
-                ("Superficies", str(geo.nsurf)),
-                ("Cuerpos", str(nb)),
-                ("Módulos", str(nm)),
-                ("Materiales", ", ".join(map(str, mats)) or "—"),
-                ("Envolvente", "añadida por PENGEOM (esfera R=1e7)" if geo.enclosure_added
-                 else f"módulo raíz {geo.nbodys}")]
+        rows = [("File", html.escape(session.name)),
+                ("Title", html.escape(session.doc.title)),
+                ("Surfaces", str(geo.nsurf)),
+                ("Bodies", str(nb)),
+                ("Modules", str(nm)),
+                ("Materials", ", ".join(map(str, mats)) or "—"),
+                ("Enclosure", "added by PENGEOM (sphere R=1e7)" if geo.enclosure_added
+                 else f"root module {geo.nbodys}")]
         if session.parinp:
             if session.parinp_provisional:
-                src = "provisionales: los escritos en el .geo, sin .in"
+                src = "provisional: the values written in the .geo, without a .in"
             elif session.input_file is not None:
-                src = "de " + session.input_file.path.name
+                src = "from " + session.input_file.path.name
             else:
-                src = "del .in"
+                src = "from the .in"
             vals = session.parinp
             shown = ", ".join(f"{v:g}" for v in vals[:MAX_PARINP_SHOWN])
             if len(vals) > MAX_PARINP_SHOWN:  # un .in con PARINP enormes no debe congelar el panel
-                shown += f", … ({len(vals)} valores)"
+                shown += f", … ({plural(len(vals), 'value')})"
             rows.append(("PARINP", shown + f"  ({html.escape(src)})"))
         lo, hi = session.bounds
-        rows.append(("Extensión (cm)", " × ".join(f"{h - l:.4g}" for l, h in zip(lo, hi))))
-        out = ["<h3 style='margin:4px 0'>Geometría</h3><table cellspacing=3>"]
+        rows.append(("Extent (cm)", " × ".join(f"{h - l:.4g}" for l, h in zip(lo, hi))))
+        out = ["<h3 style='margin:4px 0'>Geometry</h3><table cellspacing=3>"]
         for k, v in rows:
             out.append(f"<tr><td style='color:#666'>{k}</td><td><b>{v}</b></td></tr>")
-        out.append("</table><p style='color:#777'>Haga clic en un cuerpo (en el corte o en el árbol) "
-                   "para ver sus propiedades.</p>")
+        out.append("</table><p style='color:#777'>Click a body (in the slice or in the tree) "
+                   "to see its properties.</p>")
         return "".join(out)
 
 
@@ -307,6 +308,12 @@ class InputTextView(SourceText):
 
     MODIFIED = "#fff7d6"
     STOP = "#f8d7da"
+    lineActivated = Signal(int)  # double click on a line (0.21.0: it opens in the .in tab, where it can be written)
+
+    def mouseDoubleClickEvent(self, e) -> None:
+        super().mouseDoubleClickEvent(e)
+        if e.button() == Qt.MouseButton.LeftButton and self.toPlainText():
+            self.lineActivated.emit(self.cursorForPosition(e.position().toPoint()).blockNumber())
 
     def show_input(self, ctrl) -> None:
         if ctrl is None:

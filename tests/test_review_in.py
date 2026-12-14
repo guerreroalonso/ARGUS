@@ -70,10 +70,10 @@ def test_file_names_with_spaces_are_valid_for_penhmain(tmp_path):
     shutil.copy2(CASE / "cubo-esfera.geo", tmp_path / "cubo esfera.geo")
     doc = parse_in_file(p)
     assert not doc.diagnostics.errors and doc.model.geomfn == "cubo esfera.geo"
-    assert any("espacios" in (ln.warning or "") for ln in doc.lines)
+    assert any("has spaces" in (ln.warning or "") for ln in doc.lines)
     # Un comentario que empieza antes de la columna 28 sí es un error.
     bad = parse_in_text(_replace(_case_text(), "GEOMFN", "GEOMFN cubo.geo [Geometry file]"))
-    assert any("columna 28" in (ln.error or "") for ln in bad.lines)
+    assert any("column 28" in (ln.error or "") for ln in bad.lines)
 
 
 def test_a_20_character_name_followed_by_the_comment_is_valid():

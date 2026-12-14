@@ -115,7 +115,7 @@ def _table_at(lines: list[str], i: int) -> tuple[MaterialTable | None, int]:
     if len(names) != n:
         names = header.split()
     if len(names) != n:
-        names = [f"columna {k + 1}" for k in range(n)]
+        names = [f"column {k + 1}" for k in range(n)]
     units = [""] * n
     clean = []
     for k, nm in enumerate(names):

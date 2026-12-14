@@ -82,7 +82,7 @@ def test_misaligned_parameter_keyword():
                              "THETA=  (+1.000000000000000E+00,   0)", SEP, END))
     assert 2012 in codes(doc)
     msg = doc.diagnostics.errors[0].message
-    assert "alineada a la derecha" in msg
+    assert "right-aligned" in msg
 
 
 def test_scale_too_small_unless_parinp():
@@ -99,7 +99,7 @@ def test_value_without_decimal_point_warns():
     doc = parse_geo_text(geo("SURFACE (   1)", "INDICES=( 1, 1, 1, 0,-1)",
                              "X-SCALE=(250                   ,   0)", SEP, *BODY, END))
     warns = [d for d in doc.diagnostics if d.severity == 1]
-    assert any("decimales" in d.message for d in warns)
+    assert any("decimals" in d.message for d in warns)
     assert doc.elements[0].params[0].value == pytest.approx(2.5e-13)
 
 

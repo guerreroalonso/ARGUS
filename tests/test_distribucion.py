@@ -94,7 +94,7 @@ def test_arguments_of_the_finder_are_dropped():
 
     assert clean_argv(["-psn_0_1234567", "caso.in"]) == ["caso.in"]
     args = build_parser().parse_args(clean_argv(["-psn_0_99"]))
-    assert args.fichero is None and args.comprobar is None
+    assert args.file is None and args.check is None
 
 
 def test_the_check_option():
@@ -102,11 +102,12 @@ def test_the_check_option():
     from argus.comprobar import REPORT_NAME as NAME
 
     p = build_parser()
-    assert p.parse_args(["--comprobar"]).comprobar == ""  # sin fichero: el de por omisión
-    assert p.parse_args(["--comprobar", "informe.txt"]).comprobar == "informe.txt"
-    assert p.parse_args([]).comprobar is None
-    assert REPORT_NAME == NAME
-    assert "--comprobar" in p.format_help()
+    for option in ("--check", "--comprobar"):  # --comprobar: the name before 0.18.0 (packaging/construir.py uses it)
+        assert p.parse_args([option]).check == ""  # sin fichero: el de por omisión
+        assert p.parse_args([option, "report.txt"]).check == "report.txt"
+    assert p.parse_args([]).check is None
+    assert REPORT_NAME == NAME == "argus_check.txt"
+    assert "--check" in p.format_help()
 
 
 @pytest.mark.gui
@@ -116,14 +117,15 @@ def test_main_with_check_runs_the_checks_and_not_the_window(monkeypatch, qapp, t
 
     calls = []
     monkeypatch.setattr(sys, "excepthook", sys.excepthook)  # main() pone el suyo: se deja como estaba
-    monkeypatch.setattr(app, "_install_translations", lambda a: None)  # sin cambiar el idioma a las demás pruebas
+    monkeypatch.setattr(app, "_english_numbers", lambda: None)  # without changing Qt's locale for the other tests
     monkeypatch.setattr(comprobar, "run_checks", lambda a, path=None: calls.append((a, path)) or 7)
     monkeypatch.setattr(main_window, "MainWindow", lambda *a, **k: pytest.fail("no debe abrir la ventana"))
     before = (qapp.style().name(), qapp.applicationName(), qapp.organizationName(), qapp.windowIcon())
     try:
-        assert app.main(["--comprobar", str(tmp_path / "i.txt")]) == 7
+        assert app.main(["--check", str(tmp_path / "i.txt")]) == 7
         assert calls == [(qapp, str(tmp_path / "i.txt"))]
-        assert app.main(["--comprobar"]) == 7 and calls[-1][1] is None
+        assert app.main(["--check"]) == 7 and calls[-1][1] is None
+        assert app.main(["--comprobar", str(tmp_path / "c.txt")]) == 7 and calls[-1][1] == str(tmp_path / "c.txt")
     finally:  # main() da a la aplicación su estilo, su nombre y su icono: se dejan como estaban
         qapp.setStyle(before[0])
         qapp.setApplicationName(before[1])
@@ -188,20 +190,20 @@ def test_argus_application_takes_the_files_that_macos_asks_to_open(tmp_path):
 def test_report_result_and_text():
     from argus.comprobar import FAIL, INFO, OK, Report, Result
 
-    r = Report(header=["Sistema: prueba"])
+    r = Report(header=["System: test"])
     r.results += [Result("Una", OK, "bien", 1.25), Result("Otra", INFO, "depende del ordenador")]
     assert r.ok and r.status_of("Otra") == INFO and r.status_of("Ninguna") is None
     text = r.text()
-    assert "[ OK  ] Una (1,2 s)" in text or "[ OK  ] Una (1,3 s)" in text
-    assert "[INFO ] Otra" in text and "Resultado: todo correcto." in text
+    assert "[ OK  ] Una (1.2 s)" in text or "[ OK  ] Una (1.3 s)" in text
+    assert "[INFO ] Otra" in text and "Result: all checks passed." in text
     r.dialogs.append("Error: algo")
-    assert not r.ok and "[AVISO] Apareció un aviso: Error: algo" in r.text()
+    assert not r.ok and "[WARN ] A dialog appeared: Error: algo" in r.text()
     r.dialogs.clear()
     r.results.append(Result("Mala", FAIL, "ValueError: x"))
-    assert not r.ok and "hay problemas" in r.text()
+    assert not r.ok and "there are problems" in r.text()
     r.results.pop()
-    r.aborted = "La comprobación no terminó en 5 s."
-    assert not r.ok and "[FALLO] La comprobación no terminó" in r.text()
+    r.aborted = "The check did not finish in 5 s."
+    assert not r.ok and "[FAIL ] The check did not finish" in r.text()
 
 
 def test_the_sample_geometry_is_a_sphere_in_a_box():
@@ -224,31 +226,32 @@ def test_check_dicom_writes_and_reads_a_ct(tmp_path):
 
 
 @pytest.fixture
-def spanish_qt(qapp):
-    """Las traducciones de Qt que pone ``argus.app.main`` (y se quitan después: las demás pruebas van sin ellas)."""
-    from argus.app import _install_translations
+def english_numbers_qt(qapp):
+    """The Qt locale that ``argus.app.main`` sets (numbers with a decimal point, 0.18.0), restored afterwards: the
+    other tests run with the default one."""
+    from PySide6.QtCore import QLocale
 
-    _install_translations(qapp)
+    from argus.app import _english_numbers
+
+    before = QLocale()
+    _english_numbers()
     yield qapp
-    tr = getattr(qapp, "_argus_translator", None)
-    if tr is not None:
-        qapp.removeTranslator(tr)
-        del qapp._argus_translator
+    QLocale.setDefault(before)
 
 
 @pytest.mark.gui
-def test_the_whole_check_from_the_source(spanish_qt, tmp_path):
+def test_the_whole_check_from_the_source(english_numbers_qt, tmp_path):
     from argus.comprobar import run_checks
 
     report = tmp_path / "informe.txt"
     before = os.environ.get("ARGUS_SETTINGS")
-    assert run_checks(spanish_qt, report, hard_exit=False) == 0, report.read_text(encoding="utf-8")
+    assert run_checks(english_numbers_qt, report, hard_exit=False) == 0, report.read_text(encoding="utf-8")
     text = report.read_text(encoding="utf-8")
-    for name in ("Traducciones de Qt", "Numba", "Ventana de ARGUS", "Lectura de un TAC", "Gráficas",
-                 "Animaciones GIF", "Vídeos", "OpenGL"):
+    for name in ("Numbers in Qt", "Numba", "ARGUS window", "Reading a CT", "Plots", "GIF animations", "Videos",
+                 "OpenGL"):
         assert name in text
-    assert "Resultado: todo correcto." in text
-    assert re.search(r"^\[\s*OK\s*\] Ventana de ARGUS", text, re.MULTILINE)
+    assert "Result: all checks passed." in text
+    assert re.search(r"^\[\s*OK\s*\] ARGUS window", text, re.MULTILINE)
     assert os.environ.get("ARGUS_SETTINGS") == before  # los ajustes de prueba se quitan al terminar
 
 
@@ -268,7 +271,7 @@ def test_a_dialog_during_the_check_is_closed_and_reported(monkeypatch, qapp, tmp
     report = tmp_path / "informe.txt"
     assert comprobar.run_checks(qapp, report, hard_exit=False) == 1
     text = report.read_text(encoding="utf-8")
-    assert "[AVISO] Apareció un aviso: Gráficas: No se puede dibujar" in text
+    assert "[WARN ] A dialog appeared: Gráficas: No se puede dibujar" in text
 
 
 @pytest.mark.gui
@@ -288,10 +291,10 @@ def test_a_check_that_does_not_end_writes_what_there_is(monkeypatch, qapp, tmp_p
 
     for name in ("check_numba", "check_window", "check_video", "check_opengl", "check_gif", "check_plots"):
         monkeypatch.setattr(comprobar, name, lambda *a, **k: (comprobar.OK, "rápida"))
-    monkeypatch.setattr(comprobar, "check_translations", lambda app: slow())
+    monkeypatch.setattr(comprobar, "check_numbers", lambda: slow())
     report = tmp_path / "informe.txt"
     assert comprobar.run_checks(qapp, report, timeout_s=0.5, hard_exit=False) == 1
-    assert "La comprobación no terminó en 0 s." in report.read_text(encoding="utf-8")
+    assert "The check did not finish in 0 s." in report.read_text(encoding="utf-8")
 
 
 @pytest.mark.gui
@@ -305,7 +308,7 @@ def test_a_check_that_fails_says_what_and_where(monkeypatch, qapp, tmp_path):
     def broken():
         raise ValueError("sin datos")
 
-    for name in ("check_translations", "check_numba", "check_window", "check_video", "check_opengl", "check_gif",
+    for name in ("check_numbers", "check_numba", "check_window", "check_video", "check_opengl", "check_gif",
                  "check_dicom"):
         monkeypatch.setattr(comprobar, name, lambda *a, **k: (comprobar.OK, "rápida"))
     monkeypatch.setattr(comprobar, "check_plots", broken)
@@ -313,8 +316,8 @@ def test_a_check_that_fails_says_what_and_where(monkeypatch, qapp, tmp_path):
     assert comprobar.run_checks(qapp, report, hard_exit=False) == 1
     alt = tmp_path / comprobar.REPORT_NAME
     text = alt.read_text(encoding="utf-8")
-    assert "[FALLO] Gráficas (Matplotlib)" in text
-    assert "ValueError: sin datos (en test_distribucion.py:" in text
+    assert "[FAIL ] Plots (Matplotlib)" in text
+    assert "ValueError: sin datos (at test_distribucion.py:" in text
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -352,17 +355,23 @@ def test_the_windows_installer_script():
     text = raw.decode("utf-8-sig")
     assert "AppId={{DFB19C1E-AF4A-464E-A8C7-591729650167}" in text  # el mismo siempre: una versión sustituye a otra
     assert re.search(r"#ifdef Clave\s+Password=\{#Clave\}\s+Encryption=yes\s+#endif", text)
-    assert "PrivilegesRequired=lowest" in text and "Spanish.isl" in text
+    assert "PrivilegesRequired=lowest" in text and 'MessagesFile: "compiler:Default.isl"' in text
     assert 'Name: "{app}\\_internal"' in text  # lo de la versión anterior se quita
+    # 0.18.0: the readme goes as README.txt and the LEEME.txt of an older version is removed; the ProgID stays
+    assert 'DestName: "README.txt"' in text and 'Type: files; Name: "{app}\\LEEME.txt"' in text
+    assert 'Subkey: "Software\\Classes\\ARGUS.Fichero"' in text
 
 
 def test_the_readme_names_every_package(construir):
-    readme = (PACKAGING / "LEEME.txt").read_text(encoding="utf-8")
-    for tail in ("Windows-instalador.exe", "macOS-AppleSilicon.dmg", "macOS-Intel.dmg", "Linux-x86_64.tar.gz",
-                 "--comprobar", "Abrir igualmente", "Ejecutar de todas formas"):
+    readme = " ".join((PACKAGING / "LEEME.txt").read_text(encoding="utf-8").split())  # (a name may wrap lines)
+    for tail in ("Windows-installer.exe", "Linux-x86_64.tar.gz", "--check", "argus_check.txt", '"Run anyway"',
+                 "./install.sh", "PENHAN 2026.5"):
         assert tail in readme
+    # 0.23.0 (ADR-036): only Windows and Linux (Rafael, 14-12-2026).
+    assert ".dmg" not in readme and "no more packages for macOS" in readme
     src = (PACKAGING / "construir.py").read_text(encoding="utf-8")
-    assert '-Windows-instalador"' in src and 'macOS-AppleSilicon' in src and 'macOS-Intel' in src
+    assert '-Windows-installer"' in src and "def package_macos" not in src
+    assert construir.SHIPPED_README == "README.txt"  # LEEME.txt keeps its name: the release notes of the workflow
 
 
 def test_package_password_rules(monkeypatch, construir):
@@ -379,9 +388,9 @@ def test_package_password_rules(monkeypatch, construir):
 def test_system_label(monkeypatch, construir):
     monkeypatch.setattr(construir.sys, "platform", "darwin")
     monkeypatch.setattr(construir.platform, "machine", lambda: "arm64")
-    assert construir.system_label() == "macOS-AppleSilicon"
+    with pytest.raises(SystemExit, match="Windows y de Linux"):  # 0.23.0: no more macOS packages
+        construir.system_label()
     monkeypatch.setattr(construir.platform, "machine", lambda: "x86_64")
-    assert construir.system_label() == "macOS-Intel"
     monkeypatch.setattr(construir.sys, "platform", "linux")
     assert construir.system_label() == "Linux-x86_64"
     monkeypatch.setattr(construir.sys, "platform", "win32")
@@ -393,10 +402,10 @@ def test_linux_package_entries(construir, tmp_path):
     script.parent.mkdir()
     script.write_text("#!/bin/sh\n", encoding="utf-8")
     script.chmod(0o600)
-    with tarfile.open(tmp_path / "x.tar.gz", "w:gz") as tar:
-        tar.add(script, arcname="ARGUS-1-Linux/instalar.sh", filter=construir._tar_entry)
+    with tarfile.open(tmp_path / "x.tar.gz", "w:gz") as tar:  # (packaging/linux/instalar.sh goes as install.sh)
+        tar.add(script, arcname="ARGUS-1-Linux/install.sh", filter=construir._tar_entry)
     with tarfile.open(tmp_path / "x.tar.gz") as tar:
-        info = tar.getmember("ARGUS-1-Linux/instalar.sh")
+        info = tar.getmember("ARGUS-1-Linux/install.sh")
     assert info.mode == 0o755 and info.uid == 0 and info.uname == ""
 
 
@@ -412,11 +421,13 @@ def test_git_keeps_every_file_byte_for_byte():
         assert b"\r\n" in example.read_bytes()
 
 
-def test_the_workflow_builds_the_four_packages_from_the_lock():
+def test_the_workflow_builds_the_packages_from_the_lock():
     text = (PACKAGING / "github" / "ejecutables.yml").read_text(encoding="utf-8")
     for needle in ("packaging/revisar_repo.py", "packaging/construir.py", "uv sync --frozen", "windows-2022",
-                   "macos-15-intel", "ubuntu-22.04", "secrets.ARGUS_CLAVE", "--draft", "--draft=false"):
+                   "ubuntu-22.04", "secrets.ARGUS_CLAVE", "--draft", "--draft=false",
+                   "vars.REPO_PENHAN", "secrets.TOKEN_PENHAN", "packaging/penhan.lock"):  # (0.23.0: with PENHAN)
         assert needle in text
+    assert "macos" not in text  # 0.23.0: only Windows and Linux
     assert "UV_VERSION" in text and "pyinstaller==" in text
     assert (ROOT / "uv.lock").is_file()
 

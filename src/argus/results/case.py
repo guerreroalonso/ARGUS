@@ -18,6 +18,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..core.numfmt import plural
 from ..pengeom.compiler import CompiledGeometry
 
 # PENGEOM escribe el material con I3 (pengeom.f, «Genealogical tree»): uno que no cabe en tres cifras (el 9999 de los
@@ -62,15 +63,15 @@ class CaseGeometry:
         """Nombre corto del cuerpo: su etiqueta en el .geo (la que se usa en el .in) o su número."""
         g = self.geo
         lab = self.body_label(kb)
-        name = lab or f"n.º {kb}"
+        name = lab or f"body {kb}"
         if g is not None and 1 <= kb <= g.nbodys:
             b = g.body(kb)
             if b.origin == "enclosure":
-                return f"envolvente (n.º {kb})"
+                return f"enclosure (body {kb})"
             if b.origin == "ct":
-                return f"TAC ({name})" if lab else "TAC"
+                return f"CT ({name})" if lab else "CT"
             if b.is_module:
-                return f"{name} (módulo)"
+                return f"{name} (module)"
         return name
 
     def body_material(self, kb: int) -> int | None:
@@ -83,9 +84,9 @@ class CaseGeometry:
         if mat is None:
             return ""
         if mat == 0:
-            return "vacío"
+            return "void"
         if mat >= 9999:
-            return "vóxeles del TAC"
+            return "CT voxels"
         if 1 <= mat <= len(self.material_files):
             return f"{mat} · {Path(self.material_files[mat - 1]).stem}"
         return str(mat)
@@ -132,17 +133,17 @@ def geometry_mismatch(geo: CompiledGeometry | None, report: str | os.PathLike) -
     if not rows:
         return None
     if len(rows) != geo.nbodys:
-        return (f"penhmain simuló una geometría con {len(rows)} cuerpos y módulos, y la de ahora tiene {geo.nbodys}: "
-                "se ha cambiado después de simular")
+        return (f"penhmain simulated a geometry with {plural(len(rows), 'body or module', 'bodies and modules')} "
+                f"and the current one has {geo.nbodys}; it was changed after the simulation")
     for kb, module, mother, mat in rows:
         if not 1 <= kb <= geo.nbodys:
-            return "la geometría se ha cambiado después de simular"
+            return "the geometry was changed after the simulation"
         b = geo.body(kb)
         if bool(b.is_module) != module or int(b.mother) != mother or not _same_material(int(b.material), mat):
-            what = "módulo" if module else "cuerpo"
-            mat_text = mat if mat is not None else "*** (de más de tres cifras)"
-            return (f"el {what} n.º {kb} no es el que simuló penhmain (geometry.rep: madre {mother}, material "
-                    f"{mat_text}): la geometría se ha cambiado después de simular")
+            what = "module" if module else "body"
+            mat_text = mat if mat is not None else "*** (more than three digits)"
+            return (f"{what} {kb} is not the one that penhmain simulated (geometry.rep: mother {mother}, material "
+                    f"{mat_text}); the geometry was changed after the simulation")
     return None
 
 
@@ -157,12 +158,12 @@ def load_case_geometry(input_path: str | os.PathLike) -> CaseGeometry:
     try:
         cf = open_case(p)
     except (OSError, ValueError) as exc:
-        return CaseGeometry(p, None, f"No se puede leer {p.name}: {exc}", stamp=case_stamp(p, report_path=rep_path),
+        return CaseGeometry(p, None, f"Cannot read {p.name}: {exc}", stamp=case_stamp(p, report_path=rep_path),
                             report_path=rep_path)
     mats = [m.fname for m in cf.input_doc.model.materials]
     problem = cf.problem
     if cf.session is not None and not cf.session.geo.ok:
-        problem = "La geometría tiene errores (PENGEOM no la aceptaría)."
+        problem = "The geometry has errors (PENGEOM would not accept it)."
     ct_path = getattr(cf.session.geo, "ct_path", None) if cf.session is not None else None
     mismatch = geometry_mismatch(cf.session.geo if cf.session is not None else None, rep_path) if rep_path else None
     return CaseGeometry(p, cf.session, problem, mats, stamp=case_stamp(p, cf.geometry_path, ct_path, rep_path),

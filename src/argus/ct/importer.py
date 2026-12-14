@@ -63,11 +63,11 @@ SIDECAR_SUFFIX = ".json"
 def ct_name_problem(name: str) -> str | None:
     """Por qué no vale un nombre de fichero .ct (None si vale)."""
     if not name:
-        return "El nombre del fichero .ct está vacío."
+        return "The .ct file name is empty."
     if len(name) > CT_NAME_MAX:
-        return f"«{name}» tiene {len(name)} caracteres; PENGEOM solo lee {CT_NAME_MAX} (CTFNAME)."
+        return f"“{name}” has {len(name)} characters; PENGEOM reads only {CT_NAME_MAX} (CTFNAME)."
     if not _CT_NAME.match(name):
-        return f"«{name}» tiene espacios, acentos u otros caracteres que no conviene usar."
+        return f"“{name}” has spaces, accents or other characters that are best avoided."
     return None
 
 
@@ -176,17 +176,16 @@ def split_tissues(tissues: list[Tissue], cuts: dict[int, tuple[float, ...]], tak
         comp = penhmat_composition(t)
         for j in range(k):
             lo, hi = edges[j], edges[j + 1]
-            rng = (f"{'' if lo is None else format(lo, '.4g')}–{'' if hi is None else format(hi, '.4g')} g/cm³"
-                   .replace(".", ","))
+            rng = f"{'' if lo is None else format(lo, '.4g')}–{'' if hi is None else format(hi, '.4g')} g/cm³"
             out.append(replace(t, name=f"{t.name} {j + 1}/{k}", mat_file=sub_material_name(t.mat_file, j + 1, taken),
-                               composition=comp, source=f"{t.source}; densidades {rng}".lstrip("; "),
+                               composition=comp, source=f"{t.source}; densities {rng}".lstrip("; "),
                                voxel_density=None, parent=t.name, density_cut=(lo, hi)))
             parent_of.append(i)
     return out, parent_of, first
 
 
 def _mm(v) -> str:
-    return f"{float(v):.1f}".replace(".", ",")
+    return f"{float(v):.1f}"
 
 
 # Por qué un tejido tiene los trozos que tiene (ficha, «limites»; ver :data:`argus.ct.subdivide.LIMIT_VOID`...).
@@ -198,14 +197,14 @@ WHY_BUDGET = "presupuesto"  # no quedan materiales libres en el .in (MAXMAT)
 WHY_GAIN = "poca mejora"  # «Automático»: un trozo más apenas reduce el error
 WHY_BLOCKED = (WHY_IN, WHY_SHARED, WHY_UNKNOWN, "bloqueado")
 _WHY_TEXT = {
-    WHY_IN: "usa un material que ya tiene el .in (quite esa línea MFNAME del .in o cambie el nombre del .mat del "
-            "tejido y vuelva a importar)",
-    WHY_SHARED: "comparte su .mat con otro tejido (dé a cada tejido su propio .mat y vuelva a importar)",
-    WHY_UNKNOWN: "no tiene composición conocida (penhmat la necesita para crear sus trozos; désela en la "
-                 "calibración y vuelva a importar)",
-    "bloqueado": "no se puede partir",
-    WHY_BUDGET: f"no quedan materiales libres en el .in (PENELOPE admite {MAXMAT}; quite los que no use y vuelva a "
-                "importar)",
+    WHY_IN: "uses a material that the .in already has (remove that MFNAME line from the .in, or rename the "
+            "tissue's .mat, and import again)",
+    WHY_SHARED: "shares its .mat with another tissue (give each tissue its own .mat and import again)",
+    WHY_UNKNOWN: "has no known composition (penhmat needs it to create the pieces; give it one in the "
+                 "calibration and import again)",
+    "bloqueado": "cannot be split",
+    WHY_BUDGET: f"cannot be split: the .in has no free materials left (PENELOPE accepts {MAXMAT}; remove the "
+                "ones not in use and import again)",
 }
 
 
@@ -264,9 +263,9 @@ def _error_text(err, split: bool) -> str:
     """« Error de alcance estimado…» de la ficha, o "" si no está o no se entiende."""
     try:
         e0, e1 = err["sin_partir"], err["elegido"]
-        text = (f" Error de alcance estimado sin corregir penhmain: mediana {_mm(e1['p50'])} mm y p95 "
+        text = (f" Estimated range error without the CTTRACK fix in penhmain: median {_mm(e1['p50'])} mm, p95 "
                 f"{_mm(e1['p95'])} mm")
-        return text + (f" (sin partir: {_mm(e0['p50'])} y {_mm(e0['p95'])} mm)." if split else ".")
+        return text + (f" (without splitting: {_mm(e0['p50'])} and {_mm(e0['p95'])} mm)." if split else ".")
     except (KeyError, TypeError, ValueError):
         return ""
 
@@ -277,23 +276,23 @@ def split_summary(sub: dict | None) -> str:
     if st.mode in (None, "none", "penhmain_corregido"):
         return ""
     if st.error:
-        return f" No se han podido partir los tejidos por densidad: {st.error}"
+        return f" The tissues could not be split by density: {st.error}"
     text = ""
     if st.pieces:
-        parts = [f"{name} en {k}" for name, k in st.pieces.items()]
-        text += (" Tejidos partidos por densidad (CTTRACK): " + ", ".join(parts)
-                 + f" ({sub.get('materiales_tac')} materiales del TAC).")
+        parts = [f"{name} into {k}" for name, k in st.pieces.items()]
+        text += (" Tissues split by density (CTTRACK): " + ", ".join(parts)
+                 + f" ({sub.get('materiales_tac')} CT materials).")
     elif not st.blocked:
-        text += " No ha hecho falta partir ningún tejido por densidad."
+        text += " No tissue needed splitting by density."
     if st.blocked:
-        text += " Sin partir: " + st.blocked_text() + "."
+        text += " Not split: " + st.blocked_text() + "."
     text += _error_text(sub.get("error_alcance_mm"), bool(st.pieces))
     try:
         extra = float(sub.get("preparacion_extra_s") or 0.0)
     except (TypeError, ValueError):
         extra = 0.0
     if extra >= 30:
-        text += f" Con protones, penhmain tardará unos {max(1, round(extra / 60))} min más en prepararse."
+        text += f" With protons, penhmain will take about {max(1, round(extra / 60))} min longer to initialize."
     return text
 
 
@@ -386,8 +385,8 @@ class CtImport:
     numbers: list[int]
     placement_mode: str = "centro"
     point_mm: np.ndarray | None = None
-    ct_name: str = "tac.ct"
-    label: str = "TAC"
+    ct_name: str = "ct.ct"
+    label: str = "CT"
     title: str = ""
     offset_cm: np.ndarray | None = None  # desplazamiento adicional (cm) después de la colocación
     extra: dict = field(default_factory=dict)
@@ -409,16 +408,16 @@ class CtImport:
     def problems(self) -> list[str]:
         out = list(self.calibration.problems())
         if len(self.numbers) != len(self.calibration.tissues):
-            out.append("Falta el material de algún tejido.")
+            out.append("Some tissue has no material assigned.")
         elif any(n < 0 or n > MAX_CT_MATERIAL for n in self.numbers):
-            out.append(f"Los materiales de un CT van de 0 a {MAX_CT_MATERIAL}.")
+            out.append(f"The materials of a CT go from 0 to {MAX_CT_MATERIAL}.")
         out += shared_mat_problems(self.calibration, self.existing, self.reuse)
         p = ct_name_problem(self.ct_name)
         if p:
             out.append(p)
         if self.grid.shape[2] > NDD:
-            out.append(f"El CT tendría {self.grid.shape[2]} cortes; penhmain admite como mucho {NDD} "
-                       "(aumente el tamaño de vóxel en z o recorte).")
+            out.append(f"The CT would have {self.grid.shape[2]} slices; penhmain accepts at most {NDD} "
+                       "(increase the voxel size in z, or crop).")
         return out
 
     def build(self, progress: Callable[[int, int, str], None] | None = None,
@@ -427,7 +426,7 @@ class CtImport:
         if probs:
             raise ValueError(probs[0])
         if self.split not in SPLIT_MODES:
-            raise ValueError(f"Modo de partir por densidad desconocido: {self.split!r}.")
+            raise ValueError(f"Unknown density-splitting mode: {self.split!r}.")
         hu = resample(self.vol, self.grid, progress, cancel)
         cal = self.calibration
         nt = len(cal.tissues)
@@ -455,7 +454,7 @@ class CtImport:
             if cancel is not None and cancel():
                 raise Cancelled()
             if progress is not None:
-                progress(0, 0, "Partiendo los tejidos por densidad (CTTRACK)…")
+                progress(0, 0, "Splitting the tissues by density (CTTRACK)…")
             try:
                 analysis, locked_why = self._analyse(idx, den, void, reuse, counts_t, existing or [])
                 chosen = len(analysis.candidates) - 1 if mode == "max" else analysis.recommended
@@ -476,7 +475,7 @@ class CtImport:
         nums = np.array(numbers, dtype=np.int32)
         mat = nums[eidx]
         den = np.where(mat > 0, den, 0.0)
-        ct = CtData(title=(self.title or "CT importado con ARGUS")[:72],
+        ct = CtData(title=(self.title or "CT imported with ARGUS")[:72],
                     size=tuple(float(v) for v in self.grid.size_mm / 10.0), shape=self.grid.shape,
                     material=mat, density=den)
         mass = np.bincount(eidx.ravel(), weights=den.ravel(), minlength=len(mats)) * vol_cm3
@@ -569,8 +568,8 @@ class CtImport:
                 "preparacion_extra_s": round(float(alloc.setup_s), 1),
                 "presupuesto": int(analysis.max_ct_materials),
                 "modelo": {"fraccion_blanda": F_SOFT, "direcciones": list(analysis.directions),
-                           "descripcion": "error de alcance (mm de agua) en los puntos del paciente donde puede "
-                                          "pararse una partícula, sin corregir penhmain (CTTRACK)"}}
+                           "descripcion": "range error (mm of water) at the points of the patient where a "
+                                          "particle can stop, without the CTTRACK fix in penhmain"}}
 
     def sidecar(self, built: BuiltCt) -> dict:
         """La ficha: datos técnicos (nada del paciente ni de la exploración), rejilla, colocación y calibración."""
@@ -730,9 +729,9 @@ def add_ctbox(doc, geo, filename: str, rotation: np.ndarray, shift: np.ndarray, 
     módulo limitante suyo y una hija del módulo madre del cuerpo).
     """
     if geo.document is not doc:
-        raise ValueError("La geometría compilada no es la de este documento.")
+        raise ValueError("The compiled geometry does not belong to this document.")
     if geo.ct is not None or any(isinstance(e, CtBoxElement) for e in doc.elements):
-        raise EditError("La geometría ya tiene un CT: PENGEOM admite uno solo.")
+        raise EditError("The geometry already has a CT; PENGEOM accepts only one.")
     p = ct_name_problem(filename)
     if p:
         raise EditError(p)
@@ -745,11 +744,11 @@ def add_ctbox(doc, geo, filename: str, rotation: np.ndarray, shift: np.ndarray, 
         cont_el = editable_body(geo, container)
         rot, sh = local_frame(geo, container, parinp)
         if not (np.allclose(rot, np.eye(3), atol=1e-12) and np.allclose(sh, 0.0, atol=1e-12)):
-            raise EditError("El CT no puede ir dentro de un módulo girado o desplazado (PENGEOM no mueve la caja "
-                            "CT con él).")
+            raise EditError("The CT cannot go inside a rotated or shifted module (PENGEOM does not move the CT box "
+                            "with it).")
         if _inside_cloned(geo, container, _cloned_labels(doc)):
-            raise EditError("El CT no puede ir dentro de un módulo que se clona (el clon copiaría la caja CT y "
-                            "PENGEOM solo admite una).")
+            raise EditError("The CT cannot go inside a module that is cloned (the clone would copy the CT box, and "
+                            "PENGEOM accepts only one).")
         anchor = cont_el
     lab = label.strip() if label and label.strip() else ""
     if lab:
@@ -761,7 +760,7 @@ def add_ctbox(doc, geo, filename: str, rotation: np.ndarray, shift: np.ndarray, 
         lab = new_label(doc, "body", geo)
     el = CtBoxElement(ElementKind.CTBOX, label=lab, filename=filename, has_ones_line=True,
                       transform=ct_transform_params(rotation, shift), modified=True)
-    set_description(el, description or "TAC importado con ARGUS")
+    set_description(el, description or "CT imported with ARGUS")
     _insert_before(doc, anchor, [el])
     if cont_el is not None:
         cont_el.items.append(RefLine("MODULE", lab))
@@ -777,13 +776,13 @@ def add_ctbox(doc, geo, filename: str, rotation: np.ndarray, shift: np.ndarray, 
 def _pct(f: float) -> str:
     """«12,5 %» (y «menos del 0,1 %» para lo que no llega, también 0: lo que solo asoma en las caras)."""
     if f < 0.0005:
-        return "menos del 0,1 %"
-    return f"{100 * f:.1f} %".replace(".", ",")
+        return "less than 0.1%"
+    return f"{100 * f:.1f}%"
 
 
 def _where_name(geo, b: int) -> str:
     if b > geo.nbodys:
-        return "fuera de la geometría"
+        return "the space outside the geometry"
     return body_title(geo, b)
 
 
@@ -817,9 +816,8 @@ def check_ct_box(geo, locator, frame: CtFrame, container: int | None, n: int = 3
             names = _where_name(geo, worst[0][0])
         else:
             names = ", ".join(f"{_where_name(geo, b)} ({_pct(f)})" for b, f in worst)
-        share = _pct(frac) if frac < 0.0005 else f"el {_pct(frac)}"  # «menos del 0,1 %», sin «el»
-        return PlacementCheck(False, f"La caja del CT se sale del contenedor: {share} de su volumen está en {names}.",
-                              frac, offenders)
+        return PlacementCheck(False, f"The CT box sticks out of the container; {_pct(frac)} of its volume is in "
+                                     f"{names}.", frac, offenders)
     from ..pengeom.raycheck import intruders
 
     corners = frame.corners()
@@ -837,9 +835,9 @@ def check_ct_box(geo, locator, frame: CtFrame, container: int | None, n: int = 3
         return thin
     small = _small_intruder(geo, locator, lo, hi, inside_box, target, rng)
     if small is not None:
-        return PlacementCheck(False, f"La caja del CT se sale del contenedor: dentro de ella está "
+        return PlacementCheck(False, f"The CT box sticks out of the container; inside it is "
                                      f"{body_title(geo, small)}.", 0.0, {small: 0.0})
-    return PlacementCheck(True, "La caja del CT cabe en el contenedor.")
+    return PlacementCheck(True, "The CT box fits in the container.")
 
 
 def _small_intruder(geo, locator, lo, hi, inside_box, target: int, rng, per_body: int = 600) -> int | None:
@@ -921,20 +919,20 @@ def plan_materials(calibration: Calibration, existing: list[str], reuse: list[in
             numbers.append(added[key])
         else:
             added[key] = nxt
-            new.append((nxt, t.mat_file, f"{t.name} (TAC)"))
+            new.append((nxt, t.mat_file, f"{t.name} (CT)"))
             numbers.append(nxt)
             nxt += 1
     probs = shared_mat_problems(calibration, existing, reuse)
     if nxt - 1 > maxmat:
-        probs.append(f"El .in tendría {nxt - 1} materiales y penhmain admite {maxmat}: use menos tejidos o "
-                     "aproveche materiales que ya tiene el .in.")
+        probs.append(f"The .in would have {nxt - 1} materials and penhmain accepts {maxmat}; use fewer tissues or "
+                     "reuse materials that the .in already has.")
     return MaterialPlan(numbers, new, probs)
 
 
 def _names_es(names: list[str]) -> str:
     """«A» y «B»; «A», «B» y «C»."""
-    quoted = [f"«{n}»" for n in names]
-    return quoted[0] if len(quoted) == 1 else ", ".join(quoted[:-1]) + " y " + quoted[-1]
+    quoted = [f"“{n}”" for n in names]
+    return quoted[0] if len(quoted) == 1 else ", ".join(quoted[:-1]) + " and " + quoted[-1]
 
 
 def shared_mat_problems(calibration: Calibration, existing: list[str] | None = None,
@@ -952,8 +950,8 @@ def shared_mat_problems(calibration: Calibration, existing: list[str] | None = N
         key = t.mat_file.lower()
         if want is None and key not in names:
             groups.setdefault(key, []).append(t)
-    return [f"Los tejidos {_names_es([t.name for t in group])} tendrían el mismo .mat nuevo ({group[0].mat_file}), "
-            "pero un .mat tiene una sola composición y una sola densidad: dé a cada tejido su propio fichero .mat."
+    return [f"The tissues {_names_es([t.name for t in group])} would have the same new .mat ({group[0].mat_file}), "
+            "but a .mat has only one composition and one density; give each tissue its own .mat file."
             for group in groups.values() if len(group) > 1]
 
 
@@ -962,9 +960,9 @@ def isotope_summary(calibration: Calibration, used: list[int] | None = None, oth
     """(isótopos ENDF distintos, texto) de los tejidos más ``others`` (los del resto de materiales)."""
     iso = calibration.isotopes(used) | set(others or set())
     n = len(iso)
-    txt = f"Isótopos con datos ENDF (protones): {n} de {MNIS}"
+    txt = f"Isotopes with ENDF data (protons): {n} of {MNIS}"
     if n > MNIS:
-        txt += " — con protones o alfas penhmain se pararía (IRETRN 40029)"
+        txt += " — with protons or alphas, penhmain would stop (IRETRN 40029)"
     return n, txt
 
 

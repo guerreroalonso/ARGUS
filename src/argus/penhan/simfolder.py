@@ -47,24 +47,28 @@ from ..core.files import CopyCancelled as _Cancelled
 from ..core.files import copy_new as _copy_new
 from ..core.numfmt import lower_first, plural
 from .inputfile import InDocument
-from .materials import hadron_data_needed, no_endf_reason, read_mat_nuclear
+from .materials import MATERIALS_TXT, hadron_data_needed, no_endf_reason, read_mat_nuclear
 
 KINDS = {
-    "in": "Fichero de entrada", "geo": "Geometría", "include": "Geometría incluida", "ct": "TAC (vóxeles)",
-    "ctjson": "Ficha del TAC", "mat": "Material", "endf": "Datos ENDF", "nuc": "Nucleido", "pdfile": "Relajación",
-    "psf": "Espacio de fases", "eprof": "Tabla de EPROF", "dump": "Volcado (RESUME)", "txt": "materiales.txt",
-    "exe": "Ejecutable de penhmain", "dll": "Biblioteca del ejecutable",
+    "in": "Input file", "geo": "Geometry file", "include": "Included geometry file", "ct": "CT (voxels)",
+    "ctjson": "CT info file", "mat": "Material file", "endf": "ENDF data", "nuc": "Nucleide data file",
+    "pdfile": "Atomic relaxation data", "psf": "Phase-space file", "eprof": "EPROF table", "dump": "Dump file (RESUME)",
+    "txt": MATERIALS_TXT, "exe": "penhmain executable", "dll": "DLL of the executable",
 }
 STATUS_TEXT = {
-    "copy": "se copiará", "copied": "copiado", "same": "ya está (igual)",
-    "conflict": "ya hay OTRO con ese nombre: no se toca", "missing": "NO SE ENCUENTRA",
-    "absolute": "ruta absoluta: penhmain lo leerá de allí (no se copia)",
-    "up": "en una carpeta de arriba (..): penhmain lo leerá de allí (no se copia)",
-    "outside": "la ruta sube de carpeta (..): no se copia y penhmain no lo encontraría",
-    "failed": "no se ha podido copiar",
-    "blank": "el nombre empieza por un espacio en el .in (columna 8 en blanco): penhmain no lo encontraría",
-    "winpath": "ruta de Windows: un penhmain de Linux no la entiende y no lo encontraría",
+    "copy": "copy", "copied": "copied", "same": "already there",
+    "conflict": "another different file is there: not touched", "missing": "missing",
+    "absolute": "absolute path: penhmain will read it from there (not copied)",
+    "up": "in a folder above (..): penhmain will read it from there (not copied)",
+    "outside": "the path goes up a folder (..): not copied, and penhmain would not find it",
+    "failed": "could not be copied",
+    "blank": "the name starts with a space in the .in (column 8 blank): penhmain would not find it",
+    "winpath": "Windows path: a Linux penhmain does not understand it and would not find the file",
+    # 0.23.0 (ADR-036): PENHAN of ARGUS reads it from its database when it is not in the folder.
+    "database": "read by PENHAN of ARGUS from its database (not copied)",
 }
+# 0.23.0: what PENHAN 2026.5 reads from its database when the folder of the case does not have it.
+DATABASE_KINDS = ("endf", "nuc", "pdfile")
 # Los nombres que penhmain lee con «READ(BUFFER,'(A20)')» desde la columna 8 y abre tal cual, con los blancos del
 # principio (penhmain.f): por el tipo de fichero, su palabra clave. SRNUCL se lee con formato libre (sin esos blancos)
 # y PENGEOM quita el blanco del principio de los nombres de los INCLUDE y del .ct (pengeom.f).
@@ -273,8 +277,8 @@ def _geometry_files(geo_path: Path, search: list[Path | None]) -> tuple[list[str
     try:
         main = parse_geo_file(geo_path)
     except OSError as exc:
-        notes.append(f"No se ha podido leer la geometría {geo_path.name} ({exc.strerror or exc}): no se sabe qué "
-                     "ficheros INCLUDE o .ct necesita.")
+        notes.append(f"Could not read the geometry file {geo_path.name} ({exc.strerror or exc}); ARGUS does not know "
+                     "which INCLUDE or .ct files it needs.")
         return includes, cts, notes
     docs = [main]
     for el in main.elements:
@@ -289,8 +293,8 @@ def _geometry_files(geo_path: Path, search: list[Path | None]) -> tuple[list[str
     for d in docs:
         cts += [el.filename for el in d.elements if isinstance(el, CtBoxElement) and el.filename]
     if not main.ok:
-        notes.append(f"La geometría {geo_path.name} tiene errores de lectura: puede que falte algún fichero "
-                     "INCLUDE o .ct en la lista.")
+        notes.append(f"The geometry file {geo_path.name} has reading errors; an INCLUDE or .ct file may be "
+                     "missing from the list.")
     return includes, cts, notes
 
 
@@ -322,14 +326,11 @@ def lead_problem(keyword: str, raw: str) -> str:
     lead = raw[:len(raw) - len(name)]
     if not lead or not name:
         return ""
-    noun = "espacio" if set(lead) == {" "} else "tabulador" if set(lead) == {"\t"} else "blanco"
-    if len(lead) == 1:
-        what, the = f"un {noun}", f"el {noun}"
-    else:
-        what = noun + ("es" if noun == "tabulador" else "s")
-        the = "los " + what
-    return (f"el nombre de {keyword} empieza por {what} (columna 8 en blanco): penhmain buscaría «{lead}{name}», con "
-            f"{the}, y no lo encontraría; quite {the}")
+    noun = "space" if set(lead) == {" "} else "tab" if set(lead) == {"\t"} else "blank"
+    what = f"a {noun}" if len(lead) == 1 else f"{noun}s"
+    the = f"the {noun}" if len(lead) == 1 else f"the {noun}s"
+    return (f"the file name in {keyword} starts with {what} (column 8 blank): penhmain would look for “{lead}{name}”, "
+            f"with {the}, and would not find it; remove {the}")
 
 
 def in_name_problem(name: str, width: int = 20) -> str | None:
@@ -337,10 +338,10 @@ def in_name_problem(name: str, width: int = 20) -> str | None:
     caracteres), o None: demasiado largo, o con tildes, eñes u otros caracteres que no son ASCII (el .in va en
     Latin-1 y un penhmain de Linux o de macOS, también con WSL, buscaría otro nombre: en el disco va en UTF-8)."""
     if len(name) > width:
-        return f"penhmain solo lee {width} caracteres y «{name}» tiene {len(name)}"
+        return f"penhmain reads only {width} characters and “{name}” has {len(name)}"
     if not name.isascii() or any(not 32 <= ord(c) < 127 for c in name):
-        return (f"«{name}» tiene tildes, eñes u otros caracteres que no son ASCII: un penhmain de Linux (WSL) o de "
-                "macOS no encontraría el fichero (el .in va en Latin-1 y el nombre del fichero, en UTF-8)")
+        return (f"“{name}” has accented letters or other non-ASCII characters: a Linux (WSL) or macOS penhmain "
+                "would not find the file (the .in is in Latin-1 and the file name, in UTF-8)")
     return None
 
 
@@ -356,7 +357,8 @@ def windows_from_wsl(name: str) -> str | None:
 def plan_folder(in_path: str | os.PathLike, doc: InDocument, dest: str | os.PathLike, *,
                 database: str | os.PathLike | None = None, extra_dirs: list | None = None,
                 penhmain: str | os.PathLike | None = None, sources: dict[str, Path] | None = None,
-                endf_dir: str | os.PathLike | None = None, legacy: bool = False, linux: bool = False) -> SimPlan:
+                endf_dir: str | os.PathLike | None = None, legacy: bool = False, linux: bool = False,
+                from_database: bool = False) -> SimPlan:
     """Qué hay que copiar a ``dest`` para simular ``in_path`` (sin copiar nada todavía).
 
     La geometría es la que cita GEOMFN tal como está guardada (la que leerá
@@ -368,6 +370,9 @@ def plan_folder(in_path: str | os.PathLike, doc: InDocument, dest: str | os.Path
     solo con sus mayúsculas): para reconocer las cascadas de entonces por su firma.
     ``linux``: los nombres como los entiende el penhmain de Linux (o de macOS) que
     se va a ejecutar, también con WSL (:func:`classify`).
+    ``from_database`` (0.23.0, ADR-036): penhmain is PENHAN of ARGUS, which reads
+    the ENDF, .nuc and relaxation files from its database (``database``) when they
+    are not in the folder: those are not copied (status «database»).
     """
     in_path = Path(in_path)
     src = in_path.parent
@@ -428,10 +433,10 @@ def plan_folder(in_path: str | os.PathLike, doc: InDocument, dest: str | os.Path
             it = add(kind, name, search)
             if kind == "ct":
                 add("ctjson", name + ".json", search, required=False,
-                    note="no la usa penhmain: composición de los tejidos y datos de la importación")
+                    note="not used by penhmain: tissue compositions and import data")
             if it is not None and it.source is None and it.where == "ok" and _find(name, [beside]) is not None:
-                it.note = (f"está junto a la geometría ({beside.name}/), pero penhmain lo busca en la carpeta del .in: "
-                           "cópielo allí")
+                it.note = (f"it is next to the geometry file ({beside.name}/), but penhmain looks for it in the "
+                           "folder of the .in; copy it there")
     hadrons = _hadrons_016(doc) if legacy else hadron_data_needed(doc, db, [src] + extra)
     endf_dirs = [src] + extra + ([Path(endf_dir)] if endf_dir else []) + ([db / "ENDF_data"] if db else [])
     for md in m.materials:
@@ -441,11 +446,11 @@ def plan_folder(in_path: str | os.PathLike, doc: InDocument, dest: str | os.Path
         nuc = read_mat_nuclear(it.source)
         if nuc is None:
             continue
-        note = "" if hadrons else "solo si el nucleido emite partículas pesadas de más de 100 keV"
+        note = "" if hadrons else "only if the radionuclide emits heavy particles above 100 keV"
         for fname, _iza, _ab in nuc.isotopes:  # penhmain los abre por su nombre en la carpeta de trabajo
             add("endf", fname, [it.source.parent] + endf_dirs, required=bool(hadrons), note=note)
     if hadrons is False:
-        plan.notes.append(no_endf_reason(doc) + " (no se copian).")
+        plan.notes.append(no_endf_reason(doc) + " (not copied).")
     src_def = m.source
     if src_def.kparp == 0 and src_def.nuclide and not src_def.psf:
         add("nuc", src_def.nuclide, [src] + extra + ([db / "nucleide-files"] if db else []))
@@ -458,13 +463,13 @@ def plan_folder(in_path: str | os.PathLike, doc: InDocument, dest: str | os.Path
     res = doc.first("RESUME")
     if res is not None and res.text.strip():
         add("dump", res.text, [src], required=False)
-    add("txt", "materiales.txt", [src], required=False, note="no la usa penhmain: cómo generar los .mat")
+    add("txt", MATERIALS_TXT, [src], required=False, note="not used by penhmain: how to generate the .mat files")
     if penhmain:
         exe = Path(penhmain)
         items["\0exe"] = Item("exe", exe.name, exe if exe.is_file() else None, True)
         for lib in _exe_libraries(exe):
             items.setdefault(lib.name.lower(), Item("dll", lib.name, lib, False,
-                                                    "estaba junto al ejecutable (MinGW): puede necesitarla"))
+                                                    "it was next to the executable (MinGW): it may need it"))
     in_place = os.path.normcase(os.path.abspath(dest)) == os.path.normcase(os.path.abspath(src))
     for it in items.values():
         if it.lead:
@@ -475,7 +480,7 @@ def plan_folder(in_path: str | os.PathLike, doc: InDocument, dest: str | os.Path
             continue
         if it.where == "linux":
             it.status = "absolute"
-            it.note = "ruta de Linux, dentro de WSL: ARGUS no puede comprobar que esté" + (
+            it.note = "Linux path inside WSL: ARGUS cannot check that it exists" + (
                 f"; {it.note}" if it.note else "")
             continue
         if it.where == "outside":
@@ -491,11 +496,11 @@ def plan_folder(in_path: str | os.PathLike, doc: InDocument, dest: str | os.Path
                 # abrirlo y se detiene (duodécima revisión: el que faltaba no salía en la lista).
                 sub = posixpath.dirname(_posix(it.name))
                 if not sub or (dest / sub).is_dir() or (in_place and (src / sub).is_dir()):
-                    it.note = "no está: penhmain empezará desde cero"
+                    it.note = "not there: penhmain will start from scratch"
                 else:
-                    it.note = (f"no está, ni su carpeta ({sub}): penhmain no podría abrirlo y se detendría al empezar "
-                               "(cree la carpeta o quite RESUME)")
-                    plan.notes.append(f"RESUME: {it.name} {it.note}.")
+                    it.note = (f"neither it nor its folder ({sub}) exists; penhmain could not open it and would stop "
+                               "at the start (create the folder or remove RESUME)")
+                    plan.notes.append(f"RESUME: {it.name}: {it.note}.")
             continue
         if it.where == "absolute":
             it.status = "absolute"
@@ -508,10 +513,21 @@ def plan_folder(in_path: str | os.PathLike, doc: InDocument, dest: str | os.Path
         target = dest / _posix(it.name)
         if os.path.lexists(target):
             it.status = "same" if _same(it.source, target) else "conflict"
+        elif from_database and db is not None and it.kind in DATABASE_KINDS and _inside(it.source, db):
+            it.status = "database"
         else:
             it.status = "copy"
     plan.items = [i for i in items.values() if i.status]
     return plan
+
+
+def _inside(path: Path, folder: Path) -> bool:
+    """Is ``path`` inside ``folder``? (0.23.0)"""
+    try:
+        Path(path).resolve().relative_to(Path(folder).resolve())
+        return True
+    except (OSError, ValueError):
+        return False
 
 
 def _error_text(exc: OSError) -> str:
@@ -563,27 +579,27 @@ def execute(plan: SimPlan, progress: Callable[[int, int, str], None] | None = No
 
 def summary(plan: SimPlan) -> str:
     """Resumen para el usuario (texto plano)."""
-    lines = [f"Carpeta: {plan.dest}",
-             f"{plural(len(plan.by_status('copied')), 'fichero copiado', 'ficheros copiados')}, "
-             f"{len(plan.by_status('same'))} ya {'estaba' if len(plan.by_status('same')) == 1 else 'estaban'}."]
+    lines = [f"Folder: {plan.dest}",
+             f"{plural(len(plan.by_status('copied')), 'file')} copied, "
+             f"{len(plan.by_status('same'))} already there."]
     if plan.cancelled:
-        lines.append(f"Cancelado: {plural(len(plan.to_copy), 'fichero')} sin copiar.")
+        lines.append(f"Cancelled: {plural(len(plan.to_copy), 'file')} not copied.")
     for it in plan.failed:
-        lines.append(f"No se ha podido copiar {it.name}: {it.note}")
+        lines.append(f"Could not copy {it.name}: {it.note}")
     for it in plan.missing:
-        lines.append(f"FALTA {lower_first(it.kind_text)}: {it.name}" + (f" ({it.note})" if it.note else ""))
+        lines.append(f"Missing {lower_first(it.kind_text)}: {it.name}" + (f" ({it.note})" if it.note else ""))
     for it in plan.outside:
-        lines.append(f"{it.name}: la ruta sube de carpeta o depende de la unidad actual; penhmain no lo "
-                     "encontraría desde la carpeta de simulación (póngale en el .in un nombre sin carpeta).")
+        lines.append(f"{it.name}: the path goes up a folder or depends on the current drive; penhmain would not find "
+                     "it from the simulation folder (give it a name without a folder in the .in).")
     for it in plan.blank:
         lines.append(it.lead_problem[:1].upper() + it.lead_problem[1:] + ".")
     for it in plan.winpath:
-        lines.append(f"{it.name}: ruta de Windows; un penhmain de Linux no lo encontraría (cópielo junto al .in y "
-                     "cítelo solo por su nombre).")
+        lines.append(f"{it.name}: Windows path; a Linux penhmain would not find it (copy it next to the .in and "
+                     "refer to it by its name only).")
     for it in plan.conflicts:
-        lines.append(f"No se ha tocado {it.name}: en la carpeta ya hay otro fichero con ese nombre.")
+        lines.append(f"{it.name} was not touched: the folder already has another file with that name.")
     for it in plan.by_status("absolute"):
-        lines.append(f"{it.name}: ruta absoluta, penhmain lo leerá de allí (no se copia).")
+        lines.append(f"{it.name}: absolute path; penhmain will read it from there (not copied).")
     lines += plan.notes
     return "\n".join(lines)
 

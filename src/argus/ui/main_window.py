@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import shutil
 from pathlib import Path
 
 import numpy as np
@@ -23,6 +24,7 @@ from PySide6.QtWidgets import (
     QSlider,
     QSplitter,
     QStyle,
+    QTabBar,
     QTabWidget,
     QToolBar,
     QToolButton,
@@ -48,6 +50,7 @@ from ..pengeom.writer import write_geo_text
 from ..penhan import sections as sc
 from ..penhan import source_edit as se
 from ..penhan.follow import follow_geometry, references_to
+from ..penhan.inputfile import parse_in_text
 from ..penhan.materials import (
     MAXMAT,
     add_material,
@@ -66,7 +69,7 @@ from ..penhan.materials import (
 )
 from ..penhan.quickscan import inputs_for_geometry, looks_like_input
 from ..penhan.simfolder import in_name_problem
-from ..penhan.template import new_input_document
+from ..penhan.template import complete_for_geometry, new_input_document, scratch_input_document
 from ..penhan.validate import validate_case
 from ..render.colors import material_color
 from ..render.raytrace import RayTracer
@@ -74,6 +77,7 @@ from ..render.slice2d import nice_length
 from ..session import open_case, open_geometry, provisional_parinp_notes, session_from_document
 from .add_body_dialog import AddBodyDialog
 from .add_material_dialog import AddMaterialDialog
+from .case_tabs import EMPTY_TAB, CaseTab, capture_view_state, case_label, case_paths, restore_view_state, same_file
 from .choose_input_dialog import GEOMETRY_ONLY, ChooseInputDialog
 from .complex_geo.workspace import ComplexGeometryWorkspace
 from .duplicate_dialog import DuplicateDialog
@@ -104,14 +108,14 @@ from .view3d import HIDDEN, OPAQUE, TRANSLUCENT, View3D
 from .wheel_guard import install_shortcut_guard, install_wheel_guard
 from .wrap_dialog import WrapDialog
 
-OPEN_FILTER = ("Ficheros de ARGUS (*.in *.IN *.geo *.GEO);;Ficheros de entrada de penhmain (*.in *.IN);;"
-               "Geometrías PENGEOM (*.geo *.GEO);;Todos los ficheros (*)")
-IN_FILTER = "Ficheros de entrada de penhmain (*.in);;Todos los ficheros (*)"
-GEO_FILTER = "Geometrías PENGEOM (*.geo *.GEO);;Todos los ficheros (*)"
+OPEN_FILTER = ("ARGUS files (*.in *.IN *.geo *.GEO);;penhmain input files (*.in *.IN);;"
+               "PENGEOM geometry files (*.geo *.GEO);;All files (*)")
+IN_FILTER = "penhmain input files (*.in);;All files (*)"
+GEO_FILTER = "PENGEOM geometry files (*.geo *.GEO);;All files (*)"
 GEOMFN_MAX = 20  # penhmain lee GEOMFN con A20
 SB = QMessageBox.StandardButton
 # La pregunta de guardar el .geo y el .in que lo sigue (van juntos).
-PAIR_BUTTONS = {SB.Save: "Guardar los dos", SB.Discard: "No guardar ninguno"}
+PAIR_BUTTONS = {SB.Save: "Save both", SB.Discard: "Save neither"}
 
 
 def _looks_like_geometry(path) -> bool:
@@ -160,6 +164,16 @@ class MainWindow(QMainWindow):
         self.material_names: dict[int, str] = {}
         self.case_problem: str | None = None
         self.settings = app_settings()
+        # Las ejecuciones de penhmain lanzadas desde ARGUS (0.19.0): su Terminal, pararlas, y al abrir ARGUS las que
+        # siguieron simulando mientras estaba cerrado.
+        from .runs import RunManager
+
+        self.runs = RunManager(self.settings, self)
+        self.runs.restored.connect(self._runs_restored)
+        self.runs.ended.connect(self._run_ended)
+        self.runs.changed.connect(self._update_runs_indicator)
+        self.runs.ticked.connect(self._update_runs_indicator)
+        self.runs.changed.connect(self._update_case_tab)  # (● on the tab of a case that is running)
         # Cajas exactas de los elementos (para pegar), de la geometría actual.
         self._extent_geo = None
         self._extent_cache: dict[int, tuple] = {}
@@ -184,8 +198,26 @@ class MainWindow(QMainWindow):
         vt.addWidget(self.splitter)
         self.central = QTabWidget(self)
         self.central.setDocumentMode(True)
-        self.central.addTab(self.view_tab, "Geometría")
-        self.setCentralWidget(self.central)
+        self.central.addTab(self.view_tab, "Geometry")
+        # 0.20.0 (ADR-029): a tab for each case open (its geometry and its .in), above everything; the views and the
+        # panels show the one chosen, and the others keep their unsaved changes and their undo.
+        self.cases: list[CaseTab] = [CaseTab()]
+        self.case_index = 0
+        self.case_bar = QTabBar(self)
+        self.case_bar.setDocumentMode(True)
+        self.case_bar.setTabsClosable(True)
+        self.case_bar.setMovable(True)
+        self.case_bar.setExpanding(False)
+        self.case_bar.setUsesScrollButtons(True)
+        self.case_bar.setElideMode(Qt.TextElideMode.ElideMiddle)
+        self.case_bar.addTab(EMPTY_TAB)
+        holder = QWidget(self)
+        hl = QVBoxLayout(holder)
+        hl.setContentsMargins(0, 0, 0, 0)
+        hl.setSpacing(0)
+        hl.addWidget(self.case_bar)
+        hl.addWidget(self.central, 1)
+        self.setCentralWidget(holder)
         self._preview_session = None  # vista previa de «Geometrías complejas» en las vistas (o None)
         self._dock_state = None
         self.view_mode = "2d"
@@ -200,15 +232,15 @@ class MainWindow(QMainWindow):
         self.sim_panel = SimulationPanel()
         self.geo_panel = GeometryEditPanel()
         area = Qt.DockWidgetArea
-        self.dock_tree = self._dock("Geometría", self.tree, area.LeftDockWidgetArea)
-        self.dock_mats = self._dock("Materiales", self.materials, area.LeftDockWidgetArea)
-        self.dock_srcpanel = self._dock("Fuente", self.source_panel, area.RightDockWidgetArea)
-        self.dock_sim = self._dock("Simulación", self.sim_panel, area.RightDockWidgetArea)
-        self.dock_props = self._dock("Propiedades", self.props, area.RightDockWidgetArea)
-        self.dock_edit = self._dock("Editar", self.geo_panel, area.RightDockWidgetArea)
-        self.dock_source = self._dock("Texto .geo", self.source, area.RightDockWidgetArea)
-        self.dock_input = self._dock("Texto .in", self.input_text, area.RightDockWidgetArea)
-        self.dock_msgs = self._dock("Mensajes", self.messages, area.BottomDockWidgetArea)
+        self.dock_tree = self._dock("Geometry", self.tree, area.LeftDockWidgetArea)
+        self.dock_mats = self._dock("Materials", self.materials, area.LeftDockWidgetArea)
+        self.dock_srcpanel = self._dock("Source", self.source_panel, area.RightDockWidgetArea)
+        self.dock_sim = self._dock("Simulation", self.sim_panel, area.RightDockWidgetArea)
+        self.dock_props = self._dock("Properties", self.props, area.RightDockWidgetArea)
+        self.dock_edit = self._dock("Edit", self.geo_panel, area.RightDockWidgetArea)
+        self.dock_source = self._dock(".geo text", self.source, area.RightDockWidgetArea)
+        self.dock_input = self._dock(".in text", self.input_text, area.RightDockWidgetArea)
+        self.dock_msgs = self._dock("Messages", self.messages, area.BottomDockWidgetArea)
         self.splitDockWidget(self.dock_tree, self.dock_mats, Qt.Orientation.Vertical)
         self.splitDockWidget(self.dock_srcpanel, self.dock_input, Qt.Orientation.Vertical)
         self.tabifyDockWidget(self.dock_srcpanel, self.dock_sim)
@@ -224,16 +256,31 @@ class MainWindow(QMainWindow):
 
         # «Geometrías complejas»: el .geo con las pestañas de PenGeomJar, el texto y la geometría en vivo (ADR-019).
         self.complex = ComplexGeometryWorkspace(self)
-        self.central.addTab(self.complex, "Geometrías complejas (PenGeomJar)")
-        self.central.setTabToolTip(0, "La geometría en 2D y 3D con los paneles de ARGUS")
-        self.central.setTabToolTip(1, "Construir la geometría bloque a bloque con las pestañas de PenGeomJar "
-                                      "(Surface, Body, Module, Clone…), viendo el texto y la geometría a la vez")
+        self.central.addTab(self.complex, "Complex geometries (PenGeomJar)")
+        self.central.setTabToolTip(0, "The geometry in 2D and 3D with the ARGUS panels")
+        self.central.setTabToolTip(1, "Build the geometry block by block with the PenGeomJar tabs (Surface, Body, "
+                                      "Module, Clone…), seeing the text and the geometry at the same time")
+        self._central_index = 0
         self.central.currentChanged.connect(self._on_central_tab)
+        self.case_bar.currentChanged.connect(self._on_case_tab)
+        self.case_bar.tabCloseRequested.connect(self.close_case_tab)
+        self.case_bar.tabMoved.connect(self._on_case_moved)
 
         self._build_actions()
         self._build_toolbar()
         self._build_menus()
         self._build_status()
+        # «.in»: the penhmain input file as text and as forms, with the help of each keyword and the checklist of a
+        # new .in (0.21.0, ADR-030).
+        from .input_tab.workspace import InputWorkspace
+
+        self.in_tab = InputWorkspace(self)
+        self.central.addTab(self.in_tab, ".in (penhmain input)")
+        self.central.setTabToolTip(2, "The .in as text and as forms, section by section in the order of penhmain, "
+                                      "with the help of each keyword and what is missing")
+        self.input_text.setToolTip("The .in as penhmain will read it. Double-click a line to open it in the .in tab, "
+                                   "where it can be written (F7).")
+        self.input_text.lineActivated.connect(self._open_in_tab_line)
 
         self.view.cursorMoved.connect(self._on_cursor)
         self.view.bodyPicked.connect(self._on_view_pick)
@@ -277,12 +324,13 @@ class MainWindow(QMainWindow):
         self.source_panel.uncovered_fn = self.uncovered_bodies
         self.source_panel.fit_fn = self.fit_source_box
         self.source_panel.bodies_fn = self.set_source_bodies
+        self.source_panel.database_fn = self._penhan_database
         self.sim_panel.newInputRequested.connect(self.new_input)
         self.sim_panel.highlightChanged.connect(self.set_highlight)
         self.sim_panel.bodySelected.connect(lambda kb: self.select_body(kb) if kb else None)
         self.sim_panel.doseGridShow.connect(self.show_dose_grid)
         self.sim_panel.doseGridFit.connect(self.fit_dose_grid)
-        self.sim_panel.editFailed.connect(lambda msg: self.statusBar().showMessage(f"No se ha cambiado: {msg}", 10000))
+        self.sim_panel.editFailed.connect(lambda msg: self.statusBar().showMessage(f"Not changed: {msg}", 10000))
         self.materials.newInputRequested.connect(self.new_input)
         self.materials.writeTxtRequested.connect(self.write_materials_now)
         self.materials.colorsChanged.connect(self._on_colors_changed)
@@ -292,6 +340,7 @@ class MainWindow(QMainWindow):
         self.materials.compositionRequested.connect(self.edit_material_dialog)
         self.materials.assignRequested.connect(self.assign_materials)
         self.materials.libraryRequested.connect(self.material_library)
+        self.materials.existingRequested.connect(self.use_existing_mat)  # 0.22.3
         self.materials.database_fn = self._penhan_database
         # Durante los arrastres, el texto y los mensajes se actualizan con un pequeño retraso.
         self._slow_timer = QTimer(self)
@@ -342,76 +391,95 @@ class MainWindow(QMainWindow):
         st = self.style()
         icon = st.standardIcon
         SP = QStyle.StandardPixmap
-        self.act_open = QAction(icon(SP.SP_DialogOpenButton), "&Abrir…", self)
+        self.act_open = QAction(icon(SP.SP_DialogOpenButton), "&Open…", self)
         self.act_open.setShortcut(QKeySequence.StandardKey.Open)
-        self.act_open.setToolTip("Abrir un fichero de entrada (.in) o una geometría (.geo)")
+        self.act_open.setToolTip("Open an input file (.in) or a geometry file (.geo)")
         self.act_open.triggered.connect(self.open_dialog)
-        self.act_open_geo = QAction("Abrir solo la geo&metría…", self)
+        self.act_open_geo = QAction("Open &geometry only…", self)
         self.act_open_geo.setShortcut(QKeySequence("Ctrl+Shift+O"))
-        self.act_open_geo.setToolTip("Abrir un .geo sin ningún .in, aunque en su carpeta haya alguno que lo use")
+        self.act_open_geo.setToolTip("Open a .geo without any .in, even if its folder has one that uses it")
         self.act_open_geo.triggered.connect(self.open_geometry_dialog)
-        self.act_new_geo = QAction("Nue&va geometría…", self)
+        self.act_new_geo = QAction("Ne&w geometry…", self)
         self.act_new_geo.setShortcut(QKeySequence("Ctrl+Shift+N"))
-        self.act_new_geo.setToolTip("Una geometría desde cero: vacía o con un primer cuerpo o módulo")
+        self.act_new_geo.setToolTip("A geometry from scratch: empty or with a first body or module")
         self.act_new_geo.triggered.connect(lambda: self.new_geometry())
-        self.act_import_ct = QAction("Importar un &TAC (DICOM)…", self)
-        self.act_import_ct.setToolTip("Convierte una serie DICOM de TAC en una caja de vóxeles (CTBOX) de PENGEOM, "
-                                      "con su fichero .ct y los materiales del .in")
+        self.act_import_ct = QAction("Import a &CT (DICOM)…", self)
+        self.act_import_ct.setToolTip("Converts a DICOM CT series into a PENGEOM voxel box (CTBOX), with its .ct file "
+                                      "and the materials of the .in")
         self.act_import_ct.triggered.connect(self.import_ct)
-        self.act_prepare_sim = QAction("&Preparar la carpeta de simulación…", self)
-        self.act_prepare_sim.setToolTip("Copia en una carpeta todo lo que necesita penhmain para este .in: la "
-                                        "geometría, el .ct, los .mat, los ENDF y el ejecutable")
+        self.act_prepare_sim = QAction("&Prepare simulation folder…", self)
+        self.act_prepare_sim.setToolTip("Copies into a folder everything penhmain needs for this .in: the geometry, "
+                                        "the .ct, the .mat files, the ENDF files and the executable")
         self.act_prepare_sim.triggered.connect(self.prepare_simulation_folder)
-        self.act_new_in = QAction(icon(SP.SP_FileIcon), "&Nuevo .in para esta geometría", self)
+        self.act_new_in = QAction(icon(SP.SP_FileIcon), "&New .in…", self)
         self.act_new_in.setShortcut(QKeySequence.StandardKey.New)
-        self.act_new_in.triggered.connect(self.new_input)
-        self.act_save = QAction(icon(SP.SP_DialogSaveButton), "&Guardar .in", self)
+        self.act_new_in.setToolTip("A new penhmain input file: for a geometry or from scratch, in the .in tab with a "
+                                   "checklist of what it needs")
+        self.act_new_in.triggered.connect(lambda: self.new_input_dialog())
+        self.act_save = QAction(icon(SP.SP_DialogSaveButton), "&Save .in", self)
         self.act_save.setShortcut(QKeySequence.StandardKey.Save)
         self.act_save.triggered.connect(self.save_all)
-        self.act_save.setText("&Guardar")
-        self.act_save.setToolTip("Guardar el .in y la geometría modificados (copias .bak de las versiones anteriores)")
-        self.act_save_geo = QAction("Guar&dar la geometría (.geo)", self)
+        self.act_save.setText("&Save")
+        self.act_save.setToolTip("Save the modified .in and geometry (.bak copies of the previous versions)")
+        self.act_save_geo = QAction("Save geo&metry (.geo)", self)
         self.act_save_geo.triggered.connect(self.save_geometry)
-        self.act_save_geo_as = QAction("Guardar la geometría c&omo…", self)
+        self.act_save_geo_as = QAction("Sav&e geometry as…", self)
         self.act_save_geo_as.triggered.connect(self.save_geometry_as)
-        self.act_add_body = QAction("Añadir un cuerpo…", self)
+        self.act_add_body = QAction("Add a body…", self)
         self.act_add_body.setShortcut(QKeySequence("Ctrl+B"))
-        self.act_add_body.setToolTip("Esfera, cilindro, caja o lámina dentro del cuerpo seleccionado")
+        self.act_add_body.setToolTip("Sphere, cylinder, box or slab inside the selected body")
         self.act_add_body.triggered.connect(lambda: self.add_body_dialog(self.view.selected))
-        self.act_add_detector = QAction("Añadir un detector…", self)
-        self.act_add_detector.setToolTip("Un cuerpo con forma de cuadrado, rectángulo, círculo, triángulo, pentágono o "
-                                         "hexágono (con su altura) y su detector de penhmain")
+        self.act_add_detector = QAction("Add a detector…", self)
+        self.act_add_detector.setToolTip("A body shaped as a square, rectangle, circle, triangle, pentagon or hexagon "
+                                         "(with its height) and its penhmain detector")
         self.act_add_detector.triggered.connect(lambda: self.add_detector_dialog(self.view.selected))
-        self.act_add_cell = QAction("Añadir una celda de detectores…", self)
-        self.act_add_cell.setToolTip("Una caja llena de detectores iguales en filas, columnas y capas")
+        self.act_add_cell = QAction("Add a detector cell…", self)
+        self.act_add_cell.setToolTip("A box filled with identical detectors in rows, columns and layers")
         self.act_add_cell.triggered.connect(lambda: self.add_cell_dialog(self.view.selected))
-        self.act_delete_body = QAction("Eliminar el cuerpo o módulo seleccionado…", self)
+        self.act_delete_body = QAction("Delete the selected body or module…", self)
         self.act_delete_body.setShortcut(QKeySequence.StandardKey.Delete)
         self.act_delete_body.triggered.connect(lambda: self.view.selected and self.delete_body(self.view.selected))
-        self.act_duplicate = QAction("Duplicar…", self)
+        self.act_duplicate = QAction("Duplicate…", self)
         self.act_duplicate.setShortcut(QKeySequence("Ctrl+D"))
-        self.act_duplicate.setToolTip("Copias o clones del cuerpo o módulo seleccionado")
+        self.act_duplicate.setToolTip("Copies or clones of the selected body or module")
         self.act_duplicate.triggered.connect(lambda: self.view.selected and self.duplicate_dialog(self.view.selected))
-        self.act_wrap = QAction("Envolver en un módulo…", self)
-        self.act_wrap.setToolTip("Un módulo nuevo alrededor del elemento seleccionado (y de otros a su lado)")
+        self.act_wrap = QAction("Wrap in a module…", self)
+        self.act_wrap.setToolTip("A new module around the selected element (and others next to it)")
         self.act_wrap.triggered.connect(lambda: self.view.selected and self.wrap_dialog(self.view.selected))
-        self.act_overlaps = QAction("Buscar solapes en la geometría", self)
-        self.act_overlaps.setToolTip("Cuerpos que comparten volumen sin ser uno limitante del otro, e hijas que "
-                                     "asoman fuera de su módulo (PENGEOM no lo comprueba)")
+        self.act_overlaps = QAction("Find overlaps in the geometry", self)
+        self.act_overlaps.setToolTip("Bodies that share volume without one being a limiting body of the other, and "
+                                     "daughters that stick out of their module (PENGEOM does not check this)")
         self.act_overlaps.triggered.connect(self.check_overlaps_now)
-        self.act_save_as = QAction("Guardar .in &como…", self)
+        self.act_save_as = QAction("Save .in &as…", self)
         self.act_save_as.setShortcut(QKeySequence("Ctrl+Shift+S"))
         self.act_save_as.triggered.connect(self.save_input_as)
-        self.act_reload = QAction(icon(SP.SP_BrowserReload), "&Recargar", self)
+        self.act_reload = QAction(icon(SP.SP_BrowserReload), "&Reload", self)
         self.act_reload.setShortcut(QKeySequence("F5"))
         self.act_reload.triggered.connect(self.reload)
-        self.act_quit = QAction("&Salir", self)
+        self.act_quit = QAction("E&xit", self)
         self.act_quit.setShortcut(QKeySequence.StandardKey.Quit)
         self.act_quit.triggered.connect(self.close)
-        self.act_undo = QAction(icon(SP.SP_ArrowBack), "&Deshacer", self)
+        # 0.20.0: the tabs of the cases.
+        self.act_new_tab = QAction("New &tab", self)
+        self.act_new_tab.setShortcut(QKeySequence("Ctrl+T"))
+        self.act_new_tab.setToolTip("An empty tab: what is opened next goes in it (the cases open stay in theirs)")
+        self.act_new_tab.triggered.connect(self.new_case_tab)
+        self.act_close_tab = QAction("C&lose tab", self)
+        self.act_close_tab.setShortcut(QKeySequence("Ctrl+W"))
+        self.act_close_tab.setToolTip("Closes the case of this tab (asking about its unsaved changes)")
+        self.act_close_tab.triggered.connect(lambda: self.close_case_tab())
+        self.act_next_tab = QAction("Next tab", self)
+        self.act_next_tab.setShortcuts([QKeySequence("Ctrl+Tab"), QKeySequence("Ctrl+PgDown")])
+        self.act_next_tab.triggered.connect(lambda: self.next_case_tab(1))
+        self.act_prev_tab = QAction("Previous tab", self)
+        self.act_prev_tab.setShortcuts([QKeySequence("Ctrl+Shift+Tab"), QKeySequence("Ctrl+PgUp")])
+        self.act_prev_tab.triggered.connect(lambda: self.next_case_tab(-1))
+        for a in (self.act_next_tab, self.act_prev_tab):
+            self.addAction(a)
+        self.act_undo = QAction(icon(SP.SP_ArrowBack), "&Undo", self)
         self.act_undo.setShortcut(QKeySequence.StandardKey.Undo)
         self.act_undo.triggered.connect(self.undo)
-        self.act_redo = QAction(icon(SP.SP_ArrowForward), "&Rehacer", self)
+        self.act_redo = QAction(icon(SP.SP_ArrowForward), "&Redo", self)
         # Ctrl+Y y Ctrl+Mayús+Z en todos los sistemas, sin repetir: en Windows la tecla estándar ya es Ctrl+Y y
         # un atajo repetido en la misma acción es «ambiguo» para Qt (no hace nada).
         redo_keys: list[QKeySequence] = []
@@ -421,111 +489,121 @@ class MainWindow(QMainWindow):
                 redo_keys.append(k)
         self.act_redo.setShortcuts(redo_keys)
         self.act_redo.triggered.connect(self.redo)
-        self.act_fit = QAction("Ajustar vista", self)
+        self.act_fit = QAction("Fit view", self)
         self.act_fit.setShortcut(QKeySequence("F"))
-        self.act_fit.setToolTip("Encuadrar la geometría en las vistas (F)")
+        self.act_fit.setToolTip("Fit the geometry in the views (F)")
         self.act_fit.triggered.connect(self.fit_views)
-        self.act_fit_ct = QAction("Encuadrar el TAC", self)
-        self.act_fit_ct.setToolTip("Lleva el corte al centro del TAC (caja CT) y lo encuadra en 2D y 3D")
+        self.act_fit_ct = QAction("Zoom to the CT", self)
+        self.act_fit_ct.setToolTip("Moves the slice to the center of the CT (CT box) and fits the views to it in 2D "
+                                   "and 3D")
         self.act_fit_ct.triggered.connect(self.frame_ct)
         self.mode_group = QActionGroup(self)
         self.mode_actions = {}
-        for mode, text, key, tip in (("2d", "2D", "F2", "Solo el corte 2D"),
-                                     ("3d", "3D", "F3", "Solo la vista 3D"),
-                                     ("split", "2D + 3D", "F4", "El corte 2D y la vista 3D, lado a lado")):
+        for mode, text, key, tip in (("2d", "2D", "F2", "Only the 2D slice"),
+                                     ("3d", "3D", "F3", "Only the 3D view"),
+                                     ("split", "2D + 3D", "F4", "The 2D slice and the 3D view, side by side")):
             a = QAction(text, self, checkable=True)
             a.setShortcut(QKeySequence(key))
             a.setToolTip(f"{tip} ({key})")
             a.triggered.connect(lambda checked=False, m=mode: self.set_view_mode(m))
             self.mode_group.addAction(a)
             self.mode_actions[mode] = a
-        self.act_slice_in_3d = QAction("Plano del corte 2D en la vista 3D", self, checkable=True)
+        self.act_slice_in_3d = QAction("2D slice plane in the 3D view", self, checkable=True)
         self.act_slice_in_3d.setChecked(True)
         self.act_slice_in_3d.toggled.connect(self._toggle_slice_in_3d)
-        self.act_complex = QAction("Geometrías complejas (formato PenGeomJar)", self, checkable=True)
+        self.act_complex = QAction("Complex geometries (PenGeomJar format)", self, checkable=True)
         self.act_complex.setShortcut(QKeySequence("F6"))
-        self.act_complex.setToolTip("La pestaña para construir la geometría bloque a bloque con las pestañas de "
-                                    "PenGeomJar, con el texto y la geometría a la vista")
+        self.act_complex.setToolTip("The tab to build the geometry block by block with the PenGeomJar tabs, with the "
+                                    "text and the geometry in view")
         self.act_complex.triggered.connect(lambda on: self.central.setCurrentIndex(1 if on else 0))
-        self.act_cpu3d = QAction("Vista 3D sin GPU (trazado en la CPU)", self, checkable=True)
-        self.act_cpu3d.setToolTip("Por si la tarjeta gráfica da problemas: más lento, mismo resultado")
+        self.act_in_tab = QAction(".in (penhmain input)", self, checkable=True)
+        self.act_in_tab.setShortcut(QKeySequence("F7"))
+        self.act_in_tab.setToolTip("The tab of the .in: its text and its sections, with the help of each keyword")
+        self.act_in_tab.triggered.connect(lambda on: self.central.setCurrentIndex(2 if on else 0))
+        self.act_cpu3d = QAction("3D view without GPU (CPU ray tracing)", self, checkable=True)
+        self.act_cpu3d.setToolTip("In case the graphics card causes problems: slower, same result")
         self.act_cpu3d.toggled.connect(lambda on: self.view3d.use_backend("cpu" if on else "auto"))
-        self.act_focus_source = QAction("Ir a la fuente", self)
+        self.act_focus_source = QAction("Go to the source", self)
         self.act_focus_source.setShortcut(QKeySequence("G"))
-        self.act_focus_source.setToolTip("Poner el corte a la altura de la fuente y encuadrarla")
+        self.act_focus_source.setToolTip("Move the slice to the source and fit the views to it")
         self.act_focus_source.triggered.connect(self._focus_source)
         self.plane_group = QActionGroup(self)
         self.plane_actions = {}
         for name, key in (("XY", "1"), ("XZ", "2"), ("YZ", "3")):
-            a = QAction(f"Plano {name}", self, checkable=True)
+            a = QAction(f"Plane {name}", self, checkable=True)
             a.setShortcut(QKeySequence(key))
             a.triggered.connect(lambda checked, n=name: self.set_plane(n))
             self.plane_group.addAction(a)
             self.plane_actions[name] = a
         self.plane_actions["XZ"].setChecked(True)
         self.color_group = QActionGroup(self)
-        self.act_color_mat = QAction("Color por material", self, checkable=True)
-        self.act_color_body = QAction("Color por cuerpo", self, checkable=True)
+        self.act_color_mat = QAction("Color by material", self, checkable=True)
+        self.act_color_body = QAction("Color by body", self, checkable=True)
         self.act_color_mat.setChecked(True)
         for a, mode in ((self.act_color_mat, "material"), (self.act_color_body, "body")):
             self.color_group.addAction(a)
             a.triggered.connect(lambda checked, m=mode: self.set_color_mode(m))
-        self.act_edges = QAction("Fronteras", self, checkable=True)
+        self.act_edges = QAction("Boundaries", self, checkable=True)
         self.act_edges.setChecked(True)
         self.act_edges.toggled.connect(self.view.set_draw_edges)
         self.act_edges.toggled.connect(self.view3d.set_draw_edges)
-        self.act_show_source = QAction("Fuente", self, checkable=True)
+        self.act_show_source = QAction("Source", self, checkable=True)
         self.act_show_source.setChecked(True)
-        self.act_show_source.setToolTip("Mostrar la fuente del .in en el corte y en 3D")
+        self.act_show_source.setToolTip("Show the source of the .in in the slice and in 3D")
         self.act_show_source.toggled.connect(self.view.set_show_source)
         self.act_show_source.toggled.connect(self.view3d.set_show_source)
-        self.act_show_grid = QAction("Rejilla de dosis", self, checkable=True)
+        self.act_show_grid = QAction("Dose grid", self, checkable=True)
         self.act_show_grid.setChecked(True)
         self.act_show_grid.toggled.connect(self.view.set_show_dose_grid)
         self.act_show_grid.toggled.connect(self.view3d.set_show_dose_grid)
-        self.act_about = QAction("Acerca de ARGUS", self)
+        self.act_about = QAction("About ARGUS", self)
         self.act_about.triggered.connect(self.about)
-        self.act_results_case = QAction("&Ver los resultados de este caso", self)
+        self.act_results_case = QAction("Show the results of &this case", self)
         self.act_results_case.setShortcut(QKeySequence("Ctrl+R"))
-        self.act_results_case.setToolTip("Los resultados de penhmain de este .in (en su carpeta o en la última carpeta "
-                                         "de simulación preparada para él), mientras simula y al terminar")
+        self.act_results_case.setToolTip("The penhmain results of this .in (in its folder or in the last simulation "
+                                         "folder prepared for it), while it runs and when it ends")
         self.act_results_case.triggered.connect(self.show_case_results)
-        self.act_results_open = QAction("&Abrir los resultados de una carpeta…", self)
+        self.act_results_open = QAction("&Open the results of a folder…", self)
         self.act_results_open.setShortcut(QKeySequence("Ctrl+Shift+R"))
-        self.act_results_open.setToolTip("Cualquier carpeta donde se haya simulado con penhmain (o con varias "
-                                         "ejecuciones en subcarpetas)")
+        self.act_results_open.setToolTip("Any folder where penhmain has been run (or with several runs in subfolders)")
         self.act_results_open.triggered.connect(self.open_results_folder)
-        self.act_outputs = QAction("&Elegir qué resultados pide el .in…", self)
-        self.act_outputs.setToolTip("Dosis en 3D, espectros y fluencia en un cuerpo, espacio de fases, energía "
-                                    "depositada, seguir la simulación…: lo que calcula penhmain")
+        self.act_outputs = QAction("&Choose the outputs requested by the .in…", self)
+        self.act_outputs.setToolTip("3D dose, spectra and fluence in a body, phase-space file, deposited energy, "
+                                    "follow the simulation…: what penhmain computes")
         self.act_outputs.triggered.connect(self.choose_outputs)
-        self.act_parallel = QAction("Simulaciones en para&lelo…", self)
-        self.act_parallel.setToolTip("El mismo .in en varias carpetas con semillas independientes (como MultiRuns): "
-                                     "ARGUS prepara las carpetas y las órdenes para lanzarlas, y sigue los resultados")
+        self.act_parallel = QAction("Para&llel simulations…", self)
+        self.act_parallel.setToolTip("The same .in in several folders with independent seeds (like MultiRuns): ARGUS "
+                                     "prepares the folders and the commands to launch them, and follows the results")
         self.act_parallel.triggered.connect(lambda: self.prepare_batch("paralelo"))
-        self.act_campaign = QAction("&Campaña de simulaciones…", self)
-        self.act_campaign.setToolTip("Variantes del caso cambiando uno o dos parámetros (energía, posición, un "
-                                     "material, un PARINP…), para compararlas y ver una medida frente al parámetro")
+        self.act_campaign = QAction("Simulation ca&mpaign…", self)
+        self.act_campaign.setToolTip("Variants of the case that change one or two parameters (energy, position, a "
+                                     "material, a PARINP…), to compare them and plot a measurement against the "
+                                     "parameter")
         self.act_campaign.triggered.connect(lambda: self.prepare_batch("campana"))
-        self.act_run = QAction(icon(SP.SP_MediaPlay), "E&jecutar penhmain…", self)
+        self.act_run = QAction(icon(SP.SP_MediaPlay), "&Run penhmain…", self)
         self.act_run.setShortcut(QKeySequence("F9"))
-        self.act_run.setIconText("Ejecutar")
-        self.act_run.setToolTip("Ejecuta penhmain con este .in en su carpeta, en un terminal (F9): copia allí su "
-                                "penhmain y lo que falte, abre los resultados y simula la cascada de partículas")
+        self.act_run.setIconText("Run")
+        self.act_run.setToolTip("Runs penhmain with this .in in its folder, without a window (F9): copies your "
+                                "penhmain and anything missing there and opens the results with its Terminal (the "
+                                "output and the time left) and the showers")
         self.act_run.triggered.connect(self.run_simulation)
-        self.act_cascade = QAction("Ver la casca&da de partículas (3D)", self)
-        self.act_cascade.setToolTip("Las trayectorias reales de las primeras lluvias del caso, simuladas con su "
-                                    "penhmain, en 3D sobre la geometría y animadas")
+        self.act_terminal = QAction("T&erminal of the simulation", self)
+        self.act_terminal.setToolTip("The output of penhmain as it runs, the time left and “Stop penhmain”, in the "
+                                     "results window")
+        self.act_terminal.triggered.connect(self.show_terminal)
+        self.act_cascade = QAction("View &showers (3D)", self)
+        self.act_cascade.setToolTip("The real tracks of the first showers of the case, simulated with your penhmain, "
+                                    "in 3D on the geometry and animated")
         self.act_cascade.triggered.connect(self.show_cascade)
-        self.act_complete_mats = QAction("&Generar los .mat y ENDF que faltan…", self)
-        self.act_complete_mats.setToolTip("Con su penhmat, en la carpeta del .in")
+        self.act_complete_mats = QAction("&Generate missing .mat and ENDF files…", self)
+        self.act_complete_mats.setToolTip("With your penhmat, in the folder of the .in")
         self.act_complete_mats.triggered.connect(self.complete_materials)
         # Las teclas sueltas (F, G, 1-3, F2-F4, Supr) no se disparan desde un campo, una lista, una tabla o un
         # texto de los paneles; en el corte, la vista 3D y el árbol de la geometría, sí.
         install_shortcut_guard(self, exempt=(self.tree,))
 
     def _build_toolbar(self) -> None:
-        tb = QToolBar("Principal", self)
+        tb = QToolBar("Main toolbar", self)
         tb.setObjectName("toolbar_main")
         tb.setMovable(True)
         self.addToolBar(tb)
@@ -575,12 +653,12 @@ class MainWindow(QMainWindow):
         self._syncing = False
 
     def _build_menus(self) -> None:
-        m = self.menuBar().addMenu("&Archivo")
+        m = self.menuBar().addMenu("&File")
         m.addAction(self.act_open)
         m.addAction(self.act_open_geo)
         m.addAction(self.act_new_geo)
         m.addAction(self.act_import_ct)
-        self.recent_menu = m.addMenu("Rec&ientes")
+        self.recent_menu = m.addMenu("Recent &files")
         self._update_recent_menu()
         m.addSeparator()
         m.addAction(self.act_new_in)
@@ -593,8 +671,11 @@ class MainWindow(QMainWindow):
         m.addSeparator()
         m.addAction(self.act_reload)
         m.addSeparator()
+        m.addAction(self.act_new_tab)
+        m.addAction(self.act_close_tab)
+        m.addSeparator()
         m.addAction(self.act_quit)
-        e = self.menuBar().addMenu("&Editar")
+        e = self.menuBar().addMenu("&Edit")
         e.addAction(self.act_undo)
         e.addAction(self.act_redo)
         e.addSeparator()
@@ -606,7 +687,7 @@ class MainWindow(QMainWindow):
         e.addAction(self.act_delete_body)
         e.addSeparator()
         e.addAction(self.act_overlaps)
-        v = self.menuBar().addMenu("&Ver")
+        v = self.menuBar().addMenu("&View")
         for a in self.mode_actions.values():
             v.addAction(a)
         v.addSeparator()
@@ -625,15 +706,20 @@ class MainWindow(QMainWindow):
         v.addAction(self.act_cpu3d)
         v.addSeparator()
         v.addAction(self.act_complex)
+        v.addAction(self.act_in_tab)
         v.addSeparator()
         for d in (self.dock_tree, self.dock_mats, self.dock_srcpanel, self.dock_props, self.dock_edit,
                   self.dock_source, self.dock_input, self.dock_msgs):
             v.addAction(d.toggleViewAction())
-        sim = self.menuBar().addMenu("&Simulación")
+        sim = self.menuBar().addMenu("&Simulation")
         sim.addAction(self.act_complete_mats)
         sim.addAction(self.act_outputs)
         sim.addSeparator()
         sim.addAction(self.act_run)
+        sim.addAction(self.act_terminal)
+        self.runs_menu = sim.addMenu("Simulations launched from ARGUS")
+        self.runs_menu.setToolTipsVisible(True)
+        self.runs_menu.aboutToShow.connect(self._fill_runs_menu)
         sim.addAction(self.act_cascade)
         sim.addAction(self.act_results_case)
         sim.addSeparator()
@@ -642,7 +728,7 @@ class MainWindow(QMainWindow):
         sim.addAction(self.act_campaign)
         sim.setToolTipsVisible(True)
         self.sim_menu = sim
-        r = self.menuBar().addMenu("&Resultados")
+        r = self.menuBar().addMenu("&Results")
         r.addAction(self.act_outputs)
         r.addSeparator()
         r.addAction(self.act_results_case)
@@ -652,32 +738,33 @@ class MainWindow(QMainWindow):
         r.addAction(self.act_campaign)
         r.setToolTipsVisible(True)
         self.results_menu = r
-        o = self.menuBar().addMenu("&Opciones")
-        self.act_cttrack = QAction("Mi penhmain tiene corregido CTTRACK (DEE = EORIG − E)", self)
+        o = self.menuBar().addMenu("&Options")
+        self.act_cttrack = QAction("My penhmain has CTTRACK fixed (DEE = EORIG − E)", self)
         self.act_cttrack.setCheckable(True)
         self.act_cttrack.setChecked(cttrack_fixed(self.settings))
-        self.act_cttrack.setToolTip("Márquelo solo si ha cambiado en penhmain.f (CTTRACK, líneas 11082–11084) "
-                                    "«DEE=MIN(SSOFT*DSEF,EORIG)» y «E=MAX(EORIG-DEE,2.0D-16)» por «DEE=EORIG-E» y lo "
-                                    "ha vuelto a compilar: entonces no hace falta partir los tejidos de un TAC por "
-                                    "densidad y ARGUS deja de avisar.")
+        self.act_cttrack.setToolTip("Check it only if you have replaced, in penhmain.f (CTTRACK, lines 11082–11084), "
+                                    "“DEE=MIN(SSOFT*DSEF,EORIG)” and “E=MAX(EORIG-DEE,2.0D-16)” with “DEE=EORIG-E” and "
+                                    "recompiled it: then the tissues of a CT need not be split by density and ARGUS "
+                                    "stops warning.")
         self.act_cttrack.toggled.connect(self._on_cttrack)
         o.addAction(self.act_cttrack)
-        self.act_penhan = QAction("Programas de penhan (penhmat y penhmain)…", self)
-        self.act_penhan.setToolTip("Dónde están su carpeta de penhan, penhmat y penhmain (de Windows, Linux o macOS): "
-                                   "con penhmat ARGUS genera los .mat que faltan y copia los ficheros ENDF")
+        self.act_penhan = QAction("penhan programs (penhmat and penhmain)…", self)
+        self.act_penhan.setToolTip("Where your penhan folder, penhmat and penhmain are (Windows, Linux or macOS "
+                                   "builds): with penhmat, ARGUS generates the missing .mat files and copies the ENDF "
+                                   "files")
         self.act_penhan.triggered.connect(self.penhan_programs)
         o.addAction(self.act_penhan)
-        self.act_library = QAction("Materiales personalizados…", self)
-        self.act_library.setToolTip("Sus materiales de composición propia (aleaciones, plásticos…), guardados para "
-                                    "elegirlos en cualquier caso: editarlos, copiarlos, exportarlos e importarlos")
+        self.act_library = QAction("Custom materials…", self)
+        self.act_library.setToolTip("Your materials with a custom composition (alloys, plastics…), saved to choose "
+                                    "them in any case: edit, copy, export and import them")
         self.act_library.triggered.connect(self.material_library)
         o.addAction(self.act_library)
         o.setToolTipsVisible(True)
         self.sim_menu.addSeparator()
         self.sim_menu.addAction(self.act_penhan)
-        h = self.menuBar().addMenu("A&yuda")
+        h = self.menuBar().addMenu("&Help")
         h.addAction(self.act_about)
-        im = h.addMenu("Icono de ARGUS")
+        im = h.addMenu("ARGUS icon")
         self.icon_group = QActionGroup(self)
         for key, text in ICON_STYLES.items():
             a = im.addAction(text)
@@ -695,13 +782,19 @@ class MainWindow(QMainWindow):
         sb.addWidget(self.coord_label, 2)
         sb.addWidget(self.body_label, 2)
         sb.addPermanentWidget(self.render_label)
+        # penhmain simulando (0.19.0): qué, cuánto lleva y cuánto le queda; al pulsarlo, su Terminal.
+        self.runs_button = QToolButton()
+        self.runs_button.setAutoRaise(True)
+        self.runs_button.setVisible(False)
+        self.runs_button.clicked.connect(self.show_terminal)
+        sb.addPermanentWidget(self.runs_button)
 
     def _update_actions(self) -> None:
         has_geo = self.session is not None and self.session.ok
         has_in = self.input is not None
         has_edit = self.geo_ctrl is not None
         can_edit = self._can_edit()
-        self.act_new_in.setEnabled(has_geo)
+        self.act_new_in.setEnabled(True)
         self.act_save.setEnabled(has_in or (has_edit and self.geo_ctrl.dirty))
         self.act_save_as.setEnabled(has_in)
         self.act_save_geo.setEnabled(has_edit and self.geo_ctrl.dirty)
@@ -730,24 +823,24 @@ class MainWindow(QMainWindow):
         r = self._redo_text()
         self.act_undo.setEnabled(u is not None)
         self.act_redo.setEnabled(r is not None)
-        self.act_undo.setText("&Deshacer " + u if u is not None else "&Deshacer")
-        self.act_redo.setText("&Rehacer " + r if r is not None else "&Rehacer")
+        self.act_undo.setText("&Undo " + u if u is not None else "&Undo")
+        self.act_redo.setText("&Redo " + r if r is not None else "&Redo")
         src_ok = has_in and not self.input.doc.model.source.from_psf
         self.act_focus_source.setEnabled(has_geo and src_ok)
 
     # -- ficheros ----------------------------------------------------------------
     def open_dialog(self) -> None:
         start = self.settings.value("last_dir", str(Path.home()))
-        path, _ = QFileDialog.getOpenFileName(self, "Abrir", start, OPEN_FILTER)
+        path, _ = QFileDialog.getOpenFileName(self, "Open", start, OPEN_FILTER)
         if path:
-            self.open_file(path)
+            self.open_in_tab(path)
 
     def open_geometry_dialog(self) -> None:
         """Abrir un .geo sin .in (aunque en su carpeta haya alguno que lo use)."""
         start = self.settings.value("last_dir", str(Path.home()))
-        path, _ = QFileDialog.getOpenFileName(self, "Abrir solo la geometría", start, GEO_FILTER)
+        path, _ = QFileDialog.getOpenFileName(self, "Open geometry only", start, GEO_FILTER)
         if path:
-            self.open_file(path, with_input=False)
+            self.open_in_tab(path, with_input=False)
 
     def open_file(self, path: str | os.PathLike, with_input: bool = True, ask: bool = True) -> None:
         """Abre un .in (con su geometría) o una geometría.
@@ -767,15 +860,15 @@ class MainWindow(QMainWindow):
             found = inputs_for_geometry(path)
             if len(found) == 1:
                 input_path = found[0].path
-                note = (f"Abierta con {input_path.name}, el .in de la carpeta que usa esta geometría "
-                        "(para verla sin él: Archivo → Abrir solo la geometría…).")
+                note = (f"Opened with {input_path.name}, the .in of the folder that uses this geometry (to view it "
+                        "without the .in: File → “Open geometry only…”).")
             elif len(found) > 1:
                 choice = self._choose_input(Path(path), found)
                 if choice is None:
                     return
                 if choice != GEOMETRY_ONLY:
                     input_path = Path(choice)
-                    note = f"Abierta con {input_path.name}."
+                    note = f"Opened with {input_path.name}."
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
             if is_input or input_path is not None:
@@ -788,7 +881,7 @@ class MainWindow(QMainWindow):
                 ctrl = None
         except Exception as exc:  # pragma: no cover - errores de E/S
             QApplication.restoreOverrideCursor()
-            QMessageBox.critical(self, "ARGUS", f"No se puede abrir {path}:\n{exc}")
+            QMessageBox.critical(self, "ARGUS", f"Cannot open {path}:\n{exc}")
             return
         QApplication.restoreOverrideCursor()
         self.settings.setValue("last_dir", str(Path(path).parent))
@@ -825,6 +918,215 @@ class MainWindow(QMainWindow):
             self.open_file(self.input.path)
         elif self.session is not None:
             self.open_file(self.session.path, with_input=False)
+
+    # -- the tabs of the cases (0.20.0, ADR-029) ------------------------------------------------------------------
+    @property
+    def case_empty(self) -> bool:
+        """The tab shown has no case (nothing open in it)."""
+        return self.session is None and self.input is None
+
+    def case_tab_paths(self, i: int) -> tuple[Path | None, Path | None]:
+        """(the .in, the geometry) of the case of tab ``i``."""
+        if i == self.case_index:
+            return case_paths(self.session, self.input)
+        t = self.cases[i]
+        return case_paths(t.session, t.input)
+
+    def find_case_tab(self, path) -> int | None:
+        """The tab where this file is open (as its .in or as its geometry), or None."""
+        for i in range(len(self.cases)):
+            in_path, geo_path = self.case_tab_paths(i)
+            if same_file(in_path, path) or (Path(path).suffix.lower() != ".in" and same_file(geo_path, path)):
+                return i
+        return None
+
+    def _update_case_tab(self) -> None:
+        bar = getattr(self, "case_bar", None)
+        if bar is None or not (0 <= self.case_index < bar.count()):
+            return
+        rows = []
+        for i in range(bar.count()):
+            if i == self.case_index:
+                session, ctrl, geo = self.session, self.input, self.geo_ctrl
+            else:
+                t = self.cases[i]
+                session, ctrl, geo = t.session, t.input, t.geo_ctrl
+            text = case_label(session, ctrl)
+            if geo is not None and getattr(geo, "dirty", False) and not text.endswith("*"):
+                text += "*"
+            rows.append((text, session, ctrl))
+        names = [r[0].rstrip("*") for r in rows]
+        for i, (text, session, ctrl) in enumerate(rows):
+            in_path, geo_path = case_paths(session, ctrl)
+            if names.count(names[i]) > 1 and (in_path or geo_path) is not None:
+                text += f" ({(in_path or geo_path).parent.name})"  # two cases with the same name: their folders
+            tip = "\n".join(str(p) for p in (in_path, geo_path) if p is not None) or text
+            if self._case_running(in_path):
+                text = "● " + text
+                tip += "\npenhmain is running in its folder (Simulation → “Terminal of the simulation”)"
+            if bar.tabText(i) != text:
+                bar.setTabText(i, text)
+            bar.setTabToolTip(i, tip)
+
+    def _case_running(self, in_path: Path | None) -> bool:
+        runs = getattr(self, "runs", None)
+        if runs is None or in_path is None:
+            return False
+        e = runs.find(in_path.parent)
+        return e is not None and e.alive() and e.record.input == in_path.name
+
+    def _detach_case(self) -> None:
+        """Keeps in its tab the case shown (with its views) and lets go of it in the window (without closing it)."""
+        t = self.cases[self.case_index]
+        t.session, t.input, t.geo_ctrl = self.session, self.input, self.geo_ctrl
+        t.case_problem = self.case_problem
+        t.timeline, t.redo_list = self._timeline, self._redo_list
+        t.last_follow_notes = self.last_follow_notes
+        ok = self.session is not None and self.session.ok
+        t.view_state = capture_view_state(self.view, self.view3d) if ok else None
+        if self.input is not None:
+            ctrl = self.input
+            for sig, slot in ((ctrl.changed, self._on_input_changed), (ctrl.dirtyChanged, self._update_title),
+                              (ctrl.stack.indexChanged, self._on_stack_index)):
+                try:
+                    sig.disconnect(slot)
+                except (RuntimeError, TypeError):
+                    pass
+        if self.geo_ctrl is not None:
+            self._disconnect_geo(self.geo_ctrl)
+        self.session = self.input = self.geo_ctrl = None
+
+    def _attach_case(self, t: CaseTab) -> None:
+        """Shows the case of a tab in the window (its controllers, its undo, its views)."""
+        self._mdrag = None
+        self.view.abort_drag()
+        self.view3d.abort_drag()
+        self.input, self.session, self.geo_ctrl = t.input, t.session, t.geo_ctrl
+        self.case_problem = t.case_problem
+        self._timeline, self._redo_list = t.timeline, t.redo_list
+        self.last_follow_notes = t.last_follow_notes
+        if self.input is not None:
+            self.input.changed.connect(self._on_input_changed)
+            self.input.dirtyChanged.connect(self._update_title)
+            self.input.stack.indexChanged.connect(self._on_stack_index)
+        if self.geo_ctrl is not None:
+            self._connect_geo(self.geo_ctrl)
+        self.geo_panel.set_context(self.geo_ctrl)
+        self._extent_geo = None
+        # What the results window put on the geometry belongs to the other case.
+        self.view.set_results_overlay(None)
+        self.view.set_tracks(None)
+        self.view3d.set_tracks(None)
+        self.material_colors = self._load_colors(self.session)
+        self._show_case(view_state=t.view_state)
+        t.view_state = None
+        self._notice_external_changes()  # (its files may have been changed by another program meanwhile)
+
+    def _can_leave_case(self) -> bool:
+        """Whether the case shown can be left for another tab: nothing half done (a drag, something typed, the
+        manual edit of «Complex geometries»)."""
+        if not self._settle():
+            return False
+        if self.complex.manual:
+            QMessageBox.information(self, "ARGUS", "Finish the manual edit in “Complex geometries” first (“End manual "
+                                                   "edit”).")
+            return False
+        return self.complex.confirm_discard("switch to another case")
+
+    def _on_case_tab(self, index: int) -> None:
+        if index == self.case_index or not (0 <= index < len(self.cases)):
+            return
+        if not self._can_leave_case():
+            with QSignalBlocker(self.case_bar):
+                self.case_bar.setCurrentIndex(self.case_index)
+            return
+        self._detach_case()
+        self.case_index = index
+        self._attach_case(self.cases[index])
+
+    def show_case_tab(self, index: int) -> bool:
+        """Shows the case of tab ``index``; False if the one shown cannot be left now."""
+        if index != self.case_index:
+            self.case_bar.setCurrentIndex(index)
+        return self.case_index == index
+
+    def new_case_tab(self) -> bool:
+        """A new empty tab, shown (the case shown stays in its tab). False if it cannot be left now."""
+        if not self.case_empty and not self._can_leave_case():
+            return False
+        self._detach_case()
+        self.cases.append(CaseTab())
+        with QSignalBlocker(self.case_bar):
+            self.case_bar.addTab(EMPTY_TAB)
+            self.case_bar.setCurrentIndex(len(self.cases) - 1)
+        self.case_index = len(self.cases) - 1
+        self._attach_case(self.cases[-1])
+        return True
+
+    def close_case_tab(self, index: int | None = None) -> bool:
+        """Closes the case of a tab (asking about its unsaved changes). False if it is not closed."""
+        index = self.case_index if index is None else index
+        if not (0 <= index < len(self.cases)):
+            return False
+        if index != self.case_index and not self.show_case_tab(index):
+            return False
+        if not self.maybe_save():
+            return False
+        # The case is closed: its controllers go (as when another file is opened in its place).
+        self.set_case(None, None)
+        if len(self.cases) == 1:
+            return True  # (the last one stays, empty)
+        self._detach_case()
+        del self.cases[index]
+        with QSignalBlocker(self.case_bar):
+            self.case_bar.removeTab(index)
+        self.case_index = min(index, len(self.cases) - 1)
+        with QSignalBlocker(self.case_bar):
+            self.case_bar.setCurrentIndex(self.case_index)
+        self._attach_case(self.cases[self.case_index])
+        return True
+
+    def _on_case_moved(self, frm: int, to: int) -> None:
+        self.cases.insert(to, self.cases.pop(frm))
+        self.case_index = self.case_bar.currentIndex()
+
+    def next_case_tab(self, step: int = 1) -> None:
+        if len(self.cases) > 1:
+            self.show_case_tab((self.case_index + step) % len(self.cases))
+
+    def open_in_tab(self, path: str | os.PathLike, with_input: bool = True) -> None:
+        """«Open…» (and the recent files, a file dropped on the window, the command line): in its tab if it is
+        already open, in the tab shown if it is empty, and if not, in a new tab."""
+        found = self.find_case_tab(path)
+        if found is not None:
+            self.show_case_tab(found)
+            return
+        if not self.case_empty:
+            if not self.new_case_tab():
+                return
+        new = len(self.cases) > 1 and self.case_empty
+        self.open_file(path, with_input=with_input, ask=False)
+        if new and self.case_empty and len(self.cases) > 1:
+            self.close_case_tab()  # it could not be opened (or it was cancelled): the empty tab goes
+
+    def case_tabs(self) -> list[tuple[Path | None, Path | None]]:
+        """(the .in, the geometry) of each tab, in order (for the session)."""
+        return [self.case_tab_paths(i) for i in range(len(self.cases))]
+
+    def maybe_save_all(self) -> bool:
+        """Asks about the unsaved changes of every tab (showing each one that has them); False if cancelled."""
+        start = self.case_index
+        for i in [start] + [k for k in range(len(self.cases)) if k != start]:
+            t = self.cases[i]
+            if i != self.case_index:
+                dirty = any(c is not None and getattr(c, "dirty", False) for c in (t.input, t.geo_ctrl))
+                if not dirty:
+                    continue
+                if not self.show_case_tab(i):
+                    return False
+            if not self.maybe_save():
+                return False
+        return True
 
     def set_case(self, session, ctrl: InputController | None, problem: str | None = None,
                  keep_geometry: bool = False) -> None:
@@ -880,6 +1182,14 @@ class MainWindow(QMainWindow):
         self._timeline = [e for e in timeline if any(e[0] is k for k in kept)]
         self._redo_list = []
         self.material_colors = self._load_colors(session)
+        self._show_case(keep_complex=keep_geometry)
+        self._update_case_tab()
+
+    def _show_case(self, view_state: dict | None = None, keep_complex: bool = False) -> None:
+        """Shows the case of the window (``self.session`` and ``self.input``) in the views and the panels;
+        ``view_state``: the slice and the 3D camera it had (when its tab is shown again)."""
+        session, ctrl, problem = self.session, self.input, self.case_problem
+        ok = session is not None and session.ok
         self.view.material_colors = dict(self.material_colors)
         self._push_source_to_view()
         self.view3d.material_colors = dict(self.material_colors)
@@ -889,7 +1199,7 @@ class MainWindow(QMainWindow):
         self.view.set_session(session)
         self._sync_slice_plane_3d()
         if session is None:
-            self.view.set_status_text(problem or "Sin geometría.")
+            self.view.set_status_text(problem or "No geometry.")
         self._update_material_names()
         self.tree.set_geometry(session.geo if ok else None, self.view.color_mode, self.material_colors)
         self.materials.set_context(ctrl, session, self.material_colors, defaults=self._default_colors(session))
@@ -901,18 +1211,24 @@ class MainWindow(QMainWindow):
         self.sim_panel.set_context(ctrl, session)
         self._outputs_context(ctrl, session)
         self.input_text.show_input(ctrl)
-        if ctrl is not None:
+        in_tab = getattr(self, "in_tab", None)
+        if in_tab is not None:
+            in_tab.set_context(ctrl, session)
+        if ctrl is not None and view_state is None:
             self.dock_srcpanel.raise_()
             self.dock_input.raise_()
             if ok:
                 self.view.focus_source()
                 self._sync_slice_plane_3d()
+        if view_state is not None and ok:
+            restore_view_state(self.view, self.view3d, view_state)
+            self._sync_slice_plane_3d()
         self._refresh_messages()
         self._update_title()
         self._update_actions()
         self._sync_depth_widgets()
         self._preview_session = None
-        if keep_geometry:
+        if keep_complex:
             # La misma geometría (solo cambia el .in: «Nuevo .in», recargar el .in…): lo escrito sin aplicar en las
             # pestañas de «Geometrías complejas» se queda (revisión de 0.16.2: se perdía sin preguntar).
             self.complex.refresh()
@@ -929,8 +1245,8 @@ class MainWindow(QMainWindow):
         """Si la fuente no se puede leer, lo dice y devuelve True (quien llama no cambia nada)."""
         if self.input is None or self._source_read():
             return False
-        self.statusBar().showMessage("No se ha cambiado la fuente: penhmain no puede leer la fuente del .in (vea el "
-                                     "panel de mensajes); corríjala en el texto.", 10000)
+        self.statusBar().showMessage("The source has not been changed: penhmain cannot read the source of the .in (see "
+                                     "the Messages panel); correct it in the text.", 10000)
         return True
 
     def _push_source_to_view(self) -> None:
@@ -947,7 +1263,7 @@ class MainWindow(QMainWindow):
         if dumped is not None:
             # penhmain seguirá con la del volcado (RESUME): esa se dibuja, sin asas (no se cambia desde el .in).
             grids = dumped
-            grid_kw = {"grid_editable": False, "grid_label": "rejilla del volcado (RESUME), no la del .in"}
+            grid_kw = {"grid_editable": False, "grid_label": "dose grid of the dump file (RESUME), not of the .in"}
         self.view.set_source(m.source, active, grids, editable=not m.source.from_psf, **grid_kw)
         self.view3d.set_source(m.source, active, grids, editable=not m.source.from_psf, **grid_kw)
 
@@ -989,6 +1305,9 @@ class MainWindow(QMainWindow):
             self.sim_panel.refresh()
         self._update_title()
         self._update_actions()
+        in_tab = getattr(self, "in_tab", None)
+        if in_tab is not None:
+            in_tab.on_input_changed()
         if dragging:
             self._slow_timer.start()  # arrastrando: texto y mensajes, con retraso
         else:
@@ -1056,7 +1375,7 @@ class MainWindow(QMainWindow):
         finally:
             self._in_undo = False
         self._update_actions()
-        self._show_step("Deshecho", text)
+        self._show_step("Undone", text)
 
     def redo(self) -> None:
         if not self._settle():
@@ -1078,11 +1397,11 @@ class MainWindow(QMainWindow):
         finally:
             self._in_undo = False
         self._update_actions()
-        self._show_step("Rehecho", text)
+        self._show_step("Redone", text)
 
     def _show_step(self, what: str, text: str | None) -> None:
         """La barra de estado dice qué se ha deshecho o rehecho (no se queda el mensaje del cambio anterior)."""
-        self.statusBar().showMessage(f"{what}: «{text}»." if text else f"{what}.", 8000)
+        self.statusBar().showMessage(f"{what}: “{text}”." if text else f"{what}.", 8000)
 
     def _refresh_slow(self) -> None:
         self.input_text.show_input(self.input)
@@ -1096,8 +1415,9 @@ class MainWindow(QMainWindow):
             diags.extend(s.diagnostics)
             if s.ok:
                 g = s.geo
-                info.append(f"{s.name}: {g.nsurf} superficies, {g.nbodys} cuerpos y módulos, "
-                            f"materiales {', '.join(map(str, g.materials())) or '—'}.")
+                info.append(f"{s.name}: {plural(g.nsurf, 'surface')}, "
+                            f"{plural(g.nbodys, 'body or module', 'bodies and modules')}, materials "
+                            f"{', '.join(map(str, g.materials())) or '—'}.")
         if self.case_problem:
             info.append(self.case_problem)
         ctrl = self.input
@@ -1107,8 +1427,9 @@ class MainWindow(QMainWindow):
             folder = ctrl.folder or (s.path.parent if s is not None else None)
             geo = s.geo if s is not None and s.ok else None
             if folder is not None or geo is not None:
-                diags.extend(validate_case(doc, geo, folder, cttrack_fixed=cttrack_fixed(self.settings)))
-            msg = f"Fichero de entrada: {ctrl.name}"
+                diags.extend(validate_case(doc, geo, folder, cttrack_fixed=cttrack_fixed(self.settings),
+                                           database=self._penhan_database()))
+            msg = f"Input file: {ctrl.name}"
             if doc.model.geomfn:
                 msg += f" (GEOMFN {doc.model.geomfn}"
                 if doc.model.parinp:
@@ -1116,11 +1437,14 @@ class MainWindow(QMainWindow):
                 msg += ")"
             info.append(msg + ".")
         elif s is not None and s.ok:
-            info.append("Geometría sin .in: para definir la fuente, Archivo → Nuevo .in para esta geometría.")
+            info.append("Geometry without a .in: to define the source, use File → “New .in for this geometry”.")
         self.messages.set_messages(diags, info)
         self.case_errors = [d for d in diags if d.severity == 2]  # (lo nuevo lo dice también «Geometrías complejas»)
         self.source_panel.set_diagnostics(diags)
         self.sim_panel.set_diagnostics(diags)
+        in_tab = getattr(self, "in_tab", None)
+        if in_tab is not None:
+            in_tab.set_diagnostics(diags)
         if any(d.severity == 2 for d in diags):
             self.dock_msgs.raise_()
 
@@ -1131,6 +1455,7 @@ class MainWindow(QMainWindow):
         if self.session is not None:
             parts.append(self.session.name + ("*" if self.geo_ctrl is not None and self.geo_ctrl.dirty else ""))
         self.setWindowTitle("ARGUS — " + " · ".join(parts) if parts else "ARGUS")
+        self._update_case_tab()
 
     # -- guardar: el .geo y el .in que lo sigue van juntos (ADR-008 §4) -------------------------
     def maybe_save(self) -> bool:
@@ -1142,10 +1467,10 @@ class MainWindow(QMainWindow):
         """
         if not self._settle():  # (se sigue escribiendo a mano: PENGEOM no aceptaría el texto)
             return False
-        if not self.complex.confirm_discard("cerrar este caso"):
+        if not self.complex.confirm_discard("close this case"):
             return False
         if self._linked_changes():
-            r = self._ask(self._pair_text() + "\n\n¿Guardar los dos?", SB.Save | SB.Discard | SB.Cancel, SB.Save,
+            r = self._ask(self._pair_text() + "\n\nSave both?", SB.Save | SB.Discard | SB.Cancel, SB.Save,
                           PAIR_BUTTONS)
             if r == SB.Save:  # (uno sin cambios ya está guardado así)
                 return self._save_files(geo=self.geo_ctrl.dirty, inp=self.input.dirty)
@@ -1171,9 +1496,9 @@ class MainWindow(QMainWindow):
         return QMessageBox.question(self, "ARGUS", text, buttons, default)
 
     def _pair_text(self) -> str:
-        return (f"El .in «{self.input.name}» se ha actualizado para seguir los cambios de la geometría "
-                f"«{self.geo_ctrl.name}» (números y etiquetas de los cuerpos, materiales): si se guardara solo uno de "
-                "los dos, el .in guardado nombraría otros cuerpos.")
+        return (f"The .in “{self.input.name}” has been updated to follow the changes of the geometry "
+                f"“{self.geo_ctrl.name}” (body numbers and labels, materials): if only one of the two were saved, the "
+                "saved .in would name other bodies.")
 
     def _confirm_pair(self, question: str) -> bool:
         """«Guardar los dos» o «Cancelar»."""
@@ -1231,7 +1556,7 @@ class MainWindow(QMainWindow):
     def _maybe_save_geometry(self) -> bool:
         if self.geo_ctrl is None or not self.geo_ctrl.dirty:
             return True
-        r = QMessageBox.question(self, "ARGUS", f"¿Guardar los cambios en la geometría {self.geo_ctrl.name}?",
+        r = QMessageBox.question(self, "ARGUS", f"Save the changes to the geometry {self.geo_ctrl.name}?",
                                  QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Discard
                                  | QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.Save)
         if r == QMessageBox.StandardButton.Cancel:
@@ -1243,10 +1568,10 @@ class MainWindow(QMainWindow):
     def _maybe_save_input(self) -> bool:
         if self.input is None or not self.input.dirty:
             return True
-        text = f"¿Guardar los cambios en {self.input.name}?"
+        text = f"Save the changes to {self.input.name}?"
         if self._pair_mismatch(False, True):  # p. ej. se ha deshecho su GEOMFN tras «Guardar la geometría como…»
-            text += ("\n\nOjo: sus números de cuerpos siguen los cambios de la geometría abierta, que no está guardada "
-                     "en el fichero que nombra su GEOMFN: guardado así, nombraría otros cuerpos.")
+            text += ("\n\nNote: its body numbers follow the changes of the open geometry, which is not saved in the "
+                     "file named by its GEOMFN; saved like this, it would name other bodies.")
         r = QMessageBox.question(self, "ARGUS", text, SB.Save | SB.Discard | SB.Cancel, SB.Save)
         if r == SB.Cancel:
             return False
@@ -1282,8 +1607,8 @@ class MainWindow(QMainWindow):
         elif self.session is not None:
             start = str(self.session.path.with_suffix(".in"))
         else:
-            start = str(Path(self.settings.value("last_dir", str(Path.home()))) / "entrada.in")
-        path, _ = QFileDialog.getSaveFileName(self, "Guardar fichero de entrada", start, IN_FILTER)
+            start = str(Path(self.settings.value("last_dir", str(Path.home()))) / "input.in")
+        path, _ = QFileDialog.getSaveFileName(self, "Save input file", start, IN_FILTER)
         if not path:
             return None
         if not path.lower().endswith(".in"):
@@ -1295,8 +1620,8 @@ class MainWindow(QMainWindow):
         if now is not None and not _same_path(Path(path).parent / geomfn, now):
             r = QMessageBox.warning(
                 self, "ARGUS",
-                f"penhmain busca la geometría (GEOMFN {geomfn}) en la carpeta del .in, y este .in se va a guardar en "
-                f"otra carpeta: allí no encontrará la de ahora ({now}).\n\n¿Guardar de todos modos?",
+                f"penhmain looks for the geometry (GEOMFN {geomfn}) in the folder of the .in, and this .in is going to "
+                f"be saved in another folder: it will not find the current one ({now}) there.\n\nSave anyway?",
                 SB.Save | SB.Cancel)
             if r != SB.Save:
                 return None
@@ -1305,7 +1630,7 @@ class MainWindow(QMainWindow):
     def _save_input_to(self, path: Path, mismatch_ok: bool = False) -> bool:
         """Guarda el .in en ``path``; si sigue a cambios de la geometría sin guardar, también la geometría."""
         both = self._pair_mismatch(False, True, path) and not self._pair_mismatch(True, True, path)
-        if both and not self._confirm_pair("¿Guardar también la geometría?"):
+        if both and not self._confirm_pair("Save the geometry too?"):
             return False
         if not both and not mismatch_ok and not self._confirm_mismatch(False, True, path):
             return False
@@ -1320,10 +1645,10 @@ class MainWindow(QMainWindow):
         ic = self.input
         name = Path(in_path).name if in_path is not None else ic.name
         geomfn = input_geomfn(ic.doc) if save_in else ic.saved_geomfn
-        r = self._ask(f"Guardado así, el .in «{name}» nombraría otros cuerpos de «{geomfn}», la geometría de su "
-                      f"GEOMFN: sus números de cuerpos siguen los cambios de la geometría abierta, y «{geomfn}» no "
-                      "está guardada con ellos.\n\n¿Guardar de todos modos?",
-                      SB.Save | SB.Cancel, SB.Cancel, {SB.Save: "Guardar de todos modos"})
+        r = self._ask(f"Saved like this, the .in “{name}” would name other bodies of “{geomfn}”, the geometry of its "
+                      f"GEOMFN: its body numbers follow the changes of the open geometry, and “{geomfn}” is not saved "
+                      "with them.\n\nSave anyway?",
+                      SB.Save | SB.Cancel, SB.Cancel, {SB.Save: "Save anyway"})
         return r == SB.Save
 
     def _confirm_other_inputs(self, geo_target: Path, in_target: Path | None) -> bool:
@@ -1336,12 +1661,12 @@ class MainWindow(QMainWindow):
         for path, stale in broken[:5]:
             lines.append(f"• {path.name}: " + "; ".join(stale[:3]) + (" …" if len(stale) > 3 else ""))
         if len(broken) > 5:
-            lines.append(f"(y {len(broken) - 5} más)")
-        r = self._ask(f"Otros .in de la carpeta usan «{geo_target.name}» y, con la versión que se va a guardar, "
-                      "nombrarían otros cuerpos (sus números cambian):\n\n" + "\n".join(lines)
-                      + "\n\nSi se guarda, penhmain aplicaría esas líneas a otros cuerpos: habría que corregirlas "
-                      "(o nombrar los cuerpos por su etiqueta).\n\n¿Guardar de todos modos?",
-                      SB.Save | SB.Cancel, SB.Cancel, {SB.Save: "Guardar de todos modos"})
+            lines.append(f"(and {len(broken) - 5} more)")
+        r = self._ask(f"Other .in files in the folder use “{geo_target.name}” and, with the version about to be saved, "
+                      "would name other bodies (their numbers change):\n\n" + "\n".join(lines)
+                      + "\n\nIf it is saved, penhmain would apply those lines to other bodies; they would have to be "
+                      "corrected (or the bodies named by their labels).\n\nSave anyway?",
+                      SB.Save | SB.Cancel, SB.Cancel, {SB.Save: "Save anyway"})
         return r == SB.Save
 
     def _other_inputs_broken(self, geo_target: Path, in_target: Path | None) -> list[tuple[Path, list[str]]]:
@@ -1429,7 +1754,7 @@ class MainWindow(QMainWindow):
         try:
             data = [ctrl.encoded() for ctrl, _target in jobs]
         except ValueError as exc:  # p. ej. un nombre que no cabe en su campo
-            QMessageBox.critical(self, "ARGUS", f"No se ha guardado nada:\n{exc}")
+            QMessageBox.critical(self, "ARGUS", f"Nothing has been saved:\n{exc}")
             return False
         existed = [target.is_file() for _ctrl, target in jobs]
         try:
@@ -1457,34 +1782,34 @@ class MainWindow(QMainWindow):
 
         gone = next((t.parent for t in targets if not t.parent.is_dir()), None)
         if gone is not None:  # la carpeta del caso ya no está (cambiada de nombre, movida, un disco quitado)
-            text = (f"No se puede guardar {' ni '.join(t.name for t in targets)}: ya no existe la carpeta {gone} "
-                    "(¿se ha cambiado de nombre, se ha movido o se ha quitado el disco?). Guárdelo con otro nombre o "
-                    "en otra carpeta (Archivo → Guardar como…).")
+            text = (f"Cannot save {' or '.join(t.name for t in targets)}: the folder {gone} no longer exists (has it "
+                    "been renamed or moved, or has the disk been removed?). Save it under another name or in another "
+                    "folder (File → “Save .in as…” or “Save geometry as…”).")
         else:
             target = target_of(exc.filename) or target_of(getattr(exc, "filename2", None))
-            name = target.name if target is not None else " y ".join(t.name for t in targets)
-            text = f"No se puede guardar {name} ({exc.strerror or exc})."
+            name = target.name if target is not None else " and ".join(t.name for t in targets)
+            text = f"Cannot save {name} ({exc.strerror or exc})."
             if isinstance(exc, PermissionError) and target is not None:
-                text += (" Puede que otro programa lo tenga abierto (en Windows, penhmain mientras simula, o un editor "
-                         "de texto): ciérrelo y vuelva a guardar.")
+                text += (" Another program may have it open (on Windows, penhmain while it runs, or a text editor): "
+                         "close it and save again.")
         if len(targets) > 1:
-            text += (f"\n\nNo se ha guardado nada: {' y '.join(t.name for t in targets)} se guardan juntos y siguen "
-                     "como estaban.")
+            text += (f"\n\nNothing has been saved: {' and '.join(t.name for t in targets)} are saved together and "
+                     "remain as they were.")
         return text
 
     def _after_save(self, jobs: list, existed: list[bool]) -> None:
         """Tras guardar: mensaje, recientes, materiales.txt, caracteres que no caben en Latin-1 y paneles."""
         parts = []
         for (ctrl, target), was in zip(jobs, existed, strict=True):
-            what = "la geometría" if ctrl is self.geo_ctrl else "el .in"
-            parts.append(f"{what} {target}" + (f" (copia anterior en {target.name}.bak)" if was else ""))
-        msg = ("Se han guardado " if len(parts) > 1 else "Se ha guardado ") + " y ".join(parts)
+            what = "the geometry" if ctrl is self.geo_ctrl else "the .in"
+            parts.append(f"{what} {target}" + (f" (previous copy in {target.name}.bak)" if was else ""))
+        msg = "Saved " + " and ".join(parts)
         if any(ctrl is self.input for ctrl, _target in jobs):
             self._follow_work_dir()
             self._add_recent(str(self.input.path))
             txt = self._write_materials_txt()
             if txt is not None:
-                msg += f"; lista de materiales en {txt.name}"
+                msg += f"; list of materials in {txt.name}"
         self.statusBar().showMessage(msg, 8000)
         for ctrl, target in jobs:
             self._warn_replaced(target, getattr(ctrl, "replaced_chars", ""))
@@ -1509,17 +1834,15 @@ class MainWindow(QMainWindow):
         try:
             gc.move_work_dir(new)
         except Exception as exc:  # noqa: BLE001 - un INCLUDE que no se puede leer: la geometría lo dirá
-            self.statusBar().showMessage(f"No se ha podido leer la geometría desde {new}: {exc}", 10000)
+            self.statusBar().showMessage(f"Could not read the geometry from {new}: {exc}", 10000)
 
     def _ask_external(self, name: str) -> str:
         """``name`` ha cambiado en el disco (otro programa): 'reload', 'write' o 'cancel'."""
-        r = self._ask(f"«{name}» ha cambiado en el disco desde que ARGUS lo leyó o lo guardó: lo ha modificado otro "
-                      "programa.\n\n"
-                      f"Recargar: abrir la versión del disco de «{name}» (se pierden sus cambios sin guardar en "
-                      "ARGUS).\n"
-                      f"Sobrescribir: guardar la versión de ARGUS (la del otro programa queda en {name}.bak).\n"
-                      "Cancelar: no guardar nada.",
-                      SB.Reset | SB.Save | SB.Cancel, SB.Cancel, {SB.Reset: "Recargar", SB.Save: "Sobrescribir"})
+        r = self._ask(f"“{name}” has changed on disk since ARGUS read or saved it: another program has modified it.\n\n"
+                      f"Reload: open the version of “{name}” on disk (its unsaved changes in ARGUS are lost).\n"
+                      f"Overwrite: save the ARGUS version (the version of the other program is kept in {name}.bak).\n"
+                      "Cancel: save nothing.",
+                      SB.Reset | SB.Save | SB.Cancel, SB.Cancel, {SB.Reset: "Reload", SB.Save: "Overwrite"})
         return {SB.Reset: "reload", SB.Save: "write"}.get(r, "cancel")
 
     def _reload_from_disk(self, changed=None) -> None:
@@ -1547,10 +1870,10 @@ class MainWindow(QMainWindow):
                 if changed is gc and not self._pair_mismatch(False, True):
                     self._reload_geometry_only(ic)
                     return
-                r = self._ask(f"Para abrir la versión del disco de «{changed.name}» hay que volver a abrir también "
-                              f"«{other.name}»: el .in sigue a la geometría (números y etiquetas de los cuerpos) y "
-                              f"sus cambios sin guardar no valen para la otra versión. Se perderán los cambios sin "
-                              f"guardar de «{other.name}».\n\n¿Recargar los dos?", SB.Yes | SB.No, SB.No)
+                r = self._ask(f"To open the version of “{changed.name}” on disk, “{other.name}” must be reopened too: "
+                              "the .in follows the geometry (body numbers and labels) and its unsaved changes are not "
+                              f"valid for the other version. The unsaved changes of “{other.name}” will be lost.\n\n"
+                              "Reload both?", SB.Yes | SB.No, SB.No)
                 if r != SB.Yes:
                     return
             self.open_file(ic.path, ask=False)
@@ -1562,8 +1885,8 @@ class MainWindow(QMainWindow):
             return
         keep = ic
         if keep is not None and keep.is_new and keep.links() and self._input_uses_geometry():
-            r = self._ask(f"El .in nuevo «{keep.name}» (sin guardar) sigue cambios de la geometría que se descartan "
-                          "al volver a abrirla: nombraría otros cuerpos.\n\n¿Conservarlo de todos modos?",
+            r = self._ask(f"The new .in “{keep.name}” (unsaved) follows changes of the geometry that are discarded "
+                          "when it is reopened: it would name other bodies.\n\nKeep it anyway?",
                           SB.Yes | SB.No, SB.No)
             if r != SB.Yes:
                 keep = None
@@ -1594,7 +1917,7 @@ class MainWindow(QMainWindow):
             data = path.read_bytes()
             doc = parse_in_text(data.decode("latin-1"), str(path))
         except OSError as exc:
-            QMessageBox.critical(self, "ARGUS", f"No se puede abrir {path}:\n{exc}")
+            QMessageBox.critical(self, "ARGUS", f"Cannot open {path}:\n{exc}")
             return
         self.set_case(self.session, InputController(doc, str(path), stamp=file_stamp(path, data)), self.case_problem,
                       keep_geometry=True)
@@ -1607,16 +1930,16 @@ class MainWindow(QMainWindow):
             session = open_geometry(s.path, parinp=None if s.parinp_provisional else list(s.parinp),
                                     search_input=False, work_dir=s.work_dir)
         except Exception as exc:  # noqa: BLE001 - errores de E/S
-            QMessageBox.critical(self, "ARGUS", f"No se puede abrir {s.path}:\n{exc}")
+            QMessageBox.critical(self, "ARGUS", f"Cannot open {s.path}:\n{exc}")
             return
         self.set_case(session, keep)
 
     def _warn_replaced(self, path: Path, chars: str) -> None:
         """PENGEOM y penhmain leen Latin-1: un carácter que no cabe se ha escrito como «?»."""
         if chars:
-            QMessageBox.warning(self, "ARGUS", f"{Path(path).name} tiene caracteres que no se pueden escribir en los "
-                                f"ficheros de PENGEOM y penhmain (Latin-1): {' '.join(chars)}. Se han guardado como "
-                                "«?»; cámbielos (en títulos, descripciones o comentarios) si importan.")
+            QMessageBox.warning(self, "ARGUS", f"{Path(path).name} has characters that cannot be written in PENGEOM "
+                                f"and penhmain files (Latin-1): {' '.join(chars)}. They have been saved as “?”; change "
+                                "them (in titles, descriptions or comments) if they matter.")
 
     def _write_materials_txt(self) -> Path | None:
         """Escribe materiales.txt junto al .in (qué ficheros .mat hacen falta y cuáles faltan)."""
@@ -1634,20 +1957,23 @@ class MainWindow(QMainWindow):
         try:
             return write_materials_txt(ctrl.folder, text)
         except OSError as exc:
-            self.statusBar().showMessage(f"No se pudo escribir materiales.txt: {exc}", 8000)
+            self.statusBar().showMessage(f"Could not write materials.txt: {exc}", 8000)
             return None
 
     def write_materials_now(self) -> None:
         if self.input is None:
             return
         if self.input.path is None:
-            QMessageBox.information(self, "ARGUS", "Guarde primero el .in: materiales.txt se escribe en su carpeta.")
+            QMessageBox.information(self, "ARGUS", "Save the .in first: materials.txt is written in its folder.")
             return
         txt = self._write_materials_txt()
         if txt is not None:
-            self.statusBar().showMessage(f"Escrito {txt}", 6000)
+            self.statusBar().showMessage(f"Written: {txt}", 6000)
 
-    def new_input(self) -> None:
+    def new_input(self, kparp: int = 4, energy: float = 100e6, title: str | None = None,
+                  nuclide: str | None = None) -> None:
+        """A new .in for the geometry of the tab (the source in front of it, along +z; a material for each material of
+        the geometry; its PARINP). ``nuclide``: the .nuc file of a radioactive source (``kparp`` 0)."""
         if not self._settle():
             return
         s = self.session
@@ -1655,14 +1981,14 @@ class MainWindow(QMainWindow):
             return
         why = in_name_problem(s.path.name, GEOMFN_MAX)
         if why:
-            QMessageBox.warning(self, "ARGUS", f"No se puede citar la geometría en un .in (GEOMFN): {why}. Guárdela "
-                                f"con un nombre de {GEOMFN_MAX} caracteres o menos y sin tildes ni eñes (Archivo → "
-                                "Guardar la geometría como…) y cree después el .in.")
+            QMessageBox.warning(self, "ARGUS", f"The geometry cannot be named in a .in (GEOMFN): {why}. Save it with a "
+                                f"name of {GEOMFN_MAX} characters or fewer, with no accented letters (File → “Save "
+                                "geometry as…”), and then create the .in.")
             return
         if self._pair_mismatch(True, False) and not self._pair_mismatch(True, True):
             # El .in que se cierra sigue a cambios de la geometría sin guardar: si no se guardan los dos, al guardar
             # después la geometría, el .in guardado nombraría otros cuerpos.
-            if not self._confirm_pair("Para crear otro .in hay que cerrar este. ¿Guardar los dos?") \
+            if not self._confirm_pair("To create another .in, this one must be closed. Save both?") \
                     or not self._save_files(geo=True, inp=True):
                 return
         elif not self._maybe_save_input():  # la geometría se queda como está (con sus cambios)
@@ -1671,18 +1997,14 @@ class MainWindow(QMainWindow):
         nmat = max(1, geo.nmat)
         tissues = ct_tissues(geo)  # materiales de un TAC importado: sus ficheros .mat propuestos
         materials = [tissues[i].mat_file if i in tissues else f"material{i}.mat" for i in range(1, nmat + 1)]
-        lo, hi = s.bounds
-        span = float(max(hi - lo)) or 1.0
-        q = nice_length(span / 100.0)
-        cx, cy = (round(0.5 * float(lo[i] + hi[i]) / q) * q for i in (0, 1))
-        z0 = (round((float(lo[2]) - 0.1 * span) / q)) * q
-        pos = [se.clean(cx), se.clean(cy), se.clean(z0)]
+        pos = self._front_position(s)
         # Los PARINP que usa la geometría, con los valores con que se está viendo (sin ellos, penhmain no la lee).
         parinp = {i: s.parinp[i - 1] for i in geo.parinp_used if i <= len(s.parinp)}
-        doc = new_input_document(s.path.name, materials, position=pos, parinp=parinp)
+        doc = new_input_document(s.path.name, materials, position=pos, parinp=parinp, kparp=kparp, energy=energy,
+                                 title=title, nuclide=nuclide)
         for n, t in tissues.items():
             if n <= nmat:
-                set_material(doc, n, description=f"{t.name} (TAC)")
+                set_material(doc, n, description=f"{t.name} (CT)")
         ctrl = InputController(doc, None, new=True)
         doc.path = None
         if s.parinp_provisional:  # los valores escritos en el .geo pasan a ser los PARINP del .in nuevo
@@ -1690,8 +2012,212 @@ class MainWindow(QMainWindow):
             s.diagnostics = [d for d in s.diagnostics if d not in notes]
             s.parinp_provisional = False
         self.set_case(s, ctrl, keep_geometry=True)
-        self.statusBar().showMessage("Nuevo .in: fuente de protones de 100 MeV a lo largo de +Z, delante de la "
-                                     "geometría. Cámbiela en el panel Fuente o arrastrándola.", 8000)
+        from .input_tab.forms import source_summary
+
+        self.statusBar().showMessage(f"New .in: {source_summary(doc)}. Change it in the Source panel, in the .in tab "
+                                     "or by dragging it.", 8000)
+
+    @staticmethod
+    def _front_position(s) -> list[float]:
+        """Where a new source goes: in front of the geometry (below it in z), on the axis of its box."""
+        lo, hi = s.bounds
+        span = float(max(hi - lo)) or 1.0
+        q = nice_length(span / 100.0)
+        cx, cy = (round(0.5 * float(lo[i] + hi[i]) / q) * q for i in (0, 1))
+        z0 = (round((float(lo[2]) - 0.1 * span) / q)) * q
+        return [se.clean(cx), se.clean(cy), se.clean(z0)]
+
+    # -- the creator of a .in (0.21.0, ADR-030) ------------------------------------------------------------------------
+    def new_input_dialog(self) -> None:
+        """File → «New .in…»: its geometry (the one of the tab, a file, a new one or none yet) and its primary
+        particles; then the .in tab, with the checklist of what it needs."""
+        from .input_tab.new_input_dialog import NewInputDialog
+
+        if not self._settle():
+            return
+        s = self.session
+        here = s.path if s is not None and s.ok and self.input is None else None
+        dlg = NewInputDialog(self, here, s.path if s is not None else None, self.settings,
+                             nuclides=se.nuclide_files(self._penhan_database()))
+        if not self._exec_dialog(dlg):
+            return
+        choice, kparp, energy, title = dlg.choice(), dlg.kparp(), dlg.energy(), dlg.title_text()
+        nuclide = dlg.nuclide()
+        if choice == "this":
+            self.new_input(kparp, energy, title, nuclide)
+        elif choice == "file":
+            if not self.case_empty and not self.new_case_tab():
+                return
+            self.open_file(dlg.geometry_path(), with_input=False, ask=False)
+            if self.session is None or not self.session.ok:
+                self.statusBar().showMessage("No .in has been created: PENGEOM cannot read that geometry (see "
+                                             "“Messages”). Fix it, or start the .in without geometry.", 12000)
+                return
+            self.new_input(kparp, energy, title, nuclide)
+        elif choice == "new":
+            before = self.session
+            self.new_geometry(ask_input=False)
+            if self.session is None or self.session is before or not self.session.ok:
+                return
+            self.new_input(kparp, energy, title, nuclide)
+        else:
+            if not self.case_empty and not self.new_case_tab():
+                return
+            doc = scratch_input_document(title=title or "New simulation", kparp=kparp, energy=energy,
+                                         nuclide=nuclide)
+            ctrl = InputController(doc, None, new=True)
+            doc.path = None
+            self.set_case(None, ctrl, problem="Choose the geometry of the .in (GEOMFN): its checklist in the .in tab.")
+        if self.input is not None:
+            self.central.setCurrentIndex(2)
+            self.in_tab.checklist.set_open(True)
+            self.in_tab.open_section("title")
+
+    def choose_input_geometry(self, path: str | os.PathLike | None = None) -> bool:
+        """The geometry of the .in (GEOMFN): a .geo file, which the .in names (copied into the folder of the .in if it
+        is elsewhere) and which is shown, with a material for each material of the geometry and its PARINP."""
+        if not self._settle():
+            return False
+        ctrl = self.input
+        if ctrl is None:
+            return False
+        if path is None:
+            start = str(ctrl.folder or (self.session.path.parent if self.session is not None else
+                                        Path(str(self.settings.value("last_dir", str(Path.home()))))))
+            path, _ = QFileDialog.getOpenFileName(self, "Geometry of the .in (GEOMFN)", start, GEO_FILTER)
+            if not path:
+                return False
+        path = Path(path)
+        why = in_name_problem(path.name, GEOMFN_MAX)
+        if why:
+            QMessageBox.warning(self, "ARGUS", f"The .in cannot name this geometry (GEOMFN): {why}. Save it with a "
+                                f"name of {GEOMFN_MAX} characters or fewer, with no accented letters (File → “Save "
+                                "geometry as…”).")
+            return False
+        folder = ctrl.folder
+        if folder is not None and not _same_path(path.parent, folder):
+            target = folder / path.name
+            if target.exists() and target.read_bytes() != path.read_bytes():
+                QMessageBox.warning(self, "ARGUS", f"penhmain opens the geometry in the folder of the .in ({folder}), "
+                                    f"and there is already another {path.name} there (it is not replaced). Choose "
+                                    "that one, or rename one of them.")
+                return False
+            if not target.exists():
+                r = QMessageBox.question(
+                    self, "ARGUS", f"penhmain opens the geometry in the folder of the .in ({folder}). Copy "
+                    f"{path.name} there?\n\n(The files it includes, if any, and its CT are not copied: “Prepare "
+                    "simulation folder…” copies everything a simulation needs.)", SB.Yes | SB.Cancel, SB.Yes)
+                if r != SB.Yes:
+                    return False
+                try:
+                    shutil.copy2(path, target)
+                except OSError as exc:
+                    QMessageBox.critical(self, "ARGUS", f"Cannot copy {path.name}:\n{exc}")
+                    return False
+            path = target
+        if self.geo_ctrl is not None and self.geo_ctrl.dirty and self.session is not None \
+                and not _same_path(self.session.path, path):
+            r = self._ask(f"The open geometry “{self.session.name}” has changes that are not saved. Save them before "
+                          "the .in uses another geometry?", SB.Save | SB.Discard | SB.Cancel, SB.Save)
+            if r == SB.Cancel or (r == SB.Save and not self._save_files(geo=True, inp=False)):
+                return False
+        return self._attach_input_geometry(path, place_source=not input_geomfn(ctrl.doc))
+
+    def _attach_input_geometry(self, path: Path, place_source: bool = False) -> bool:
+        ctrl = self.input
+        try:
+            QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+            try:
+                s = open_geometry(path, parinp=None, search_input=False, work_dir=ctrl.folder or path.parent)
+                values = dict(sc.parinp(ctrl.doc))  # the PARINP of the .in, over those written in the .geo
+                if values and s.ok:
+                    merged = list(s.parinp)
+                    for i, v in values.items():
+                        while len(merged) < i:
+                            merged.append(0.0)
+                        merged[i - 1] = float(v)
+                    s = open_geometry(path, parinp=merged, search_input=False, work_dir=ctrl.folder or path.parent)
+            finally:
+                QApplication.restoreOverrideCursor()
+        except Exception as exc:  # pragma: no cover - errores de E/S
+            QMessageBox.critical(self, "ARGUS", f"Cannot open {path}:\n{exc}")
+            return False
+        if s.parinp_provisional:
+            notes = provisional_parinp_notes(s.doc, s.geo.ok)
+            s.diagnostics = [d for d in s.diagnostics if d not in notes]
+            s.parinp_provisional = False
+        self.set_case(s, ctrl)
+        if not s.ok:
+            QMessageBox.warning(self, "ARGUS", f"{path.name} has errors (see “Messages”): the .in names it, and its "
+                                "materials are added when PENGEOM can read it.")
+            ctrl.edit(f"Geometry of the .in: {path.name}", lambda d: d.set("GEOMFN", text=path.name)
+                      if d.first("GEOMFN") is not None else complete_for_geometry(d, path.name, 0))
+            return True
+        self.complete_input_for_geometry(place_source=place_source)
+        self.statusBar().showMessage(f"The .in uses {path.name} (GEOMFN), with a material for each material of the "
+                                     "geometry. The .mat files are generated from the Materials section.", 10000)
+        return True
+
+    def complete_input_for_geometry(self, place_source: bool = False) -> None:
+        """What the .in needs for its geometry: GEOMFN, a material for each material of the geometry and the PARINP it
+        uses (one undo step); with ``place_source``, the source in front of the geometry."""
+        ctrl, s = self.input, self.session
+        if ctrl is None or s is None or not s.ok:
+            return
+        geo = s.geo
+        tissues = ct_tissues(geo)
+        names = {n: (t.mat_file, f"{t.name} (CT)") for n, t in tissues.items()}
+        parinp = {i: s.parinp[i - 1] for i in geo.parinp_used if i <= len(s.parinp)}
+        pos = self._front_position(s) if place_source else None
+
+        def fn(d):
+            complete_for_geometry(d, s.path.name, max(1, geo.nmat), parinp, names)
+            if pos is not None and not d.model.source.from_psf:
+                se.set_position(d, pos)
+
+        ctrl.edit(f"Geometry of the .in: {s.path.name}", fn)
+
+    def set_input_geomfn(self, name: str) -> None:
+        """The name of the geometry typed in the .in tab: the .in names it and, if it is in the folder of the .in, it is
+        shown."""
+        ctrl = self.input
+        if ctrl is None or not name:
+            return
+        try:
+            ctrl.edit(f"GEOMFN {name}", lambda d: d.set("GEOMFN", text=name))
+        except ValueError as exc:
+            QMessageBox.warning(self, "ARGUS", f"GEOMFN has not been changed: {exc}")
+            self.in_tab.forms.geometry_file.restore()  # (the field goes back to the name the .in has)
+            return
+        p = (ctrl.folder / name) if ctrl.folder is not None else None
+        if p is not None and p.is_file() and (self.session is None or not _same_path(self.session.path, p)):
+            self._attach_input_geometry(p)
+
+    def new_geometry_for_input(self) -> None:
+        """«New geometry…» from the .in tab: a new geometry, which this .in uses."""
+        if self.input is None:
+            return
+        path = self.new_geometry_file()
+        if path is not None:
+            self.choose_input_geometry(path)
+
+    def apply_input_text(self, text: str) -> bool:
+        """«Edit the text» of the .in tab: the text written becomes the .in (one undo step)."""
+        ctrl = self.input
+        if ctrl is None:
+            return False
+        self._abort_drags()
+        before = input_geomfn(ctrl.doc)
+
+        def fn(d):
+            d.restore(parse_in_text(text, d.path).lines)
+
+        changed = ctrl.edit("Edit the text of the .in", fn)
+        after = input_geomfn(ctrl.doc)
+        if changed and after and after != before and ctrl.folder is not None and (ctrl.folder / after).is_file() \
+                and (self.session is None or not _same_path(self.session.path, ctrl.folder / after)):
+            self._attach_input_geometry(ctrl.folder / after)
+        return changed
 
     def _add_recent(self, path: str) -> None:
         rec = self.settings.value("recent", []) or []
@@ -1709,7 +2235,7 @@ class MainWindow(QMainWindow):
             rec = [rec]
         for p in rec:
             a = self.recent_menu.addAction(p)
-            a.triggered.connect(lambda checked=False, path=p: self.open_file(path))
+            a.triggered.connect(lambda checked=False, path=p: self.open_in_tab(path))
         self.recent_menu.setEnabled(bool(rec))
 
     @staticmethod
@@ -1728,8 +2254,8 @@ class MainWindow(QMainWindow):
     def _refuse_drop(self, e, other: str | None) -> None:
         e.ignore()
         if other:
-            self.statusBar().showMessage(f"ARGUS solo abre ficheros .in y geometrías de PENGEOM: «{other}» no lo "
-                                         "es.", 8000)
+            self.statusBar().showMessage("ARGUS only "
+                                         f"opens .in files and PENGEOM geometry files: “{other}” is neither.", 8000)
 
     def dragEnterEvent(self, e) -> None:
         path, other = self._dropped_file(e.mimeData())
@@ -1744,7 +2270,7 @@ class MainWindow(QMainWindow):
             self._refuse_drop(e, other)
             return
         e.acceptProposedAction()
-        self.open_file(path)
+        self.open_in_tab(path)
 
     # -- edición de la fuente desde la vista ------------------------------------------
     def _drag_edit(self, text: str, fn, finished: bool) -> None:
@@ -1768,17 +2294,17 @@ class MainWindow(QMainWindow):
 
     def _on_source_dragged(self, pos, finished: bool) -> None:
         pos = [float(v) for v in pos]
-        self._drag_edit("Mover la fuente", lambda d: se.set_position(d, pos), finished)
+        self._drag_edit("Move the source", lambda d: se.set_position(d, pos), finished)
 
     def _on_direction_dragged(self, theta: float, phi: float, finished: bool) -> None:
-        self._drag_edit("Cambiar la dirección del haz", lambda d: se.set_direction(d, theta, phi), finished)
+        self._drag_edit("Change the beam direction", lambda d: se.set_direction(d, theta, phi), finished)
 
     def _on_box_dragged(self, size, finished: bool) -> None:
         size = [float(v) for v in size]
-        self._drag_edit("Cambiar la caja de la fuente", lambda d: se.set_box(d, size), finished)
+        self._drag_edit("Change the source box", lambda d: se.set_box(d, size), finished)
 
     def _on_grid_dragged(self, grid, finished: bool) -> None:
-        self._drag_edit("Mover la rejilla de dosis", lambda d: sc.set_dose_grid(d, grid), finished)
+        self._drag_edit("Move the dose grid", lambda d: sc.set_dose_grid(d, grid), finished)
 
     def _on_drag_cancelled(self) -> None:
         # Siempre se olvida el arrastre del módulo: si Esc llega antes de que se aplique el primer
@@ -1829,6 +2355,9 @@ class MainWindow(QMainWindow):
         self.complex.settle()
         if self.complex.manual:
             return False
+        in_tab = getattr(self, "in_tab", None)
+        if in_tab is not None:
+            in_tab.settle()  # (what was written in the text of the .in is applied, and its forms' pending changes)
         self._abort_drags()
         self._commit_pending()
         # Lo que se acaba de confirmar en los paneles (o en sus tablas y listas) se aplica en la vuelta
@@ -1842,7 +2371,7 @@ class MainWindow(QMainWindow):
 
     def _on_context_menu(self, global_pos, point, kb: int) -> None:
         if self.complex.manual:  # escribiendo a mano: lo que se ve es el texto sin aplicar, no se edita desde aquí
-            self.statusBar().showMessage("Termine antes «Manual edit» (End manual edit o Cancel edit).", 6000)
+            self.statusBar().showMessage("Finish “Manual edit” first (End manual edit or Cancel edit).", 6000)
             return
         if self._preview_session is not None:  # lo que se veía era una vista previa: se quita y se mira otra vez
             self.complex.drop_preview()
@@ -1855,21 +2384,21 @@ class MainWindow(QMainWindow):
         ctrl = self.input
         src = ctrl.doc.model.source if ctrl is not None else None
         if ctrl is not None and self._source_read() and not src.from_psf:
-            a = menu.addAction(f"Colocar la fuente aquí {where}")
-            a.triggered.connect(lambda: ctrl.edit("Colocar la fuente", lambda d: se.set_position(d, p)))
+            a = menu.addAction(f"Place the source here {where}")
+            a.triggered.connect(lambda: ctrl.edit("Place the source", lambda d: se.set_position(d, p)))
             if not src.radioactive:
-                a = menu.addAction("Apuntar el haz hacia aquí")
+                a = menu.addAction("Aim the beam here")
                 a.setEnabled(any(abs(x - y) > 1e-12 for x, y in zip(p, src.position)))
-                a.triggered.connect(lambda: ctrl.edit("Apuntar el haz", lambda d: se.aim_at(d, p)))
+                a.triggered.connect(lambda: ctrl.edit("Aim the beam", lambda d: se.aim_at(d, p)))
             if kb and geo is not None and kb <= geo.nbodys and geo.body(kb).origin != "enclosure":
                 menu.addSeparator()
                 self._add_source_body_actions(menu, kb)
         elif ctrl is None and geo is not None:
-            a = menu.addAction("Crear un .in con la fuente aquí")
+            a = menu.addAction("Create a .in with the source here")
             a.triggered.connect(lambda: self._new_input_at(p))
         if kb and geo is not None and kb <= geo.nbodys:
             menu.addSeparator()
-            a = menu.addAction(f"Seleccionar {body_title(geo, kb)}")
+            a = menu.addAction(f"Select {body_title(geo, kb)}")
             a.triggered.connect(lambda: self.select_body(kb))
             self._add_detector_actions(menu, kb)
         if geo is not None:
@@ -1878,7 +2407,7 @@ class MainWindow(QMainWindow):
             menu.addSeparator()
             pl = self.view.plane
             for axis, label in ((pl.u, pl.u_label), (pl.v, pl.v_label)):
-                a = menu.addAction(f"Perfil del mapa de resultados a lo largo de {label} por aquí")
+                a = menu.addAction(f"Profile of the results map along {label} through here")
                 a.triggered.connect(lambda _c=False, d=axis, n=label: self.results_profile(point, d, n))
         if not menu.isEmpty():
             self._exec_menu(menu, global_pos)
@@ -1894,7 +2423,7 @@ class MainWindow(QMainWindow):
             menu.deleteLater()
 
     # -- detectores desde las vistas --------------------------------------------------------
-    _DETECTORS = (("impact", "de impacto"), ("energy", "de energía depositada"))
+    _DETECTORS = (("impact", "impact"), ("energy", "energy-deposition"))
 
     def _detector_api(self, kind: str):
         from .sim_outputs import EnergySection, ImpactSection
@@ -1915,21 +2444,21 @@ class MainWindow(QMainWindow):
         geo = s.geo
         if geo.body(kb).origin == "enclosure":
             return
-        sub = menu.addMenu(f"Detectores con {body_title(geo, kb)}")
+        sub = menu.addMenu(f"Detectors with {body_title(geo, kb)}")
         if geo.body(kb).material == 0:
-            a = sub.addAction("Un cuerpo vacío no puede formar parte de un detector")
+            a = sub.addAction("A void body cannot be part of a detector")
             a.setEnabled(False)
             return
         for kind, name in self._DETECTORS:
             read, _, _, _ = self._detector_api(kind)
             dets = read(ctrl.doc)
             for i, d in enumerate(dets, start=1):
-                a = sub.addAction(f"Detector {name} {i}")
+                a = sub.addAction(f"{name.capitalize()} detector {i}")
                 a.setCheckable(True)
                 a.setChecked(any(resolve_ref(geo, r.label, r.kb, kind != "impact") == kb for r in d.bodies))
                 a.triggered.connect(lambda checked=False, kind=kind, i=i: self.toggle_detector_body(kind, i, kb))
             if len(dets) < sc.MAX_DETECTORS:
-                a = sub.addAction(f"Nuevo detector {name} con este cuerpo")
+                a = sub.addAction(f"New {name} detector with this body")
                 a.triggered.connect(lambda checked=False, kind=kind: self.toggle_detector_body(kind, 0, kb))
 
     def toggle_detector_body(self, kind: str, index: int, kb: int) -> None:
@@ -1950,9 +2479,9 @@ class MainWindow(QMainWindow):
         else:
             det.bodies.append(sc.BodyRef(*body_ref_for(geo, kb)))
         try:
-            ctrl.edit("Cuerpos del detector", lambda d: write(d, dets))
+            ctrl.edit("Detector bodies", lambda d: write(d, dets))
         except ValueError as exc:
-            QMessageBox.warning(self, "Detectores", str(exc))
+            QMessageBox.warning(self, "Detectors", str(exc))
             return
         sec = self.sim_panel.section(section)
         sec.current = index - 1
@@ -2075,17 +2604,17 @@ class MainWindow(QMainWindow):
         part = next((p for p in parts if kb in p), [kb])
         out = []
         if len(parts) > 1 and len(part) > 1:
-            out.append((f"Este «{desc}» ({len(part)} cuerpos unidos)", part,
-                        f"La parte del órgano donde está este cuerpo: los cuerpos «{desc}» que se tocan con él (una "
-                        f"de las {len(parts)})"))
+            out.append((f"This “{desc}” ({len(part)} joined bodies)", part,
+                        f"The part of the organ where this body is: the “{desc}” bodies that touch it (one of "
+                        f"{len(parts)})"))
         if len(parts) > 1:
-            out.append((f"Los {len(parts)} «{desc}» ({len(group)} cuerpos)", group,
-                        f"Las {len(parts)} partes separadas: todos los cuerpos con la descripción «{desc}» y el mismo "
+            out.append((f"The {len(parts)} “{desc}” ({len(group)} bodies)", group,
+                        f"The {len(parts)} separate parts: all the bodies with the description “{desc}” and the same "
                         "material"))
         else:
-            out.append((f"Todo «{desc}» ({len(group)} cuerpos)", group,
-                        f"El órgano partido en {len(group)} cuerpos que se tocan: todos los cuerpos con la descripción "
-                        f"«{desc}» y el mismo material"))
+            out.append((f"All of “{desc}” ({len(group)} bodies)", group,
+                        f"The organ split into {len(group)} bodies that touch each other: all the bodies with the "
+                        f"description “{desc}” and the same material"))
         return out
 
     def _lazy_menu(self, menu: QMenu, fill) -> None:
@@ -2122,29 +2651,30 @@ class MainWindow(QMainWindow):
             for text, kbs, tip in self._organ_choices(kb):
                 yield text.replace("&", "&&"), kbs, tip, len(kbs) > se.MAX_SOURCE_BODIES
 
-        too_many = (f"penhmain admite como mucho {se.MAX_SOURCE_BODIES} cuerpos activos (MKBS): elija una parte o "
-                    "marque los cuerpos en el panel Fuente")
+        too_many = (f"penhmain accepts at most {se.MAX_SOURCE_BODIES} active bodies (MKBS): choose a part or check the "
+                    "bodies in the Source panel")
 
         def fill_extended(sub):
             a = sub.addAction(name)
-            a.setToolTip("Solo este cuerpo: la caja SBOX justo alrededor de él y él como cuerpo activo (SBODY). Las "
-                         "partículas salen de todo el cuerpo y solo de él, no del resto de la caja")
+            a.setToolTip("Only this body: the SBOX box just around it, and the body as the active body (SBODY). "
+                         "Particles are emitted from the whole body and only from it, not from the rest of the box")
             a.triggered.connect(lambda: self.extended_source_in([kb]))
             for text, kbs, tip, over in choices():
                 a = sub.addAction(text)
-                a.setToolTip(too_many if over else tip + ". Las partículas salen solo de esos cuerpos, no del resto "
-                             "de la caja")
+                a.setToolTip(too_many if over else tip + ". Particles are emitted only from those bodies, not from the "
+                             "rest of the box")
                 a.setEnabled(not over)
                 a.triggered.connect(lambda _c=False, k=kbs: self.extended_source_in(k))
 
-        self._lazy_menu(menu.addMenu("Fuente extensa en"), fill_extended)
+        self._lazy_menu(menu.addMenu("Extended source in"), fill_extended)
         if not src.extended:
             return
         active = se.active_bodies(ctrl.doc, geo)
-        a = menu.addAction(f"Cuerpo activo de la fuente: {name}")
+        a = menu.addAction(f"Active source body: {name}")
         a.setCheckable(True)
         a.setChecked(kb in active)
-        a.setToolTip("Si la caja de la fuente no lo cubre entero, se ajusta a los cuerpos activos para que lo cubra")
+        a.setToolTip("If the source box does not cover it entirely, the box is fitted to the active bodies so that it "
+                     "does")
         if kb in active:
             a.triggered.connect(lambda: self.set_source_bodies(sorted(active - {kb})))
         else:
@@ -2160,10 +2690,10 @@ class MainWindow(QMainWindow):
                     a.setEnabled(not set(kbs) <= active and not over)  # (ya lo son, o serían demasiados)
                     a.triggered.connect(lambda _c=False, k=kbs: self.set_source_bodies(sorted(active | set(k))))
 
-            self._lazy_menu(menu.addMenu("Añadir a los cuerpos activos"), fill_add)
+            self._lazy_menu(menu.addMenu("Add to the active bodies"), fill_add)
         if active and not self.source_box_covers(active):
-            a = menu.addAction("Ajustar la caja de la fuente a los cuerpos activos")
-            a.setToolTip("Hay cuerpos activos que la caja no cubre enteros: solo emiten la parte que queda dentro")
+            a = menu.addAction("Fit the source box to the active bodies")
+            a.setToolTip("Some active bodies are not entirely covered by the box: only the part inside it emits")
             a.triggered.connect(self.fit_source_box)
 
     def _source_notes(self, kbs) -> str:
@@ -2176,13 +2706,13 @@ class MainWindow(QMainWindow):
         if empty:
             names = ", ".join(body_title(geo, kb) for kb in empty[:3]) + (" …" if len(empty) > 3 else "")
             if len(empty) > 1:
-                notes.append(f"{names} están vacíos (LOCATE no los encuentra en ningún punto: no emiten nada)")
+                notes.append(f"{names} are empty (LOCATE does not find them at any point: they emit nothing)")
             else:
-                notes.append(f"{names} está vacío (LOCATE no lo encuentra en ningún punto: no emite nada)")
+                notes.append(f"{names} is empty (LOCATE does not find it at any point: it emits nothing)")
         if open_:
             names = ", ".join(body_title(geo, kb) for kb in open_[:3]) + (" …" if len(open_) > 3 else "")
-            verb = "no tienen" if len(open_) > 1 else "no tiene"
-            notes.append(f"{names} {verb} límite en algún eje: la caja cubre solo la parte cercana a la geometría")
+            verb = "have no" if len(open_) > 1 else "has no"
+            notes.append(f"{names} {verb} bound along some axis: the box covers only the part close to the geometry")
         return "; ".join(notes)
 
     def extended_source_in(self, kbs) -> None:
@@ -2194,14 +2724,14 @@ class MainWindow(QMainWindow):
         geo = s.geo
         kbs = sorted(set(int(k) for k in kbs))
         if len(kbs) > se.MAX_SOURCE_BODIES:
-            self.statusBar().showMessage(f"No se ha cambiado la fuente: penhmain admite como mucho "
-                                         f"{se.MAX_SOURCE_BODIES} cuerpos activos (MKBS) y son {len(kbs)}.", 10000)
+            self.statusBar().showMessage("The source has not been changed: penhmain accepts at most "
+                                         f"{se.MAX_SOURCE_BODIES} active bodies (MKBS); there are {len(kbs)}.", 10000)
             return
         ext = self.bodies_extent(kbs)
         notes = self._source_notes(kbs)
         if ext is None:
-            QMessageBox.information(self, "Fuente extensa", "No se ha cambiado la fuente: "
-                                    + (notes or "esos cuerpos no se encuentran en la geometría") + ".")
+            QMessageBox.information(self, "Extended source", "The source has not been changed: "
+                                    + (notes or "those bodies are not found in the geometry") + ".")
             return
         lo, hi = ext
 
@@ -2209,13 +2739,13 @@ class MainWindow(QMainWindow):
             se.set_box_around(d, lo, hi)
             se.set_active_bodies(d, geo, kbs)
 
-        self.input.edit("Fuente extensa en " + (body_title(geo, kbs[0]) if len(kbs) == 1 else
-                                                f"{len(kbs)} cuerpos"), fn)
-        box = " × ".join(f"{v:g}".replace(".", ",") for v in self.input.doc.model.source.box)
-        who = "todo ese cuerpo y solo de él" if len(kbs) == 1 else f"todos esos {len(kbs)} cuerpos y solo de ellos"
-        self.statusBar().showMessage(f"Fuente extensa: las partículas salen de {who} (cuerpos activos, SBODY); la caja "
-                                     f"SBOX, de {box} cm, es donde penhmain sortea los puntos."
-                                     + (f" Atención: {notes}." if notes else ""), 15000 if notes else 10000)
+        self.input.edit("Extended source in " + (body_title(geo, kbs[0]) if len(kbs) == 1 else
+                                                f"{len(kbs)} bodies"), fn)
+        box = " × ".join(f"{v:g}" for v in self.input.doc.model.source.box)
+        who = "the whole body and only from it" if len(kbs) == 1 else f"all {len(kbs)} bodies and only from them"
+        self.statusBar().showMessage(f"Extended source: particles are emitted from {who} (active bodies, SBODY); the "
+                                     f"SBOX box, {box} cm, is where penhmain samples the points."
+                                     + (f" Warning: {notes}." if notes else ""), 15000 if notes else 10000)
 
     def set_source_bodies(self, kbs, extra_refs=None) -> None:
         """Cuerpos activos de la fuente extensa. Si se añade alguno que la caja no cubre entero, la caja se ajusta a
@@ -2230,14 +2760,14 @@ class MainWindow(QMainWindow):
         if ctrl is None or s is None or not s.ok:
             # Sin geometría no se sabe qué cubre la caja: solo las líneas SBODY.
             if ctrl is not None:
-                ctrl.edit("Cuerpos activos de la fuente",
+                ctrl.edit("Active source bodies",
                           lambda d: se.set_active_bodies(d, None, kbs, extra_refs or ()))
             return
         geo = s.geo
         kbs = [int(k) for k in kbs]
         extra = list(extra_refs) if extra_refs is not None else se.unresolved_refs(ctrl.doc, geo)
         if len(set(kbs)) + len(extra) > se.MAX_SOURCE_BODIES:
-            self.statusBar().showMessage(f"No se han cambiado los cuerpos activos: penhmain admite como mucho "
+            self.statusBar().showMessage("The active bodies have not been changed: penhmain accepts at most "
                                          f"{se.MAX_SOURCE_BODIES} (MKBS).", 10000)
             self.source_panel.refresh()
             return
@@ -2251,10 +2781,10 @@ class MainWindow(QMainWindow):
                 se.set_box_around(d, *ext)
             se.set_active_bodies(d, geo, kbs, extra)
 
-        ctrl.edit("Cuerpos activos de la fuente", fn)
+        ctrl.edit("Active source bodies", fn)
         if refit:
-            self.statusBar().showMessage("La caja de la fuente se ha ajustado para cubrir enteros los cuerpos "
-                                         "activos (Deshacer la deja como estaba).", 8000)
+            self.statusBar().showMessage("The source box has been fitted to cover the active bodies entirely (Undo "
+                                         "restores it).", 8000)
 
     def fit_source_box(self) -> None:
         """La caja de la fuente extensa justo alrededor de sus cuerpos activos."""
@@ -2265,12 +2795,12 @@ class MainWindow(QMainWindow):
         ext = self.bodies_extent(sorted(se.active_bodies(ctrl.doc, geo)))
         if ext is None:
             return
-        ctrl.edit("Ajustar la caja de la fuente", lambda d: se.set_box_around(d, *ext))
+        ctrl.edit("Fit the source box", lambda d: se.set_box_around(d, *ext))
 
     def _new_input_at(self, point) -> None:
         self.new_input()
         if self.input is not None:
-            self.input.edit("Colocar la fuente", lambda d: se.set_position(d, point))
+            self.input.edit("Place the source", lambda d: se.set_position(d, point))
 
     def _focus_source(self) -> None:
         self.view.focus_source()
@@ -2282,17 +2812,29 @@ class MainWindow(QMainWindow):
     def _set_geo_controller(self, ctrl: GeoController | None) -> None:
         old = self.geo_ctrl
         if old is not None:
-            old.changed.disconnect(self._on_geometry_changed)
-            old.dirtyChanged.disconnect(self._update_title)
-            old.stack.indexChanged.disconnect(self._on_stack_index)
+            self._disconnect_geo(old)
             old.deleteLater()
         self.geo_ctrl = ctrl
         if ctrl is not None:
-            ctrl.changed.connect(self._on_geometry_changed)
-            ctrl.dirtyChanged.connect(self._update_title)
-            ctrl.dirtyChanged.connect(lambda _d: self._update_actions())
-            ctrl.stack.indexChanged.connect(self._on_stack_index)
+            self._connect_geo(ctrl)
         self.geo_panel.set_context(ctrl)
+
+    def _connect_geo(self, ctrl: GeoController) -> None:
+        ctrl.changed.connect(self._on_geometry_changed)
+        ctrl.dirtyChanged.connect(self._update_title)
+        ctrl.dirtyChanged.connect(self._on_geo_dirty)
+        ctrl.stack.indexChanged.connect(self._on_stack_index)
+
+    def _disconnect_geo(self, ctrl: GeoController) -> None:
+        for sig, slot in ((ctrl.changed, self._on_geometry_changed), (ctrl.dirtyChanged, self._update_title),
+                          (ctrl.dirtyChanged, self._on_geo_dirty), (ctrl.stack.indexChanged, self._on_stack_index)):
+            try:
+                sig.disconnect(slot)
+            except (RuntimeError, TypeError):
+                pass
+
+    def _on_geo_dirty(self, _dirty: bool) -> None:
+        self._update_actions()
 
     def _can_edit(self) -> bool:
         """¿Se puede editar la geometría? Tiene que leerse sin errores: con un PARINP del .in que GEOMIN no acepta
@@ -2305,7 +2847,7 @@ class MainWindow(QMainWindow):
         try:
             ge.editable_body(self.session.geo, kb)
         except ge.EditError as exc:
-            QMessageBox.information(self, "ARGUS", f"No se puede {what} {body_title(self.session.geo, kb)}: {exc}")
+            QMessageBox.information(self, "ARGUS", f"Cannot {what} {body_title(self.session.geo, kb)}: {exc}")
             return True
         return False
 
@@ -2326,7 +2868,7 @@ class MainWindow(QMainWindow):
         if self.geo_ctrl is None:
             return None
         if self.complex.manual:  # al terminar «Manual edit», lo escrito sustituiría (desharía) este cambio
-            msg = "Termine antes «Manual edit» (End manual edit o Cancel edit)."
+            msg = "Finish “Manual edit” first (End manual edit or Cancel edit)."
             if errors is not None:
                 errors(ge.EditError(msg))
             else:
@@ -2355,7 +2897,7 @@ class MainWindow(QMainWindow):
             if errors is not None:
                 errors(exc)
             else:
-                QMessageBox.warning(self, "ARGUS", f"No se ha hecho el cambio «{text}»:\n\n{exc}")
+                QMessageBox.warning(self, "ARGUS", f"The change “{text}” has not been made:\n\n{exc}")
             self.geo_panel.refresh()
             return None
         finally:
@@ -2388,14 +2930,14 @@ class MainWindow(QMainWindow):
             mapping = renumber_map(before, after, renames, key_map() if callable(key_map) else key_map)
             if is_identity(mapping) and not {k: v for k, v in (renames or {}).items() if k != v}:
                 return
-            rows = [f"{ln.kw.strip()} en la línea {ctrl.doc.row(ln) + 1}" for ln in bad[:4]]
+            rows = [f"{ln.kw.strip()} on line {ctrl.doc.row(ln) + 1}" for ln in bad[:4]]
             r = QMessageBox.question(
-                self, "ARGUS", "Este cambio renumera los cuerpos, pero el .in tiene líneas de cuerpos que no se pueden "
-                f"leer ({', '.join(rows)}{' …' if len(bad) > 4 else ''}): no se actualizarán y, cuando se corrijan, "
-                "nombrarán otros cuerpos.\n\n¿Hacer el cambio de todos modos?",
+                self, "ARGUS", "This change renumbers the bodies, but the .in has body lines that cannot be read "
+                f"({', '.join(rows)}{' …' if len(bad) > 4 else ''}): they will not be updated and, when they are "
+                "corrected, they will name other bodies.\n\nMake the change anyway?",
                 SB.Yes | SB.No, SB.No)
             if r != SB.Yes:
-                raise _Declined("Cambio cancelado.")
+                raise _Declined("Change cancelled.")
 
         return check
 
@@ -2422,7 +2964,7 @@ class MainWindow(QMainWindow):
                 and labels_still_resolve(self.input.doc, mapping, old, new):
             return  # (con 0 o una etiqueta en blanco, el último cuerpo sin etiqueta puede ser otro)
         notes: list[str] = []
-        if self.input.edit("El .in sigue a la geometría",
+        if self.input.edit("The .in follows the geometry",
                            lambda d: notes.extend(follow_geometry(d, mapping, renames, deleted, old_geo=old,
                                                                   new_geo=new))):
             self._link_pair()
@@ -2451,7 +2993,7 @@ class MainWindow(QMainWindow):
     def _report(self, message: str, timeout: int = 10000) -> None:
         """Mensaje en la barra de estado, con lo que haya cambiado en el .in por el último cambio del .geo."""
         if self.last_follow_notes:
-            message = message.rstrip() + " En el .in: " + "; ".join(self.last_follow_notes) + "."
+            message = message.rstrip() + " In the .in: " + "; ".join(self.last_follow_notes) + "."
         self.statusBar().showMessage(message, timeout)
 
     _edit_identity = None  # (renames, key_map) de la edición en curso (edit_geometry)
@@ -2536,8 +3078,8 @@ class MainWindow(QMainWindow):
                 lo, hi = s.bounds
                 center = 0.5 * (np.asarray(lo) + np.asarray(hi))
         if not ge.container_chain(geo, ge.logical_parent(geo, glue_target) if glue_target else cont):
-            QMessageBox.information(self, "ARGUS", "No se puede añadir aquí: está dentro de un clon, de un fichero "
-                                    "INCLUDE o de la caja CT (edítelos en su módulo o fichero de origen).")
+            QMessageBox.information(self, "ARGUS", "Cannot add here: it is inside a clone, an INCLUDE file or the CT "
+                                    "box (edit them in their original module or file).")
             return
         ref = glue_target if glue_target is not None else cont
         mat = geo.body(ref).material if ref <= geo.nbodys and geo.body(ref).material > 0 else None
@@ -2548,15 +3090,15 @@ class MainWindow(QMainWindow):
         try:
             prim, fn = dlg.primitive(), dlg.edit_fn()
         except (ge.EditError, ValueError) as exc:
-            QMessageBox.information(self, "ARGUS", f"No se ha añadido nada:\n\n{exc}")
+            QMessageBox.information(self, "ARGUS", f"Nothing has been added:\n\n{exc}")
             return
         module = dlg.is_module()
-        what = "un módulo" if module else ge.PRIMITIVES[prim.kind].lower()
-        label = self.edit_geometry(f"Añadir {what}", fn)
+        what = "module" if module else ge.PRIMITIVES[prim.kind].lower()
+        label = self.edit_geometry(f"Add a {what}", fn)
         if label:
-            kind = "el módulo" if module else "el cuerpo"
-            self._report(f"Añadido {kind} «{str(label).strip()}» ({prim.describe()}). "
-                         "Guarde la geometría para escribir el .geo.")
+            kind = "the module" if module else "the body"
+            self._report(f"Added {kind} “{str(label).strip()}” ({prim.describe()}). "
+                         "Save the geometry to write the .geo.")
 
     # -- detectores -------------------------------------------------------------------------
     def _detector_input_doc(self):
@@ -2574,7 +3116,7 @@ class MainWindow(QMainWindow):
             if self.input.edit(what, lambda d: created.append(apply_choice(d, choice, groups))):
                 self._link_pair()
         except ValueError as exc:
-            QMessageBox.warning(self, "ARGUS", f"Se ha añadido a la geometría, pero no al detector:\n\n{exc}")
+            QMessageBox.warning(self, "ARGUS", f"It has been added to the geometry, but not to the detector:\n\n{exc}")
             return ""
         from .sim_outputs import EnergySection, ImpactSection
 
@@ -2582,10 +3124,10 @@ class MainWindow(QMainWindow):
         self.sim_panel.refresh()
         self.sim_panel.frame(section).set_expanded(True)
         n = created[0] if created else 0
-        kind = "de energía depositada" if choice.kind == "energy" else "de impacto"
+        kind = "energy-deposition" if choice.kind == "energy" else "impact"
         if n:
-            return f" En el .in, {n} detector{'es' if n > 1 else ''} {kind} nuevo{'s' if n > 1 else ''}."
-        return f" En el .in, en el detector {kind} {choice.target}."
+            return f" In the .in, {plural(n, 'new ' + kind + ' detector')}."
+        return f" In the .in, in {kind} detector {choice.target}."
 
     def _dialog_context(self, container: int | None, center):
         """(sesión, contenedor, centro, material) para los diálogos de añadir, o None si aquí no se puede."""
@@ -2601,8 +3143,8 @@ class MainWindow(QMainWindow):
                 lo, hi = s.bounds
                 center = 0.5 * (np.asarray(lo) + np.asarray(hi))
         if not ge.container_chain(geo, cont):
-            QMessageBox.information(self, "ARGUS", "No se puede añadir aquí: está dentro de un clon, de un fichero "
-                                    "INCLUDE o de la caja CT (edítelos en su módulo o fichero de origen).")
+            QMessageBox.information(self, "ARGUS", "Cannot add here: it is inside a clone, an INCLUDE file or the CT "
+                                    "box (edit them in their original module or file).")
             return None
         mat = geo.body(cont).material if cont <= geo.nbodys and geo.body(cont).material > 0 else None
         return s, cont, center, mat
@@ -2623,15 +3165,15 @@ class MainWindow(QMainWindow):
             prim, fn = dlg.primitive(), dlg.edit_fn()
             choice = dlg.detector_choice()
         except (ge.EditError, ValueError) as exc:
-            QMessageBox.information(self, "ARGUS", f"No se ha añadido nada:\n\n{exc}")
+            QMessageBox.information(self, "ARGUS", f"Nothing has been added:\n\n{exc}")
             return
         note: list[str] = []
-        label = self.edit_geometry("Añadir un detector", fn,
+        label = self.edit_geometry("Add a detector", fn,
                                    then=lambda lab: note.append(self._add_detectors(choice, [[str(lab)]],
-                                                                                    "Detector nuevo")))
+                                                                                    "New detector")))
         if label:
-            self._report(f"Añadido el detector «{str(label).strip()}» ({prim.describe()})."
-                         + "".join(note) + " Guarde la geometría para escribir el .geo.")
+            self._report(f"Added the detector “{str(label).strip()}” ({prim.describe()})."
+                         + "".join(note) + " Save the geometry to write the .geo.")
 
     def add_cell_dialog(self, container: int | None, center=None) -> None:
         """«Añadir una celda de detectores»: una caja llena de detectores iguales (y sus detectores de penhmain)."""
@@ -2651,27 +3193,27 @@ class MainWindow(QMainWindow):
             mat_det, mat_box, name = dlg.element_material(), dlg.housing_material(), dlg.cell_name()
             choice = dlg.detector_choice()
         except (ge.EditError, ValueError) as exc:
-            QMessageBox.information(self, "ARGUS", f"No se ha añadido nada:\n\n{exc}")
+            QMessageBox.information(self, "ARGUS", f"Nothing has been added:\n\n{exc}")
             return
         cont = dlg.container()
         note: list[str] = []
 
         def then(res) -> None:
             groups = [[res.elements[n] for n in g] for g in dc.detector_groups(plan, choice.grouping)]
-            note.append(self._add_detectors(choice, groups if choice.kind != "none" else [], "Detectores de la celda"))
+            note.append(self._add_detectors(choice, groups if choice.kind != "none" else [], "Detectors of the cell"))
 
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         try:
-            res = self.edit_geometry("Añadir una celda de detectores",
+            res = self.edit_geometry("Add a detector cell",
                                      lambda doc, g: dc.add_cell(doc, g, plan, mat_det, mat_box, cont, name,
                                                                 parinp=s.parinp), then=then)
         finally:
             QApplication.restoreOverrideCursor()
         if res:
-            self._report(f"Añadida la celda «{res.cell.strip()}» con {len(res.elements)} detectores (etiquetas "
-                         f"{res.elements[0].strip()} a {res.elements[-1].strip()}; en el .geo, su fila y su columna)."
-                         + "".join(note) + " penhmain da la energía depositada en cada cuerpo en penhmain-res.dat. "
-                         "Guarde la geometría para escribir el .geo.")
+            self._report(f"Added the cell “{res.cell.strip()}” with {len(res.elements)} detectors (labels "
+                         f"{res.elements[0].strip()} to {res.elements[-1].strip()}; in the .geo, their row and column)."
+                         + "".join(note) + " penhmain gives the energy deposited in each body in penhmain-res.dat. "
+                         "Save the geometry to write the .geo.")
 
     # -- módulos: pegar y convertir ---------------------------------------------------------
     def _tracer(self):
@@ -2752,17 +3294,17 @@ class MainWindow(QMainWindow):
             return
         s = self.session
         if not glue_candidates(s.geo, moving):
-            QMessageBox.information(self, "ARGUS", "No hay ningún elemento al que pegarlo.")
+            QMessageBox.information(self, "ARGUS", "There is no element to attach it to.")
             return
         dlg = GlueDialog(self, s, moving, self.element_extent, target=target, face=face)
         if not self._exec_dialog(dlg):
             return
         delta, tgt = dlg.delta(), dlg.target()
         name, tname = body_title(s.geo, moving), body_title(s.geo, tgt)
-        done = self.edit_geometry(f"Pegar {name} a {tname}", dlg.edit_fn())
+        done = self.edit_geometry(f"Attach {name} to {tname}", dlg.edit_fn())
         if done:
             d = ", ".join(f"{v:g}" for v in delta)
-            self._report(f"{name} pegado a {tname} (desplazado {d} cm).")
+            self._report(f"{name} attached to {tname} (shifted by {d} cm).")
 
     def convert_to_module(self, kb: int) -> None:
         """Convierte un cuerpo en módulo (mismo volumen y material; lo que tiene dentro pasa a ser hijas)."""
@@ -2772,13 +3314,13 @@ class MainWindow(QMainWindow):
         chk = ge.check_convert(s.geo, s.locator, kb, s.bounds)
         name = body_title(s.geo, kb)
         if not chk.ok:
-            QMessageBox.information(self, "ARGUS", f"No se puede convertir {name} en módulo:\n\n{chk.message}")
+            QMessageBox.information(self, "ARGUS", f"Cannot convert {name} into a module:\n\n{chk.message}")
             return
         label = s.geo.balias(kb)
-        notes = self.edit_geometry(f"Convertir {name} en módulo",
+        notes = self.edit_geometry(f"Convert {name} into a module",
                                    lambda doc, g: ge.convert_to_module(doc, g, g.find_body(label).index))
         if notes:
-            self._report(" ".join(notes) + " Ahora se puede mover y pegar a otros.")
+            self._report(" ".join(notes) + " It can now be moved and attached to others.")
 
     # -- punto 4: mover y girar, duplicar, envolver, superficies y etiquetas ----------------------
     def _update_module_handle(self, kb: int | None) -> None:
@@ -2854,20 +3396,20 @@ class MainWindow(QMainWindow):
             return
         self._mdrag = None
         start = md["start"]
-        what = "mover" if action[0] == "move" else "girar"
+        what = "move" if action[0] == "move" else "rotate"
         name = body_title(start.geo, md["kb"])
         chk = pl.check_motion(start.geo, start.locator, md["kb"], self._motion(action), md["extent"])
         if not chk.ok:
             gc.cancel_live()
-            QMessageBox.information(self, "ARGUS", f"No se ha podido {what} {name}:\n\n{chk.message}")
+            QMessageBox.information(self, "ARGUS", f"Could not {what} {name}:\n\n{chk.message}")
             return
         try:
             done = gc.commit_live(f"{what.capitalize()} {name}", check=pl.motion_guard(md["label"], start.bounds))
         except ge.EditError as exc:  # movería también otros cuerpos: se deshace el arrastre
-            QMessageBox.information(self, "ARGUS", f"No se ha podido {what} {name}:\n\n{exc}")
+            QMessageBox.information(self, "ARGUS", f"Could not {what} {name}:\n\n{exc}")
             return
         if done:
-            self._report(f"{name}: {'movido' if what == 'mover' else 'girado'}. Deshacer con Ctrl+Z.")
+            self._report(f"{name}: {'moved' if what == 'move' else 'rotated'}. Undo with Ctrl+Z.")
 
     def _apply_module_drag(self) -> bool:
         """Aplica en vivo el último movimiento pedido del arrastre en curso; False si no se puede."""
@@ -2889,7 +3431,7 @@ class MainWindow(QMainWindow):
             self._mdrag = None
             self.view.abort_drag()
             gc.cancel_live()
-            self.statusBar().showMessage(f"No se puede mover: {exc}", 10000)
+            self.statusBar().showMessage(f"Cannot move: {exc}", 10000)
             return False
         return True
 
@@ -2902,20 +3444,20 @@ class MainWindow(QMainWindow):
         center = pl.element_center(ext)
         name = body_title(s.geo, kb)
         if not (math.isfinite(float(angle)) and np.all(np.isfinite(center))):
-            self.statusBar().showMessage(f"No se ha girado {name}: el ángulo o el centro no son números finitos.",
+            self.statusBar().showMessage(f"{name} has not been rotated: the angle or the center is not finite.",
                                          10000)
             return
         motion = pl.rotation_about(axis, angle, center)
         chk = pl.check_motion(s.geo, s.locator, kb, motion, ext)
         if not chk.ok:
-            QMessageBox.information(self, "ARGUS", f"No se ha girado {name}:\n\n{chk.message}")
+            QMessageBox.information(self, "ARGUS", f"{name} has not been rotated:\n\n{chk.message}")
             return
         label = s.geo.balias(kb)
-        done = self.edit_geometry(f"Girar {name} {angle:g}°",
+        done = self.edit_geometry(f"Rotate {name} {angle:g}°",
                                   lambda doc, g: pl.move_element(doc, g, g.find_body(label).index, motion,
                                                                  s.parinp, bounds=s.bounds) or True)
         if done:
-            self._report(f"{name} girado {angle:g}° alrededor de su centro.")
+            self._report(f"{name} rotated {angle:g}° about its center.")
 
     def duplicate_dialog(self, kb: int) -> None:
         """Copias independientes o clones de un cuerpo o módulo."""
@@ -2924,18 +3466,17 @@ class MainWindow(QMainWindow):
         s = self.session
         if kb > s.geo.nbodys or s.geo.body(kb).origin == "enclosure":
             return
-        if not self._is_clone(kb) and self._refuse_not_editable(kb, "duplicar"):
+        if not self._is_clone(kb) and self._refuse_not_editable(kb, "duplicate"):
             return  # p. ej. Ctrl+D con un cuerpo de un INCLUDE seleccionado
         dlg = DuplicateDialog(self, s, kb, self.element_extent)
         if not self._exec_dialog(dlg):
             return
         linked = dlg.linked()
         name = body_title(s.geo, kb)
-        labels = self.edit_geometry(f"{'Clonar' if linked else 'Duplicar'} {name}", dlg.edit_fn())
+        labels = self.edit_geometry(f"{'Clone' if linked else 'Duplicate'} {name}", dlg.edit_fn())
         if labels:
-            what = ("clon" if linked else "copia") + ("es" if linked and len(labels) > 1 else
-                                                      ("s" if len(labels) > 1 else ""))
-            self._report(f"{len(labels)} {what} de {name}: " + ", ".join(f"«{x.strip()}»" for x in labels) + "."
+            what = plural(len(labels), "clone" if linked else "copy")
+            self._report(f"{what} of {name}: " + ", ".join(f"“{x.strip()}”" for x in labels) + "."
                          + "".join(" " + n for n in getattr(labels, "notes", [])))
             b = self.session.geo.find_body(labels[0])
             if b is not None:
@@ -2949,7 +3490,7 @@ class MainWindow(QMainWindow):
         if kb > s.geo.nbodys or s.geo.body(kb).origin == "enclosure":
             return
         own_ct = kb == getattr(s.geo, "ct_body", None) and s.geo.body(kb).document is s.geo.document
-        if not own_ct and not self._is_clone(kb) and self._refuse_not_editable(kb, "envolver"):
+        if not own_ct and not self._is_clone(kb) and self._refuse_not_editable(kb, "wrap"):
             return
         dlg = WrapDialog(self, s, kb, self.element_extent, self.material_names)
         if not self._exec_dialog(dlg):
@@ -2958,12 +3499,12 @@ class MainWindow(QMainWindow):
         try:
             fn = dlg.edit_fn()
         except (ge.EditError, ValueError) as exc:
-            QMessageBox.information(self, "ARGUS", f"No se ha envuelto nada:\n\n{exc}")
+            QMessageBox.information(self, "ARGUS", f"Nothing has been wrapped:\n\n{exc}")
             return
-        lab = self.edit_geometry("Envolver en un módulo", fn)
+        lab = self.edit_geometry("Wrap in a module", fn)
         if lab:
-            self._report(f"Módulo «{str(lab).strip()}» alrededor de " + ", ".join(f"«{x.strip()}»" for x in labels)
-                         + ": ya se pueden mover, girar o duplicar juntos.")
+            self._report(f"Module “{str(lab).strip()}” around " + ", ".join(f"“{x.strip()}”" for x in labels)
+                         + ": they can now be moved, rotated or duplicated together.")
 
     def add_surface_dialog(self, kb: int) -> None:
         """Limitar un cuerpo con otra superficie (una que existe, un plano nuevo o una cuádrica)."""
@@ -2983,7 +3524,7 @@ class MainWindow(QMainWindow):
         fn = dlg.edit_fn()
         label = s.geo.balias(kb)
         fn.check = guard(s.bounds, [label])
-        notes = self.edit_geometry(f"Añadir una superficie a {body_title(s.geo, kb)}", fn)
+        notes = self.edit_geometry(f"Add a surface to {body_title(s.geo, kb)}", fn)
         if isinstance(notes, list) and notes:
             self._report(" ".join(notes))
 
@@ -3001,10 +3542,10 @@ class MainWindow(QMainWindow):
             holder["notes"] = notes
             return label
 
-        done = self.edit_geometry(f"Convertir {name} en copia independiente", fn,
+        done = self.edit_geometry(f"Convert {name} into an independent copy", fn,
                                   key_map=lambda: holder.get("key_map"))
         if done:
-            self._report(f"{name} es ahora una copia independiente del módulo: se puede editar por separado. "
+            self._report(f"{name} is now an independent copy of the module: it can be edited separately. "
                          + " ".join(holder.get("notes", [])))
 
     def rename_dialog(self, kb: int) -> None:
@@ -3020,8 +3561,8 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "ARGUS", str(exc))
             return
         name = body_title(s.geo, kb)
-        text, ok = QInputDialog.getText(self, "Cambiar la etiqueta",
-                                        f"Etiqueta nueva de {name} (hasta 4 caracteres):", text=el.label.strip())
+        text, ok = QInputDialog.getText(self, "Change the label",
+                                        f"New label of {name} (up to 4 characters):", text=el.label.strip())
         if not ok or text.strip() == el.label.strip():
             return
         try:
@@ -3030,11 +3571,11 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "ARGUS", str(exc))
             return
         old = el.label
-        done = self.edit_geometry(f"Etiqueta «{old.strip()}» → «{new.strip()}»",
+        done = self.edit_geometry(f"Label “{old.strip()}” → “{new.strip()}”",
                                   lambda doc, g: sf.rename_body(doc, g, g.find_body(old).index, new)[1],
                                   renames={old: new})
         if done:
-            self._report(f"{name} se llama ahora «{new.strip()}».")
+            self._report(f"{name} is now called “{new.strip()}”.")
 
     def check_overlaps_now(self) -> None:
         """Busca solapes y salientes en toda la geometría (con puntos de muestra)."""
@@ -3061,26 +3602,49 @@ class MainWindow(QMainWindow):
         finally:
             QApplication.restoreOverrideCursor()
         if rep.ok:
-            QMessageBox.information(self, "ARGUS", f"No se ha visto ningún solape en {len(pts)} puntos de muestra.")
+            QMessageBox.information(self, "ARGUS", f"No overlap found in {plural(len(pts), 'sample point')}.")
             return
         lines = []
         for (a, b), f in sorted(rep.overlaps.items(), key=lambda kv: -kv[1])[:12]:
-            lines.append(f"• {rep.names.get(a, a)} y {rep.names.get(b, b)} se solapan ({100 * f:.3g} % de los puntos)")
+            lines.append(f"• {rep.names.get(a, a)} and {rep.names.get(b, b)} overlap ({100 * f:.3g}% of the points)")
         for (a, b), f in sorted(rep.escapes.items(), key=lambda kv: -kv[1])[:12]:
-            lines.append(f"• {rep.names.get(a, a)} asoma fuera de {rep.names.get(b, b)} ({100 * f:.3g} %)")
-        QMessageBox.warning(self, "ARGUS", "PENGEOM no lo comprueba, pero en estos sitios una partícula puede cruzar "
-                            "una frontera sin verla:\n\n" + "\n".join(lines))
+            lines.append(f"• {rep.names.get(a, a)} sticks out of {rep.names.get(b, b)} ({100 * f:.3g}%)")
+        QMessageBox.warning(self, "ARGUS", "PENGEOM does not check this, but at these places a particle can cross a "
+                            "boundary without seeing it:\n\n" + "\n".join(lines))
 
-    def new_geometry(self, start_with: str = "body") -> None:
-        """Una geometría desde cero (vacía o con un primer cuerpo o módulo)."""
+    def new_geometry(self, start_with: str = "body", ask_input: bool = True) -> None:
+        """Una geometría desde cero (vacía o con un primer cuerpo o módulo). ``ask_input``: with its option «Also create
+        a .in» (not when the .in is created by «New .in…»)."""
         if not self._settle():
             return
-        if not self.maybe_save():
+        if not self.case_empty and not self._can_leave_case():  # (0.20.0: it goes in a new tab; before writing it)
             return
-        start = Path(str(self.settings.value("last_dir", str(Path.home()))))
-        dlg = NewGeometryDialog(self, start / "geometria.geo", start_with)
+        made = self._write_new_geometry(start_with, ask_input=ask_input)
+        if made is None:
+            return
+        path, dlg = made
+        # 0.20.0: in a tab of its own (the case shown stays in its tab, as it is).
+        if not self.case_empty and not self.new_case_tab():
+            return
+        self.open_file(path, with_input=False, ask=False)
+        if self.session is None or not _same_path(self.session.path, path):
+            return
+        if ask_input and dlg.create_input():
+            self.new_input()
+        self.statusBar().showMessage(f"New geometry {path.name}. Add bodies and modules by right-clicking in the slice "
+                                     "or in the 3D view.", 10000)
+
+    def _write_new_geometry(self, start_with: str = "body", start_dir: Path | None = None,
+                            ask_input: bool = True) -> tuple[Path, NewGeometryDialog] | None:
+        """The dialog «New geometry» and its file, written (None if cancelled or it cannot be written)."""
+        start = Path(start_dir) if start_dir is not None else Path(str(self.settings.value("last_dir",
+                                                                                            str(Path.home()))))
+        dlg = NewGeometryDialog(self, start / "geometry.geo", start_with)
+        if not ask_input:
+            dlg.make_in.setChecked(False)
+            dlg.make_in.setVisible(False)
         if not self._exec_dialog(dlg):
-            return
+            return None
         path = dlg.path()
         doc = new_geometry(dlg.title(), dlg.primitive(), dlg.material_number(), dlg.is_module(), dlg.body_name(),
                            path=str(path))
@@ -3088,16 +3652,15 @@ class MainWindow(QMainWindow):
             backup_file(path)
             write_latin1(path, write_geo_text(doc))
         except OSError as exc:
-            QMessageBox.critical(self, "ARGUS", f"No se puede escribir {path}:\n{exc}")
-            return
-        # Ya se ha preguntado qué hacer con los cambios sin guardar (y el usuario ha decidido).
-        self.open_file(path, with_input=False, ask=False)
-        if self.session is None or not _same_path(self.session.path, path):
-            return
-        if dlg.create_input():
-            self.new_input()
-        self.statusBar().showMessage(f"Geometría nueva {path.name}. Añada cuerpos y módulos con clic derecho en el "
-                                     "corte o en la vista 3D.", 10000)
+            QMessageBox.critical(self, "ARGUS", f"Cannot write {path}:\n{exc}")
+            return None
+        return path, dlg
+
+    def new_geometry_file(self) -> Path | None:
+        """A new geometry for the .in of the tab (in its folder, if it is saved): the file, not opened in a tab."""
+        folder = self.input.folder if self.input is not None else None
+        made = self._write_new_geometry(start_dir=folder, ask_input=False)
+        return made[0] if made is not None else None
 
     # -- TAC (DICOM) -----------------------------------------------------------------------------
     def import_ct(self) -> None:
@@ -3109,20 +3672,20 @@ class MainWindow(QMainWindow):
             return
         s = self.session if self.session is not None and self.session.ok else None
         if self.session is not None and not self.session.ok:
-            QMessageBox.warning(self, "ARGUS", "La geometría abierta tiene errores: corríjalos antes de importar.")
+            QMessageBox.warning(self, "ARGUS", "The open geometry has errors: correct them before importing.")
             return
         if s is not None and s.geo.ct is not None:
-            QMessageBox.information(self, "ARGUS", "La geometría ya tiene un CT; PENGEOM admite uno solo (para "
-                                    "cambiarlo, elimínelo antes: botón derecho sobre él → Eliminar).")
+            QMessageBox.information(self, "ARGUS", "The geometry already has a CT; PENGEOM accepts only one (to change "
+                                    "it, delete it first: right-click on it → “Delete…”).")
             return
-        if s is None and self.input is not None and not self.maybe_save():
-            return  # sin geometría se abrirá una nueva (y el .in abierto se cierra): antes, sus cambios
+        if s is None and not self.case_empty and not self._can_leave_case():
+            return  # (0.20.0: the new geometry of the CT goes in a new tab; checked before anything is written)
         containers = []
         if s is not None:
             for kb in ct_containers(s.geo, s.parinp):
                 if ge.is_top_level(s.geo, kb):
-                    text = "nivel superior (fuera de todo lo demás)" if kb == s.geo.nbodys else \
-                        "nivel superior (al lado de lo que hay; PENGEOM añadirá la envolvente)"
+                    text = "top level (outside everything else)" if kb == s.geo.nbodys else \
+                        "top level (next to what is there; PENGEOM will add the enclosure)"
                 else:
                     text = ge.element_name(s.geo, kb)
                 containers.append((kb, text))
@@ -3153,9 +3716,9 @@ class MainWindow(QMainWindow):
             return
         check = check_ct_box(s.geo, s.locator, r.built.frame, r.container)
         if not check.ok:
-            QMessageBox.warning(self, "ARGUS", f"El .ct se ha escrito ({r.ct_path}), pero la caja del CT no cabe "
-                                f"donde se ha pedido:\n\n{check.message}\n\nElija otra colocación o contenedor y "
-                                "vuelva a importar (se reemplazará el .ct).")
+            QMessageBox.warning(self, "ARGUS", f"The .ct has been written ({r.ct_path}), but the CT box does not fit "
+                                f"where requested:\n\n{check.message}\n\nChoose another placement or container and "
+                                "import again (the .ct will be replaced).")
             return
 
         def add(doc, geo):
@@ -3166,7 +3729,7 @@ class MainWindow(QMainWindow):
         self._group = self._group_seq
         try:
             old = self.geo_ctrl.session.geo
-            self.geo_ctrl.edit(f"Importar el TAC {name}", add, check=self._follow_guard(add))
+            self.geo_ctrl.edit(f"Import the CT {name}", add, check=self._follow_guard(add))
             new = self.geo_ctrl.session.geo
             if new is not old and old.ok and new.ok:
                 self._follow_geometry(old, new)
@@ -3175,21 +3738,21 @@ class MainWindow(QMainWindow):
                     for _n, f, desc in r.plan.new:
                         add_material(d, f, desc)
 
-                if in_ctrl.edit("Materiales del TAC", materials):
+                if in_ctrl.edit("CT materials", materials):
                     self._link_pair()  # la geometría usa los materiales nuevos: se guardan juntos
         except _Declined:
             return
         except (ge.EditError, ValueError) as exc:
-            QMessageBox.warning(self, "ARGUS", f"No se ha podido añadir el TAC:\n\n{exc}")
+            QMessageBox.warning(self, "ARGUS", f"Could not add the CT:\n\n{exc}")
             return
         finally:
             self._group = 0
         self._hide_ct_air()
         self._family_colors(r)
         self.frame_ct()
-        self.statusBar().showMessage(f"TAC importado: {name} ({shape} vóxeles). Genere los .mat de los tejidos con "
-                                     "«Generar .mat y ENDF…» (panel Materiales) o con penhmat a mano (al guardar el "
-                                     ".in, materiales.txt dice cómo)."
+        self.statusBar().showMessage(f"CT imported: {name} ({shape} voxels). Generate the .mat files of the tissues "
+                                     "with “Generate .mat and ENDF…” (Materials panel) or with penhmat by hand (when "
+                                     "the .in is saved, materials.txt says how)."
                                      + split_summary(r.built.subdivision), 20000)
 
     def _family_colors(self, r=None) -> None:
@@ -3223,8 +3786,8 @@ class MainWindow(QMainWindow):
         dirty = ctrl.dirty or ctrl.path is None or (self.geo_ctrl is not None and self.geo_ctrl.dirty)
         if dirty:
             ans = QMessageBox.question(
-                self, "ARGUS", "Hay cambios sin guardar y penhmain usará los ficheros guardados. ¿Guardarlos antes "
-                "de preparar la carpeta?",
+                self, "ARGUS", "There are unsaved changes and penhmain will use the saved files. Save them before "
+                "preparing the folder?",
                 QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Cancel, QMessageBox.StandardButton.Save)
             if ans != QMessageBox.StandardButton.Save or not self.save_all():
                 return
@@ -3244,15 +3807,15 @@ class MainWindow(QMainWindow):
             return
         if not plan.cancelled:
             remember_sim_folder(self.settings, Path(ctrl.path), Path(plan.dest))
-        n_copied = plural(len(copied), "fichero copiado", "ficheros copiados")
+        n_copied = plural(len(copied), "file copied", "files copied")
         if plan.cancelled:
-            self.statusBar().showMessage(f"Preparación cancelada: {n_copied} en {plan.dest}; la copia a medias se ha "
-                                         "borrado.", 12000)
+            self.statusBar().showMessage(f"Preparation cancelled: {n_copied} to {plan.dest}; the partial copy has been "
+                                         "deleted.", 12000)
         elif plan.problems:
-            self.statusBar().showMessage(f"Carpeta de simulación preparada con problemas: {plan.dest} ({n_copied}, "
-                                         f"{len(plan.problems)} por resolver).", 12000)
+            self.statusBar().showMessage(f"Simulation folder prepared with problems: {plan.dest} ({n_copied}, "
+                                         f"{len(plan.problems)} to resolve).", 12000)
         else:
-            self.statusBar().showMessage(f"Carpeta de simulación preparada: {plan.dest} ({n_copied}).", 12000)
+            self.statusBar().showMessage(f"Simulation folder prepared: {plan.dest} ({n_copied}).", 12000)
 
     # -- resultados --------------------------------------------------------------------------------------------
     def results_window(self):
@@ -3261,7 +3824,7 @@ class MainWindow(QMainWindow):
 
         w = getattr(self, "_results_window", None)
         if w is None:
-            w = ResultsWindow(None, settings=self.settings)
+            w = ResultsWindow(None, settings=self.settings, runs=self.runs)
             w.setWindowIcon(self.windowIcon())
             w.showOnGeometry.connect(self.show_results_on_geometry)
             w.showTracksOnGeometry.connect(self.show_tracks_on_geometry)
@@ -3278,7 +3841,7 @@ class MainWindow(QMainWindow):
         w = self.results_window()
         in_path = Path(ctrl.path)
         cand = folder / in_path.name
-        w.open_folder(folder, cand if cand.is_file() else None)
+        w.show_folder(folder, cand if cand.is_file() else None)  # (its tab, as it was left, if it is open)
         w.show()
         w.raise_()
         w.activateWindow()
@@ -3295,8 +3858,8 @@ class MainWindow(QMainWindow):
         dirty = ctrl.dirty or ctrl.path is None or (self.geo_ctrl is not None and self.geo_ctrl.dirty)
         if dirty:
             ans = QMessageBox.question(
-                self, "ARGUS", "Hay cambios sin guardar y las simulaciones usarán los ficheros guardados. ¿Guardarlos "
-                "antes?", QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Cancel,
+                self, "ARGUS", "There are unsaved changes and the simulations will use the saved files. Save them "
+                "first?", QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Cancel,
                 QMessageBox.StandardButton.Save)
             if ans != QMessageBox.StandardButton.Save or not self.save_all():
                 return
@@ -3304,10 +3867,20 @@ class MainWindow(QMainWindow):
             return
         dlg = BatchDialog(self, Path(ctrl.path), ctrl.doc, self.settings, mode)
         dlg.openResults.connect(self._follow_batch)
+        dlg.runBatch.connect(self._batch_started)
         self._exec_dialog(dlg)
         if dlg.written is not None and not dlg.written.cancelled and dlg.plan is not None:
             # «Ver los resultados de este caso» también mirará allí.
             remember_sim_folder(self.settings, Path(ctrl.path), Path(dlg.plan.dest))
+
+    def _batch_started(self, batch) -> None:
+        """The runs prepared in parallel, run from ARGUS (0.19.0): followed, and shown in the Terminal."""
+        from .runs import run_label
+
+        self.runs.add_batch(batch)
+        self._show_terminal_of(batch.folder)
+        self.statusBar().showMessage(f"Running {run_label(batch)}, {batch.record.jobs} at a time: their output and "
+                                     "the time left are in the Terminal of the results window.", 20000)
 
     def _follow_batch(self, dest) -> None:
         w = self.results_window()
@@ -3317,7 +3890,7 @@ class MainWindow(QMainWindow):
         w.activateWindow()
 
     def run_simulation(self) -> None:
-        """Simulación → «Ejecutar penhmain» (F9): en la carpeta del .in, en un terminal; después se abre la ventana de
+        """Simulación → «Ejecutar penhmain» (F9): en la carpeta del .in, sin ventana; después se abre la ventana de
         resultados (que sigue la simulación) y, si se pide, se simula la cascada de partículas."""
         from .run_dialog import RunDialog
 
@@ -3325,13 +3898,13 @@ class MainWindow(QMainWindow):
             return
         ctrl = self.input
         if ctrl is None:
-            QMessageBox.information(self, "ARGUS", "Abra un .in (o cree uno para la geometría) para ejecutarlo.")
+            QMessageBox.information(self, "ARGUS", "Open a .in (or create one for the geometry) to run it.")
             return
         dirty = ctrl.dirty or ctrl.path is None or (self.geo_ctrl is not None and self.geo_ctrl.dirty)
         if dirty:
             ans = QMessageBox.question(
-                self, "ARGUS", "penhmain lee los ficheros guardados: hay que guardar los cambios para ejecutarlo. "
-                "¿Guardarlos ahora?", QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Cancel,
+                self, "ARGUS", "penhmain reads the saved files: the changes must be saved to run it. Save "
+                "them now?", QMessageBox.StandardButton.Save | QMessageBox.StandardButton.Cancel,
                 QMessageBox.StandardButton.Save)
             if ans != QMessageBox.StandardButton.Save or not self.save_all():
                 return
@@ -3339,21 +3912,24 @@ class MainWindow(QMainWindow):
             return
         s = self.session
         dlg = RunDialog(self, ctrl, s, self.settings, save=self.save_all,
-                        outputs_bounds=self._matter_box() if s is not None and s.ok else None)
+                        outputs_bounds=self._matter_box() if s is not None and s.ok else None, runs=self.runs)
         self._exec_dialog(dlg)
         self.materials.refresh()
         self._refresh_messages()
         if dlg.handle is None:
             return
+        from ..penhan import execution as ex
+
         in_path = Path(ctrl.path)
         remember_sim_folder(self.settings, in_path, in_path.parent)
-        term = dlg.handle.terminal
-        msg = (f"penhmain se está ejecutando en {term.name}." if not term.background else
-               "No se ha encontrado un terminal: penhmain se ejecuta en segundo plano (su salida va a penhmain.out).")
+        self.runs.add(dlg.handle)
+        msg = "penhmain is running: its output and the time left are in the Terminal of the results window."
+        if dlg.handle.record.on_close == ex.ON_CLOSE_KEEP:
+            msg += " It keeps simulating if you close ARGUS."
         if dlg.stash is not None:
-            msg += f" Los resultados anteriores están en {dlg.stash.name}."
+            msg += f" The previous results are in {dlg.stash.name}."
         w = self.results_window()
-        w.open_folder(in_path.parent, in_path)
+        w.show_terminal(in_path.parent, in_path)
         if dlg.cascade_n:
             from ..core.numfmt import plural
             from .cascade_ui import start_cascade
@@ -3361,14 +3937,249 @@ class MainWindow(QMainWindow):
             try:
                 # Con el mismo penhmain que la simulación (la primera tanda es la simulación misma).
                 start_cascade(in_path, showers=dlg.cascade_n, settings=self.settings, exe=dlg.cascade_exe)
-                w.show_cascade(in_path)
-                msg += f" Simulando la cascada ({plural(dlg.cascade_n, 'lluvia')})."
+                msg += f" Simulating {plural(dlg.cascade_n, 'shower')} to view in 3D (“Showers (3D)”)."
             except (OSError, ValueError) as exc:
-                msg += f" La cascada no se puede simular: {str(exc).rstrip('.')}."
+                msg += f" The showers cannot be simulated: {str(exc).rstrip('.')}."
         w.show()
         w.raise_()
         w.activateWindow()
         self.statusBar().showMessage(msg, 20000)
+
+    # -- las ejecuciones lanzadas desde ARGUS (0.19.0) ---------------------------------------------------------
+    def show_terminal(self) -> None:
+        """Simulation → «Terminal of the simulation» (and the button of the status bar): the Terminal of the folder
+        of the .in, if penhmain has run there; if not, of what was launched from ARGUS and is running (or the
+        last one)."""
+        from .results.terminal_view import has_terminal
+
+        ctrl = self.input
+        items = sorted(self.runs.active_items(), key=lambda x: x.record.launched)
+        here = Path(ctrl.path).parent if ctrl is not None and ctrl.path is not None else None
+        if here is not None and has_terminal(here) and (not items or any(
+                os.path.normcase(os.path.abspath(x.folder)) == os.path.normcase(os.path.abspath(here))
+                for x in items)):
+            self._show_terminal_of(here, Path(ctrl.path))
+            return
+        if not items:
+            items = sorted([*[e for e in self.runs.runs if not e.record.batch], *self.runs.batches],
+                           key=lambda x: x.record.launched)
+        if not items:
+            QMessageBox.information(self, "ARGUS", "No simulation has been launched from ARGUS yet: “Run penhmain…” "
+                                                   "(F9) runs the .in and shows its output here.")
+            return
+        self._show_item(items[-1])
+
+    def _show_item(self, item) -> None:
+        from .runs import show_target
+
+        folder, in_path, run = show_target(item)
+        self._show_terminal_of(folder, in_path, run)
+
+    def _show_terminal_of(self, folder, in_path=None, run=None) -> None:
+        w = self.results_window()
+        w.show_terminal(folder, in_path if in_path is not None and Path(in_path).is_file() else None, run)
+        w.show()
+        w.raise_()
+        w.activateWindow()
+
+    def _fill_runs_menu(self) -> None:
+        from ..penhan import execution as ex
+        from .runs import PHASE_WORDS, item_phase, run_label
+
+        m = self.runs_menu
+        m.clear()
+        items = sorted([*[e for e in self.runs.runs if not e.record.batch], *self.runs.batches],
+                       key=lambda x: x.record.launched, reverse=True)
+        if not items:
+            a = m.addAction("None in this session")
+            a.setEnabled(False)
+            return
+        for item in items:
+            phase = item_phase(item)
+            state = PHASE_WORDS.get(phase, phase)
+            if phase == "running":
+                c = item.clock()
+                if c.left is not None:
+                    state += f", {'at most' if c.bound else 'about'} {ex.fmt_clock(c.left)} left"
+            a = m.addAction(f"{run_label(item)} — {state}")
+            a.setToolTip(str(item.folder))
+            a.triggered.connect(lambda _c=False, x=item: self._show_item(x))
+
+    def _update_runs_indicator(self) -> None:
+        from ..penhan import execution as ex
+        from .runs import run_label
+
+        b = getattr(self, "runs_button", None)
+        if b is None:
+            return
+        items = self.runs.active_items()
+        if not items:
+            b.setVisible(False)
+            return
+        lines = []
+        lefts = []
+        for item in items:
+            c = item.clock()
+            left = f"{'≤' if c.bound else '≈'} {ex.fmt_clock(c.left)} left" if c.left is not None else ""
+            if c.left is not None:
+                lefts.append(c.left)
+            pct = f"{100 * c.progress:.0f}%" if c.progress is not None else ""
+            lines.append(" · ".join(x for x in (run_label(item), pct, left) if x))
+        if len(items) == 1:
+            text = "▶ " + lines[0].replace(f" ({Path(items[0].folder).name})", "", 1)
+        else:
+            text = f"▶ {len(items)} simulations" + (f" · next ends in {ex.fmt_clock(min(lefts))}" if lefts else "")
+        b.setText(text)
+        b.setToolTip("penhmain is running (click: its Terminal):\n" + "\n".join(lines))
+        b.setVisible(True)
+
+    # -- the session (0.20.0, ADR-029) -------------------------------------------------------------------------
+    _pending_session: dict | None = None
+
+    def save_session(self) -> None:
+        """Notes the files open in the tabs, the one shown and the simulations of the simulation window."""
+        from .case_tabs import save_session
+
+        rw = getattr(self, "_results_window", None)
+        results = rw.session_state() if rw is not None else {}
+        save_session(self.settings, self.case_tabs(), self.case_index, results)
+
+    def start_session(self, opened: bool = False) -> None:
+        """When ARGUS is opened: the simulations launched from it that kept running (or ended) while it was closed,
+        and the files of the last session: without asking if a simulation was running, asking if not. ``opened``: a
+        file was given to open (then the files of the last session are not reopened)."""
+        from .case_tabs import read_session
+
+        self._pending_session = None if opened else read_session(self.settings)
+        self.runs.restore()
+
+    def _ask_restore(self, sess: dict) -> bool:
+        from .case_tabs import session_text
+
+        box = QMessageBox(QMessageBox.Icon.Question, "ARGUS", "Reopen the files of the last session?\n\n"
+                          + session_text(sess["cases"]), parent=self)
+        yes = box.addButton("Reopen them", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("No", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(yes)
+        box.exec()
+        return box.clickedButton() is yes
+
+    def restore_session(self, sess: dict) -> None:
+        """Opens again the files of a session (each case in its tab) and shows the tab that was shown."""
+        for c in sess.get("cases") or []:
+            path = c.get("in") or c.get("geo")
+            if path:
+                self.open_in_tab(path, with_input=bool(c.get("in")))
+        cases = sess.get("cases") or []
+        if cases:
+            c = cases[min(max(int(sess.get("active", 0)), 0), len(cases) - 1)]
+            i = self.find_case_tab(c.get("in") or c.get("geo"))
+            if i is not None:
+                self.show_case_tab(i)
+
+    def _runs_restored(self, found: list) -> None:
+        """When ARGUS is opened: the simulations that kept running while it was closed (or that ended meanwhile) are
+        shown in the results window, in their Terminal; with the files of the last session (0.20.0) — without asking
+        if there are such simulations, asking if not."""
+        from .runs import run_label
+
+        shown = self.runs.adopt(found)
+        self._update_runs_indicator()
+        sess, self._pending_session = self._pending_session, None
+        if sess and (sess.get("cases") or sess["results"].get("tabs")):
+            if shown or (sess.get("cases") and self._ask_restore(sess)):
+                self.restore_session(sess)
+                res = sess.get("results") or {}
+                if res.get("tabs") and (shown or res.get("visible")):
+                    rw = self.results_window()
+                    rw.restore_session(res)
+                    rw.show()
+        if not shown:
+            return
+        alive = [x for x in shown if x.alive()]
+        item = max(alive or shown, key=lambda x: x.record.launched)
+        # Each one in its tab of the simulation window, in its Terminal (0.20.0); the most recent one, shown.
+        for other in sorted(shown, key=lambda x: x.record.launched):
+            if other is not item:
+                self._show_item(other)
+        self._show_item(item)
+        if alive:
+            msg = (f"penhmain kept simulating while ARGUS was closed: {run_label(item)}" if len(alive) == 1 else
+                   f"{len(alive)} simulations kept running while ARGUS was closed (Simulation → “Simulations "
+                   "launched from ARGUS”)")
+        else:
+            from .runs import item_phase
+
+            # How it ended (0.22.1: it always said «finished», also for one stopped by an error).
+            how = {"finished": "finished", "stopped": "stopped (see its Terminal)",
+                   "error": "ended with an error (see its Terminal)"}.get(item_phase(item), "ended")
+            msg = f"penhmain {how} while ARGUS was closed: {run_label(item)}"
+        self.statusBar().showMessage(msg + ".", 20000)
+
+    def _run_ended(self, item) -> None:
+        from .runs import item_phase, run_label
+
+        what = {"finished": "has finished", "killed": "was stopped", "stopped": "has stopped (see its Terminal)",
+                "error": "ended with an error (see its Terminal)"}.get(item_phase(item), "has ended")
+        self.statusBar().showMessage(f"penhmain {what}: {run_label(item)}.", 20000)
+        rw = getattr(self, "_results_window", None)
+        QApplication.alert(rw if rw is not None and rw.isVisible() else self, 0)
+
+    def _ask_runs_on_close(self, text: str, one: bool) -> str:
+        """«Stop penhmain and close» (ON_CLOSE_STOP), «Keep simulating in the background» (ON_CLOSE_KEEP) or
+        «Cancel» ('')."""
+        from ..penhan import execution as ex
+
+        box = QMessageBox(QMessageBox.Icon.Question, "ARGUS", text, parent=self)
+        b_stop = box.addButton("Stop penhmain and close" if one else "Stop them and close",
+                               QMessageBox.ButtonRole.AcceptRole)
+        b_keep = box.addButton("Keep simulating in the background", QMessageBox.ButtonRole.ActionRole)
+        box.addButton(QMessageBox.StandardButton.Cancel)
+        box.setDefaultButton(b_stop)
+        box.exec()
+        clicked = box.clickedButton()
+        return ex.ON_CLOSE_STOP if clicked is b_stop else (ex.ON_CLOSE_KEEP if clicked is b_keep else "")
+
+    def _confirm_runs_on_close(self) -> bool:
+        """When ARGUS is closed with penhmain running: the runs to be stopped (chosen before running) are stopped
+        after asking; the others keep simulating in the background. False: do not close."""
+        from ..penhan import execution as ex
+        from .runs import run_label
+
+        stop, _keep = self.runs.on_close()
+        if not stop:
+            return True
+        lines = []
+        for e in stop:
+            c = e.clock()
+            pct = f"{100 * c.progress:.0f}%" if c.progress is not None else ""
+            left = f"{'at most' if c.bound else 'about'} {ex.fmt_clock(c.left)} left" if c.left is not None else ""
+            lines.append(run_label(e) + (" (" + ", ".join(x for x in (pct, left) if x) + ")" if pct or left else ""))
+        one = len(stop) == 1
+        text = (("penhmain is simulating " + lines[0] if one else
+                 f"penhmain is simulating {len(stop)} cases:\n· " + "\n· ".join(lines))
+                + ("\n\nYou chose to stop " + ("it" if one else "them") + " when ARGUS is closed. What penhmain "
+                   "wrote at its last dump stays in the folder."))
+        answer = self._ask_runs_on_close(text, one)
+        if answer == ex.ON_CLOSE_KEEP:
+            for e in stop:
+                e.set_on_close(ex.ON_CLOSE_KEEP)
+            return True
+        if answer != ex.ON_CLOSE_STOP:
+            return False
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            failed = self.runs.stop_now(stop)
+        finally:
+            QApplication.restoreOverrideCursor()
+        for item in stop:
+            if item not in failed:
+                # The user has just stopped it: it is not shown as news the next time ARGUS is opened (0.22.1).
+                ex.mark_seen(self.settings, item)
+        if failed:
+            QMessageBox.warning(self, "ARGUS", "Could not stop penhmain in " + ", ".join(
+                str(e.folder) for e in failed) + ": it keeps running (stop it from the task manager of the system).")
+        return True
 
     def show_cascade(self) -> None:
         """Simulación → «Ver la cascada de partículas»: la ventana de resultados de la carpeta del .in, en la
@@ -3442,10 +4253,10 @@ class MainWindow(QMainWindow):
             c = segment_profile(ov, start, p + half * d, n=int(min(max(2 * max(w, h), 400), 4000)),
                                 axis_name=name, x0=float(start[k]) * float(np.sign(d[k]) or 1.0))
         except ValueError as exc:
-            self.statusBar().showMessage(f"Sin perfil: {exc}", 8000)
+            self.statusBar().showMessage(f"No profile: {exc}", 8000)
             return
         others = [f"{'xyz'[i]} = {p[i]:.4g}" for i in range(3) if i != k]
-        c.title = f"{c.y_name} a lo largo de {name} ({', '.join(others)} cm)"
+        c.title = f"{c.y_name} along {name} ({', '.join(others)} cm)"
         rw = self.results_window()
         rw.show_profile(c)
         rw.show()
@@ -3462,8 +4273,8 @@ class MainWindow(QMainWindow):
             note = getattr(tracks, "note", "")
             points = sum(len(t.points) for t in tracks)
             if not note and points > min(self.view.MAX_TRACK_POINTS, self.view3d.MAX_TRACK_POINTS):
-                note = "no caben todas: de cada tipo de partícula, las primeras"
-            self.statusBar().showMessage(f"Trayectorias sobre la geometría: {fmt_int(n)}"
+                note = "they do not all fit: the first ones of each particle type"
+            self.statusBar().showMessage(f"Particle tracks on the geometry: {fmt_int(n)}"
                                          + (f" ({note})" if note else ""), 15000 if note else 8000)
 
     def show_results_on_geometry(self, overlay) -> None:
@@ -3484,10 +4295,10 @@ class MainWindow(QMainWindow):
                 return
         self.view.set_results_overlay(overlay)
         if s is None or not s.ok:
-            self.statusBar().showMessage("Abra la geometría de la simulación para ver el mapa sobre sus cortes.",
+            self.statusBar().showMessage("Open the geometry of the simulation to view the map on its slices.",
                                          10000)
         else:
-            self.statusBar().showMessage(f"Sobre los cortes: {overlay.title}", 8000)
+            self.statusBar().showMessage(f"On the slices: {overlay.title}", 8000)
 
     def frame_ct(self) -> None:
         """Lleva el corte 2D al centro del CT y encuadra el CT en 2D y en 3D."""
@@ -3518,13 +4329,13 @@ class MainWindow(QMainWindow):
         start = self.input.folder if self.input is not None else (self.session.path.parent if self.session else None)
         if self._exec_dialog(PenhanSetupDialog(self, self.settings, start=start)):
             self.materials.refresh()
-            self.statusBar().showMessage("Guardado dónde están los programas de penhan.", 6000)
+            self.statusBar().showMessage("Saved the location of the penhan programs.", 6000)
 
     def complete_materials(self) -> None:
         """Panel Materiales → «Generar .mat y ENDF…»: los .mat que faltan, con el penhmat del usuario, y los ENDF
         que necesitan, en la carpeta del .in (nunca se sustituye nada)."""
         from .penhan_dialogs import CompleteMaterialsDialog, PenhanSetupDialog
-        from .settings import penhan_setup
+        from .settings import effective_penhan_setup
 
         if not self._settle():
             return
@@ -3532,12 +4343,12 @@ class MainWindow(QMainWindow):
         if ctrl is None:
             return
         if ctrl.path is None or ctrl.folder is None:
-            QMessageBox.information(self, "ARGUS", "Guarde primero el .in: los .mat y los ENDF van a su carpeta.")
+            QMessageBox.information(self, "ARGUS", "Save the .in first: the .mat and ENDF files go to its folder.")
             return
-        if not penhan_setup(self.settings).configured:
+        if not effective_penhan_setup(self.settings).configured:  # 0.23.0: PENHAN of ARGUS is enough
             self._exec_dialog(PenhanSetupDialog(self, self.settings, start=ctrl.folder,
-                                                reason="Para generar los .mat, diga dónde está su penhmat (o que no "
-                                                       "hace falta)."))
+                                                reason="To generate the .mat files, say where your penhmat is (or that "
+                                                       "it is not needed)."))
         s = self.session
         geo = s.geo if s is not None and s.ok else None
         dlg = CompleteMaterialsDialog(self, ctrl.doc, geo, ctrl.folder, self.settings, in_name=ctrl.name,
@@ -3551,16 +4362,16 @@ class MainWindow(QMainWindow):
         if plan is not None:
             from ..penhan.matgen import summary
 
-            self.statusBar().showMessage(" ".join(summary(plan)) or "No había nada que generar ni copiar.", 12000)
+            self.statusBar().showMessage(" ".join(summary(plan)) or "There was nothing to generate or copy.", 12000)
 
     def _on_cttrack(self, on: bool) -> None:
         """Opciones → «Mi penhmain tiene corregido CTTRACK»: se recuerda y cambian los avisos."""
         set_cttrack_fixed(bool(on), self.settings)
         self._refresh_messages()
         self.statusBar().showMessage(
-            "Se supone que su penhmain tiene corregido CTTRACK: los TAC se importan sin partir los tejidos por "
-            "densidad." if on else "Se supone el penhmain de serie: los TAC se importan partiendo los tejidos por "
-            "densidad (CTTRACK).", 8000)
+            "Your penhmain is assumed to have CTTRACK fixed: CTs are imported without splitting the tissues by "
+            "density." if on else "The standard penhmain is assumed: CTs are imported splitting the tissues by "
+            "density (CTTRACK).", 8000)
 
     def _hide_ct_air(self) -> None:
         """Oculta en 3D el aire del CT (si no, la caja se ve llena de aire)."""
@@ -3578,14 +4389,17 @@ class MainWindow(QMainWindow):
         from ..pengeom.edit import compile_checked
 
         path = r.geo_path
-        doc = new_geometry(r.description or "TAC importado con ARGUS", None, path=str(path))
+        doc = new_geometry(r.description or "CT imported with ARGUS", None, path=str(path))
         try:
             geo = compile_checked(doc, None, path.parent)
             add_ctbox(doc, geo, r.imp.ct_name, r.built.rotation, r.built.shift, None, r.imp.label, r.description)
             backup_file(path)
             write_latin1(path, write_geo_text(doc))
         except (ge.EditError, OSError) as exc:
-            QMessageBox.critical(self, "ARGUS", f"No se puede crear la geometría {path}:\n{exc}")
+            QMessageBox.critical(self, "ARGUS", f"Cannot create the geometry {path}:\n{exc}")
+            return
+        # 0.20.0: in a tab of its own (a .in open without geometry stays in its tab).
+        if not self.case_empty and not self.new_case_tab():
             return
         self.open_file(path, with_input=False, ask=False)
         if self.session is None or not _same_path(self.session.path, path):
@@ -3595,7 +4409,7 @@ class MainWindow(QMainWindow):
         self.frame_ct()
         if r.new_input:
             self.new_input()
-        self.statusBar().showMessage(f"Geometría nueva {path.name} con el TAC {r.imp.ct_name}."
+        self.statusBar().showMessage(f"New geometry {path.name} with the CT {r.imp.ct_name}."
                                      + split_summary(r.built.subdivision), 20000)
 
     _last_dialog = None  # el último diálogo mostrado: se libera al mostrar el siguiente o al abrir otro caso
@@ -3704,15 +4518,15 @@ class MainWindow(QMainWindow):
                 rad = float(min(min(-lo[i], hi[i]) for i in axes))
             else:
                 rad = float(math.sqrt(sum(max(lo[i] ** 2, hi[i] ** 2) for i in axes)))
-                where = "el eje del cilindro (x = y = 0)" if g.kind == "cylinder" else "el origen"
-                self.statusBar().showMessage(f"La geometría no rodea {where}: la rejilla la cubre entera.", 10000)
+                where = "the cylinder axis (x = y = 0)" if g.kind == "cylinder" else "the origin"
+                self.statusBar().showMessage(f"The geometry does not surround {where}: the grid covers it all.", 10000)
             if g.kind == "cylinder":
                 new = sc.DoseGrid(z=(r(lo[2], 2), r(hi[2], 2), g.z[2]), r=(r(rad), g.r[1]))
             else:
                 new = sc.DoseGrid(r=(r(rad), g.r[1]))
         else:
             return
-        ctrl.edit("Ajustar la rejilla de dosis", lambda d: sc.set_dose_grid(d, new))
+        ctrl.edit("Fit the dose grid", lambda d: sc.set_dose_grid(d, new))
 
     def _sync_parinp(self) -> bool:
         """Si han cambiado los PARINP del .in, recalcula la geometría con ellos. True si lo ha hecho."""
@@ -3766,14 +4580,14 @@ class MainWindow(QMainWindow):
                 rows, lines = conv.rows, conv.lines
             else:
                 rows, lines = [(0.9 * e, 1.0), (e, -1.0)], False
-        names = {1: "Electrones.", 2: "Fotones.", 3: "Positrones.", 4: "Protones.", 5: "Partículas alfa."}
+        names = {1: "Electrons.", 2: "Photons.", 3: "Positrons.", 4: "Protons.", 5: "Alphas."}
         dlg = SpectrumDialog(self, rows, lines, particle=names.get(src.kparp, ""), kparp=src.kparp,
                              settings=self.settings)
         if not self._exec_dialog(dlg):
             return
         new_rows, new_lines = dlg.rows(), dlg.is_lines()
         fn = sc.set_energy_lines if new_lines else sc.set_spectrum
-        ctrl.edit("Editar el espectro", lambda d: fn(d, new_rows))
+        ctrl.edit("Edit the spectrum", lambda d: fn(d, new_rows))
 
     def _body_point(self, kb: int):
         """Un punto dentro del cuerpo (para centrar el diálogo): del corte actual o de su caja."""
@@ -3797,7 +4611,7 @@ class MainWindow(QMainWindow):
         # Lo que no se puede eliminar se dice antes de preguntar (no después, con un error de GEOMIN).
         problem = ge.delete_problem(self.geo_ctrl.doc, geo, kb)
         if problem:
-            QMessageBox.information(self, "ARGUS", f"No se puede eliminar {name}:\n\n{problem}")
+            QMessageBox.information(self, "ARGUS", f"Cannot delete {name}:\n\n{problem}")
             return
         if kb == getattr(geo, "ct_body", None):
             self._delete_ct()
@@ -3806,37 +4620,37 @@ class MainWindow(QMainWindow):
         try:
             el = geo.body(kb).element if clone else ge.editable_body(geo, kb)
         except ge.EditError as exc:
-            QMessageBox.information(self, "ARGUS", f"No se puede eliminar: {exc}")
+            QMessageBox.information(self, "ARGUS", f"Cannot delete: {exc}")
             return
         users = ge.body_users(self.geo_ctrl.doc, el.label)
-        msg = f"¿Eliminar {name}?"
+        msg = f"Delete {name}?"
         if users:
-            msg += ("\n\nSu volumen pasará a ser de: " + ", ".join(u.label.strip() for u in users)
-                    + " (el cuerpo o módulo que lo contenía).")
+            msg += ("\n\nIts volume will belong to: " + ", ".join(u.label.strip() for u in users)
+                    + " (the body or module that contained it).")
         if self.input is not None and self._input_uses_geometry():
             refs = references_to(self.input.doc, geo, kb)
             if refs:
                 kws = sorted({ln.kw.strip() for ln in refs})
-                msg += (f"\n\nEl .in lo nombra en {len(refs)} línea{'s' if len(refs) > 1 else ''} "
-                        f"({', '.join(kws)}): se quitarán.")
+                msg += ("\n\n"
+                        f"The .in names it in {plural(len(refs), 'line')} ({', '.join(kws)}): they will be removed.")
                 if "SBODY" in kws:
-                    msg += " Ojo: es un cuerpo activo de la fuente (SBODY)."
+                    msg += " Note: it is an active source body (SBODY)."
                 if "EDBODY" in kws or "IDBODY" in kws:
-                    msg += (" Un detector que se quede sin cuerpos se quita entero (penhmain no admite "
-                            "detectores sin cuerpos).")
+                    msg += (" A detector left without bodies is removed entirely (penhmain does not accept detectors "
+                            "without bodies).")
         r = QMessageBox.question(self, "ARGUS", msg, QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                                  QMessageBox.StandardButton.No)
         if r != QMessageBox.StandardButton.Yes:
             return
         label = el.label
         if clone:
-            notes = self.edit_geometry(f"Eliminar el clon {label.strip()}",
+            notes = self.edit_geometry(f"Delete the clone {label.strip()}",
                                        lambda doc, g: pl.delete_clone(doc, g, g.find_body(label).index))
             if notes:
                 self._report(" ".join(notes))
             return
-        what = "el módulo" if geo.body(kb).is_module else "el cuerpo"
-        notes = self.edit_geometry(f"Eliminar {what} {label.strip()}",
+        what = "the module" if geo.body(kb).is_module else "the body"
+        notes = self.edit_geometry(f"Delete {what} {label.strip()}",
                                    lambda doc, g: ge.delete_body(doc, g, g.find_body(label).index))
         if notes:
             self._report(" ".join(notes))
@@ -3845,19 +4659,19 @@ class MainWindow(QMainWindow):
         """Quita la caja CT de la geometría (el .ct no se borra); así se puede importar otro TAC."""
         geo = self.session.geo
         kb = geo.ct_body
-        msg = (f"¿Eliminar {body_title(geo, kb)} (la caja de vóxeles del TAC)?\n\nEl fichero "
-               f"{geo.ct_file or '.ct'} no se borra y los materiales de los tejidos siguen en el .in.")
+        msg = (f"Delete {body_title(geo, kb)} (the voxel box of the CT)?\n\nThe file {geo.ct_file or '.ct'} is not "
+               "deleted and the materials of the tissues stay in the .in.")
         if self.input is not None and self._input_uses_geometry():
             refs = references_to(self.input.doc, geo, kb)
             if refs:
                 kws = sorted({ln.kw.strip() for ln in refs})
-                msg += (f"\n\nEl .in lo nombra en {len(refs)} línea{'s' if len(refs) > 1 else ''} "
-                        f"({', '.join(kws)}): se quitarán.")
+                msg += ("\n\n"
+                        f"The .in names it in {plural(len(refs), 'line')} ({', '.join(kws)}): they will be removed.")
         r = QMessageBox.question(self, "ARGUS", msg, QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                                  QMessageBox.StandardButton.No)
         if r != QMessageBox.StandardButton.Yes:
             return
-        notes = self.edit_geometry("Eliminar el TAC", lambda doc, g: ge.delete_ct(doc, g))
+        notes = self.edit_geometry("Delete the CT", lambda doc, g: ge.delete_ct(doc, g))
         if notes:
             self._report(" ".join(notes))
 
@@ -3867,7 +4681,7 @@ class MainWindow(QMainWindow):
         if self.geo_ctrl is None:
             return False
         both = self._pair_mismatch(True, False) and not self._pair_mismatch(True, True)
-        if both and not self._confirm_pair("¿Guardar también el .in?"):
+        if both and not self._confirm_pair("Save the .in too?"):
             return False
         if not both and not self._confirm_mismatch(True, False):
             return False
@@ -3883,8 +4697,8 @@ class MainWindow(QMainWindow):
             return False
         if self.geo_ctrl is None:
             return False
-        path, _ = QFileDialog.getSaveFileName(self, "Guardar la geometría", str(self.geo_ctrl.path),
-                                              "Geometrías PENGEOM (*.geo);;Todos los ficheros (*)")
+        path, _ = QFileDialog.getSaveFileName(self, "Save geometry", str(self.geo_ctrl.path),
+                                              "PENGEOM geometry files (*.geo);;All files (*)")
         if not path:
             return False
         if not Path(path).suffix:
@@ -3893,8 +4707,8 @@ class MainWindow(QMainWindow):
         gc = self.geo_ctrl
         if path.suffix.lower() == ".in" or looks_like_input(path) or (
                 self.input is not None and self.input.path is not None and _same_path(path, self.input.path)):
-            QMessageBox.warning(self, "ARGUS", f"No se ha guardado: «{path.name}» es un fichero de entrada de "
-                                "penhmain (.in). La geometría se guarda en un .geo.")
+            QMessageBox.warning(self, "ARGUS", f"Not saved: “{path.name}” is a penhmain input file (.in). The geometry "
+                                "is saved in a .geo.")
             return False
         if _same_path(path, gc.path):
             return self.save_geometry()  # el mismo fichero: guardar sin más (su carpeta de trabajo no cambia)
@@ -3904,24 +4718,24 @@ class MainWindow(QMainWindow):
                    and os.path.lexists(new_dir / n) and not same_content(old_dir / n, new_dir / n)]
         if clashes:
             one = len(clashes) == 1
-            QMessageBox.warning(self, "ARGUS", f"No se ha guardado: en {new_dir} ya hay otro "
-                                + " y otro ".join(f"«{n}»" for n in clashes)
-                                + (", distinto del que usa" if one else ", distintos de los que usa")
-                                + f" la geometría (en {old_dir}), y PENGEOM leería "
-                                + ("el de esa carpeta" if one else "los de esa carpeta")
-                                + ". Guárdela en otra carpeta, o cambie antes el nombre de "
-                                + ("ese fichero." if one else "esos ficheros."))
+            QMessageBox.warning(self, "ARGUS", f"Not saved: {new_dir} already contains another "
+                                + " and another ".join(f"“{n}”" for n in clashes)
+                                + (", different from the one used by" if one else ", different from the ones used by")
+                                + f" the geometry (in {old_dir}), and PENGEOM would read "
+                                + ("the one in that folder" if one else "the ones in that folder")
+                                + ". Save it in another folder, or first rename "
+                                + ("that file." if one else "those files."))
             return False
         name_why = in_name_problem(path.name, GEOMFN_MAX)
         follows = used and _same_path(self.input.folder or new_dir, new_dir) and name_why is None
         in_target = self.input.path if used and self.input.path is not None else old_path.with_suffix(".in")
         if used and not follows and self._pair_mismatch(False, True, in_target):
-            why = name_why or "la geometría nueva iría a otra carpeta"
-            QMessageBox.warning(self, "ARGUS", f"No se ha guardado: el .in «{self.input.name}» tiene cambios sin "
-                                "guardar que siguen a los de la geometría y seguiría usando "
-                                f"«{input_geomfn(self.input.doc)}» ({why}): guardado después, nombraría otros cuerpos. "
-                                f"Guarde antes los dos (Archivo → Guardar), o elija un nombre de {GEOMFN_MAX} "
-                                "caracteres o menos, sin tildes ni eñes, en la carpeta del .in.")
+            why = name_why or "the new geometry would go to another folder"
+            QMessageBox.warning(self, "ARGUS", f"Not saved: the .in “{self.input.name}” has unsaved changes that "
+                                "follow those of the geometry, and it would still use "
+                                f"“{input_geomfn(self.input.doc)}” ({why}); saved later, it would name other bodies. "
+                                f"Save both first (File → “Save”), or choose a name of {GEOMFN_MAX} characters or "
+                                "fewer, with no accented letters, in the folder of the .in.")
             return False
         if not self._save_files(geo=True, inp=False, geo_path=path):
             return False
@@ -3932,8 +4746,8 @@ class MainWindow(QMainWindow):
         if used:
             self._follow_geometry_file(path)
         elif name_why:
-            QMessageBox.warning(self, "ARGUS", f"Ese nombre no vale para citar la geometría en un .in (GEOMFN): "
-                                f"{name_why}. Use otro si esta geometría va a usarse en un .in.")
+            QMessageBox.warning(self, "ARGUS", "That name cannot be used to name the geometry in a .in (GEOMFN): "
+                                f"{name_why}. Use another one if this geometry is going to be used in a .in.")
         self._refresh_messages()
         self._update_title()
         self._update_actions()
@@ -3997,13 +4811,13 @@ class MainWindow(QMainWindow):
         finally:
             QApplication.restoreOverrideCursor()
         if errors:
-            QMessageBox.warning(self, "ARGUS", "No se han podido copiar a la carpeta nueva los ficheros que usa la "
-                                "geometría (PENGEOM no los encontrará allí): " + ", ".join(errors) + ".")
+            QMessageBox.warning(self, "ARGUS", "The files used by the geometry could not be copied to the new folder "
+                                "(PENGEOM will not find them there): " + ", ".join(errors) + ".")
         if clashes:
-            QMessageBox.warning(self, "ARGUS", "En la carpeta nueva ya hay otros ficheros con el nombre de los que usa "
-                                "la geometría (no se han tocado): " + ", ".join(clashes) + ".")
+            QMessageBox.warning(self, "ARGUS", "The new folder already has other files with the names of those used by "
+                                "the geometry (they have not been touched): " + ", ".join(clashes) + ".")
         if copied:
-            self.statusBar().showMessage("Copiados a la carpeta nueva los ficheros que usa la geometría: "
+            self.statusBar().showMessage("Files used by the geometry copied to the new folder: "
                                          + ", ".join(copied) + ".", 10000)
 
     def _follow_geometry_file(self, path: Path) -> None:
@@ -4013,18 +4827,18 @@ class MainWindow(QMainWindow):
         folder = ctrl.folder or path.parent
         old = input_geomfn(ctrl.doc)
         if not _same_path(folder, path.parent):
-            QMessageBox.warning(self, "ARGUS", f"La geometría se ha guardado en otra carpeta que la del .in "
-                                f"({folder}): penhmain no la encontrará. El .in sigue usando {old}.")
+            QMessageBox.warning(self, "ARGUS", "The geometry has been saved in a folder other than that of the .in "
+                                f"({folder}): penhmain will not find it. The .in still uses {old}.")
             return
         why = in_name_problem(path.name, GEOMFN_MAX)
         if why:
-            QMessageBox.warning(self, "ARGUS", f"La geometría se ha guardado como «{path.name}», pero el .in no la "
-                                f"puede citar (GEOMFN): {why}. El .in sigue usando «{old}». Para usarla en él, "
-                                f"guárdela con un nombre de {GEOMFN_MAX} caracteres o menos y sin tildes ni eñes.")
+            QMessageBox.warning(self, "ARGUS", f"The geometry has been saved as “{path.name}”, but the .in cannot name "
+                                f"it (GEOMFN): {why}. The .in still uses “{old}”. To use it in the .in, save it with a "
+                                f"name of {GEOMFN_MAX} characters or fewer, with no accented letters.")
             return
         if old != path.name:
             ctrl.edit(f"GEOMFN: {path.name}", lambda d: d.set("GEOMFN", text=path.name))
-            self.statusBar().showMessage(f"El .in usa ahora la geometría {path.name} (GEOMFN). Guarde el .in.", 10000)
+            self.statusBar().showMessage(f"The .in now uses the geometry {path.name} (GEOMFN). Save the .in.", 10000)
         if ctrl.path is not None:  # al abrir la geometría, se propone este .in
             self.settings.setValue(self._choice_key(path), ctrl.name)
 
@@ -4049,7 +4863,7 @@ class MainWindow(QMainWindow):
         kb = int(item.data(0, Qt.ItemDataRole.UserRole + 1) or 0) if item is not None else 0
         menu = QMenu(self)
         if kb:
-            menu.addAction(f"Seleccionar {body_title(self.session.geo, kb)}", lambda: self.select_body(kb))
+            menu.addAction(f"Select {body_title(self.session.geo, kb)}", lambda: self.select_body(kb))
         self._add_edit_actions(menu, kb, None)
         if not menu.isEmpty():
             self._exec_menu(menu, self.tree.viewport().mapToGlobal(pos))
@@ -4069,40 +4883,40 @@ class MainWindow(QMainWindow):
         if not menu.isEmpty():
             menu.addSeparator()
         if chain:
-            where = "aquí" if point is not None else "dentro"
+            where = "here" if point is not None else "inside"
             cont = chain[0]
-            a = menu.addAction(f"Añadir un cuerpo {where}…")
+            a = menu.addAction(f"Add a body {where}…")
             a.triggered.connect(lambda: self.add_body_dialog(cont, point))
-            a = menu.addAction(f"Añadir un módulo {where}…")
-            a.setToolTip("Un módulo agrupa: puede tener cuerpos dentro y se mueve con todo lo que tiene")
+            a = menu.addAction(f"Add a module {where}…")
+            a.setToolTip("A module groups: it can have bodies inside and moves with everything it contains")
             a.triggered.connect(lambda: self.add_body_dialog(cont, point, module=True))
-            a = menu.addAction(f"Añadir un detector {where}…")
-            a.setToolTip("Cuadrado, rectángulo, círculo, triángulo, pentágono o hexágono, y su detector de penhmain")
+            a = menu.addAction(f"Add a detector {where}…")
+            a.setToolTip("Square, rectangle, circle, triangle, pentagon or hexagon, and its penhmain detector")
             a.triggered.connect(lambda: self.add_detector_dialog(cont, point))
-            a = menu.addAction(f"Añadir una celda de detectores {where}…")
-            a.setToolTip("Una caja llena de detectores iguales en filas, columnas y capas")
+            a = menu.addAction(f"Add a detector cell {where}…")
+            a.setToolTip("A box filled with identical detectors in rows, columns and layers")
             a.triggered.connect(lambda: self.add_cell_dialog(cont, point))
         if not kb or kb > geo.nbodys or geo.body(kb).origin == "enclosure":
             return
         name = body_title(geo, kb)
-        face_txt = f" por su cara {FACE_NAMES[face]}" if face else ""
+        face_txt = f" at its {FACE_NAMES[face]} face" if face else ""
         parent = ge.logical_parent(geo, kb)
         if parent and ge.container_chain(geo, parent):
-            a = menu.addAction(f"Añadir un módulo pegado a {name}{face_txt}…")
+            a = menu.addAction(f"Add a module attached to {name}{face_txt}…")
             a.triggered.connect(lambda: self.add_body_dialog(parent, point, module=True, glue_target=kb,
                                                              glue_face=face))
         sel = self.view.selected
         if sel and sel != kb and self._can_glue(sel, kb):
-            a = menu.addAction(f"Pegar {body_title(geo, sel)} (el seleccionado) a {name}{face_txt}…")
+            a = menu.addAction(f"Attach {body_title(geo, sel)} (the selected one) to {name}{face_txt}…")
             a.triggered.connect(lambda: self.glue_module_dialog(sel, kb, face))
         if kb == getattr(geo, "ct_body", None):  # la caja del TAC: se puede envolver o quitar, no editar
             if geo.body(kb).document is geo.document:
                 menu.addSeparator()
-                a = menu.addAction(f"Envolver {name} en un módulo…")
-                a.setToolTip("Un módulo nuevo alrededor (el CT no se mueve)")
+                a = menu.addAction(f"Wrap {name} in a module…")
+                a.setToolTip("A new module around it (the CT does not move)")
                 a.triggered.connect(lambda: self.wrap_dialog(kb))
-                a = menu.addAction(f"Eliminar {name}…")
-                a.setToolTip("Quita la caja de vóxeles (el .ct no se borra); después se puede importar otro TAC")
+                a = menu.addAction(f"Delete {name}…")
+                a.setToolTip("Removes the voxel box (the .ct is not deleted); then another CT can be imported")
                 a.triggered.connect(lambda: self.delete_body(kb))
             return
         clone = self._is_clone(kb)
@@ -4110,86 +4924,97 @@ class MainWindow(QMainWindow):
             return
         b = geo.body(kb)
         menu.addSeparator()
-        a = menu.addAction(f"Duplicar {name}…")
-        a.setToolTip("Copias independientes o clones (CLONE), desplazadas o pegadas por una cara")
+        a = menu.addAction(f"Duplicate {name}…")
+        a.setToolTip("Independent copies or clones (CLONE), shifted or attached at a face")
         a.triggered.connect(lambda: self.duplicate_dialog(kb))
-        a = menu.addAction(f"Envolver {name} en un módulo…")
-        a.setToolTip("Un módulo nuevo alrededor (y de otros a su lado), para moverlos o girarlos juntos")
+        a = menu.addAction(f"Wrap {name} in a module…")
+        a.setToolTip("A new module around it (and others next to it), to move or rotate them together")
         a.triggered.connect(lambda: self.wrap_dialog(kb))
         if self._placeable(kb):
             self._add_rotate_menu(menu, kb, name)
             if glue_candidates(geo, kb):
-                a = menu.addAction(f"Pegar {name} a otro cuerpo o módulo…")
+                a = menu.addAction(f"Attach {name} to another body or module…")
                 a.triggered.connect(lambda: self.glue_module_dialog(kb))
         if clone:
             orig = geo.find_body(b.clone_element.module_label)
             if orig is not None:
-                a = menu.addAction(f"Seleccionar el original ({body_title(geo, orig.index)})")
+                a = menu.addAction(f"Select the original ({body_title(geo, orig.index)})")
                 a.triggered.connect(lambda: self.select_body(orig.index))
-            a = menu.addAction(f"Convertir {name} en copia independiente")
+            a = menu.addAction(f"Convert {name} into an independent copy")
             a.triggered.connect(lambda: self.materialize_clone(kb))
         elif not b.is_module:
-            a = menu.addAction(f"Convertir {name} en módulo")
-            a.setToolTip("Mismo volumen y material; lo que tiene dentro pasa a ser hijas. Un módulo se puede "
-                         "mover, girar y pegar a otros.")
+            a = menu.addAction(f"Convert {name} into a module")
+            a.setToolTip("Same volume and material; what it contains becomes daughters. A module can be moved, rotated "
+                         "and attached to others.")
             a.triggered.connect(lambda: self.convert_to_module(kb))
         if not clone:
-            a = menu.addAction(f"Añadir una superficie a {name}…")
-            a.setToolTip("Recortarlo con un plano o con otra superficie")
+            a = menu.addAction(f"Add a surface to {name}…")
+            a.setToolTip("Cut it with a plane or another surface")
             a.triggered.connect(lambda: self.add_surface_dialog(kb))
-        a = menu.addAction(f"Cambiar la etiqueta de {name}…")
+        a = menu.addAction(f"Change the label of {name}…")
         a.triggered.connect(lambda: self.rename_dialog(kb))
         el = b.element
         if clone or not b.is_module or not any(not r.is_surface for r in el.items):
-            a = menu.addAction(f"Eliminar {name}…")
+            a = menu.addAction(f"Delete {name}…")
             a.triggered.connect(lambda: self.delete_body(kb))
 
     def _add_rotate_menu(self, menu: QMenu, kb: int, name: str) -> None:
-        sub = menu.addMenu(f"Girar {name}")
+        sub = menu.addMenu(f"Rotate {name}")
         for axis in "xyz":
             vec = [1.0 if a == axis else 0.0 for a in "xyz"]
             for ang in (90.0, -90.0):
-                a = sub.addAction(f"{ang:+g}° alrededor de {axis} (por su centro)")
+                a = sub.addAction(f"{ang:+g}° about {axis} (around its center)")
                 a.triggered.connect(lambda _c=False, v=vec, g=ang: self.rotate_element(kb, v, g))
         sub.addSeparator()
-        a = sub.addAction("Otro ángulo… (panel Editar)")
+        a = sub.addAction("Other angle… (Edit panel)")
         a.triggered.connect(lambda: (self.select_body(kb), self.dock_edit.raise_()))
 
     # -- materiales ------------------------------------------------------------------------
-    def add_material_dialog(self) -> None:
-        """Declara un material más en el .in (línea MFNAME), sin tener que crear antes un cuerpo."""
+    def add_material_dialog(self, existing: bool = False) -> bool:
+        """Declara un material más en el .in (línea MFNAME), sin tener que crear antes un cuerpo. Con ``existing``, el
+        diálogo empieza en «Usar uno que ya tengo» (0.22.3). True si se ha añadido."""
+        from .existing_mat import apply_links, hadrons_of, remember_dir, start_dir
+
         s = self.session
         if self.input is None:
             if s is None or not s.ok:
-                return
+                return False
             r = QMessageBox.question(
-                self, "ARGUS", "Los materiales se declaran en el .in (una línea MFNAME por material) y esta "
-                "geometría no tiene ningún .in abierto.\n\n¿Crear un .in nuevo para ella?",
+                self, "ARGUS", "Materials are declared in the .in (one MFNAME line per material) and this geometry has "
+                "no .in open.\n\nCreate a new .in for it?",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes)
             if r != QMessageBox.StandardButton.Yes:
-                return
+                return False
             self.new_input()
             if self.input is None:
-                return
+                return False
         doc = self.input.doc
         mf = doc.find("MFNAME")
         n = len(mf) + 1
         if n > MAXMAT:
-            QMessageBox.information(self, "ARGUS", f"penhmain admite como máximo {MAXMAT} materiales y el .in ya "
-                                    f"declara {len(mf)}.")
-            return
+            QMessageBox.information(self, "ARGUS", f"penhmain accepts at most {MAXMAT} materials and the .in already "
+                                    f"declares {len(mf)}.")
+            return False
         geo = s.geo if s is not None and s.ok else None
         used_by = ""
         if geo is not None:
             kbs = [b.index for b in geo.bodies if b.material == n and b.origin != "enclosure"]
-            used_by = ", ".join(body_title(geo, kb) for kb in kbs[:6]) + (" y más" if len(kbs) > 6 else "")
+            used_by = ", ".join(body_title(geo, kb) for kb in kbs[:6]) + (" and more" if len(kbs) > 6 else "")
         folder = self.input.folder or (s.path.parent if s is not None else None)
         taken = {ln.text.strip() for ln in mf if ln.text}
         dlg = AddMaterialDialog(self, n, self.materials._mlist, folder, taken, used_by,
-                                self.material_colors.get(n) or material_color(n))
+                                self.material_colors.get(n) or material_color(n), hadrons=hadrons_of(self),
+                                start_dir=start_dir(self))
+        if existing:
+            dlg.rb_existing.setChecked(True)  # (y se abre enseguida el selector del fichero)
         if not self._exec_dialog(dlg):
-            return
-        fname, desc, color, comp = dlg.fname(), dlg.description(), dlg.color(), dlg.composition()
+            return False
+        choice = dlg.choice()
+        fname, desc, color, comp = choice.fname, choice.description, choice.color, choice.composition
+        if choice.link is not None:  # un .mat que ya se tiene: se copia a la carpeta del .in antes de nombrarlo
+            remember_dir(self, choice.link.source)
+            if not apply_links(self, [choice.link]):
+                return False
 
         def add(d):
             set_material(d, n, fname=fname, description=desc)
@@ -4197,19 +5022,38 @@ class MainWindow(QMainWindow):
                 set_recipe(d, n, comp)
 
         try:
-            self.input.edit(f"Añadir el material {n}", add)
+            self.input.edit(f"Add material {n}", add)
         except ValueError as exc:
-            QMessageBox.warning(self, "ARGUS", f"No se ha añadido el material: {exc}")
-            return
+            QMessageBox.warning(self, "ARGUS", f"The material has not been added: {exc}")
+            return False
         self._set_material_color(n, color)
         self.materials.reload_library()
         self.materials.refresh()
-        saved = f" Guardado también en sus materiales personalizados como «{dlg.saved_to_library}»." \
+        saved = f" Also saved in your custom materials as “{dlg.saved_to_library}”." \
             if dlg.saved_to_library else ""
-        self.statusBar().showMessage(f"Material {n} añadido ({fname}). Ya se puede usar en los cuerpos (panel "
-                                     "Editar o «Añadir un cuerpo»); guarde el .in para escribirlo"
-                                     + (" y genere el .mat con «Generar .mat y ENDF…»." if comp is not None else ".")
+        mine = " (your .mat file, in the folder of the .in)" if choice.link is not None else ""
+        self.statusBar().showMessage(f"Material {n} added ({fname}{mine}). It can now be used in the bodies (Edit "
+                                     "panel or “Add a body…”); save the .in to write it"
+                                     + (" and generate "
+                                        "the .mat with “Generate .mat and ENDF…”." if comp is not None else ".")
                                      + saved, 10000)
+        return True
+
+    def use_existing_mat(self, n: int = 0) -> bool:
+        """Panel Materiales → «Usar un .mat que ya tienes» (0.22.3): para el material ``n`` o, con 0, para uno nuevo
+        (el diálogo de «Añadir un material», en «Usar uno que ya tengo»); con −1, para los que faltan. True si ha
+        cambiado el .in."""
+        from .existing_mat import use_existing
+
+        if n == 0:
+            return self.add_material_dialog(existing=True)
+        return use_existing(self, [n] if n > 0 else None)
+
+    def use_existing_mats(self) -> bool:
+        """Los .mat que el usuario ya tiene para los materiales cuyo .mat falta (pestaña «.in», 0.22.3)."""
+        from .existing_mat import use_existing
+
+        return use_existing(self)
 
     def _set_material_color(self, n: int, color: str) -> None:
         if color != (self.material_colors.get(n) or material_color(n)):
@@ -4219,9 +5063,9 @@ class MainWindow(QMainWindow):
             self._on_colors_changed(colors)
 
     def _penhan_database(self):
-        from .settings import penhan_setup
+        from .settings import effective_penhan_setup
 
-        return penhan_setup(self.settings).database
+        return effective_penhan_setup(self.settings).database  # 0.23.0: that of PENHAN of ARGUS if none is chosen
 
     def edit_material_dialog(self, n: int) -> bool:
         """Panel Materiales → «Composición del material N…»: de la lista de PENELOPE o propia (fórmula o elementos,
@@ -4233,6 +5077,12 @@ class MainWindow(QMainWindow):
         choice = self.ask_material(n)
         if choice is None:
             return False
+        if choice.link is not None:  # 0.22.3: un .mat que ya se tiene, copiado a la carpeta del .in
+            from .existing_mat import apply_links, remember_dir
+
+            remember_dir(self, choice.link.source)
+            if not apply_links(self, [choice.link]):
+                return False
         old_color = self.material_colors.get(n) or material_color(n)
 
         def change(d):
@@ -4242,15 +5092,14 @@ class MainWindow(QMainWindow):
         try:
             changed = self.input.edit(f"Material {n}: {choice.description or choice.fname}", change)
         except ValueError as exc:
-            QMessageBox.warning(self, "ARGUS", f"No se ha cambiado el material {n}: {exc}")
+            QMessageBox.warning(self, "ARGUS", f"Material {n} has not been changed: {exc}")
             return False
         self._set_material_color(n, choice.color)
         self.materials.reload_library()
         self.materials.refresh()
         self._refresh_messages()
         if choice.saved_to_library:
-            self.statusBar().showMessage(f"Guardado también en sus materiales personalizados como "
-                                         f"«{choice.saved_to_library}».", 8000)
+            self.statusBar().showMessage(f"Also saved in your custom materials as “{choice.saved_to_library}”.", 8000)
         return bool(changed) or choice.color != old_color
 
     def ask_material(self, n: int, current=None, pending=()):
@@ -4266,14 +5115,15 @@ class MainWindow(QMainWindow):
         line = mf[n - 1]
         rec = material_recipe(doc, n)
         if current is None and rec is not None and rec.composition is None:
-            QMessageBox.warning(self, "ARGUS", f"La composición del material {n} en el .in no se entiende "
-                                f"({rec.error}). Se puede escribir de nuevo aquí: al guardar, sustituye a la de antes.")
+            QMessageBox.warning(self, "ARGUS", f"The composition of material {n} in the .in cannot be understood "
+                                f"({rec.error}). It can be written again here: when saved, it replaces the previous "
+                                "one.")
         s = self.session
         geo = s.geo if s is not None and s.ok else None
         used_by = ""
         if geo is not None:
             kbs = [b.index for b in geo.bodies if b.material == n and b.origin != "enclosure"]
-            used_by = ", ".join(body_title(geo, kb) for kb in kbs[:6]) + (" y más" if len(kbs) > 6 else "")
+            used_by = ", ".join(body_title(geo, kb) for kb in kbs[:6]) + (" and more" if len(kbs) > 6 else "")
         folder = self.input.folder or (s.path.parent if s is not None else None)
         taken = {ln.text.strip() for i, ln in enumerate(mf) if ln.text and i != n - 1} | set(pending)
         if current is not None:
@@ -4282,8 +5132,17 @@ class MainWindow(QMainWindow):
             fname, desc = line.text.strip(), material_description(line)
             recipe, color = (rec.composition if rec is not None else None), (self.material_colors.get(n) or
                                                                               material_color(n))
+        from .existing_mat import hadrons_of, start_dir
+
         dlg = AddMaterialDialog(self, n, self.materials._mlist, folder, taken, used_by, color, fname=fname,
-                                description=desc, recipe=recipe, edit=True)
+                                description=desc, recipe=recipe, edit=True, hadrons=hadrons_of(self),
+                                start_dir=start_dir(self))
+        if current is not None and current.link is not None:
+            dlg.rb_existing.blockSignals(True)
+            dlg.rb_existing.setChecked(True)
+            dlg.rb_existing.blockSignals(False)
+            dlg.set_existing(str(current.link.source))
+            dlg._on_source(user=False)
         if not self._exec_dialog(dlg):
             return None
         return dlg.choice()
@@ -4312,22 +5171,29 @@ class MainWindow(QMainWindow):
         rows = unidentified(materials_table(self.input.doc, geo, folder, self._penhan_database()),
                             self.materials._mlist)
         if not rows:
-            QMessageBox.information(self, "ARGUS", "ARGUS sabe de qué están hechos todos los materiales cuyo .mat "
-                                    "falta: no hay nada que asignar.")
+            QMessageBox.information(self, "ARGUS", "ARGUS knows what all the materials with a missing .mat are made "
+                                    "of: there is nothing to assign.")
             return False
 
         def bodies(r) -> str:
             if geo is None or not r.bodies:
-                return "ningún cuerpo lo usa" if geo is not None else ""
+                return "no body uses it" if geo is not None else ""
             names = [body_title(geo, kb) for kb in r.bodies[:3]]
-            return "en " + ", ".join(names) + (f" y {len(r.bodies) - 3} más" if len(r.bodies) > 3 else "")
+            return "in " + ", ".join(names) + (f" and {len(r.bodies) - 3} more" if len(r.bodies) > 3 else "")
+
+        from .existing_mat import apply_links, choose_for
 
         dlg = AssignMaterialsDialog(self, rows, self.materials._mlist, self.materials.library,
-                                    bodies=bodies, compose=self.ask_material)
+                                    bodies=bodies, compose=self.ask_material,
+                                    existing=lambda n, pending: choose_for(self, n, pending))
         accepted = self._exec_dialog(dlg)
         self.materials.reload_library()  # «Guardarlo también en mis materiales personalizados» (aunque se cancele)
         chosen = dlg.assignments() if accepted else []
         if not chosen:
+            self.materials.refresh()
+            return False
+        # 0.22.3: los .mat que ya se tienen se copian antes (fuera de la edición, que se puede rehacer).
+        if not apply_links(self, [a.link for a in chosen if a.link is not None]):
             self.materials.refresh()
             return False
         failed: list[str] = []
@@ -4344,9 +5210,9 @@ class MainWindow(QMainWindow):
                     failed.append(f"material {a.number}: {exc}")
 
         try:
-            self.input.edit(f"Asignar {plural(len(chosen), 'material', 'materiales')}", apply)
+            self.input.edit(f"Assign {plural(len(chosen), 'material')}", apply)
         except ValueError as exc:
-            QMessageBox.warning(self, "ARGUS", f"No se han asignado los materiales: {exc}")
+            QMessageBox.warning(self, "ARGUS", f"The materials have not been assigned: {exc}")
             return False
         done = [a for a in chosen if not any(f.startswith(f"material {a.number}:") for f in failed)]
         for a in done:
@@ -4355,13 +5221,16 @@ class MainWindow(QMainWindow):
         self.materials.refresh()
         self._refresh_messages()
         if failed:
-            QMessageBox.warning(self, "ARGUS", "No se ha podido asignar:\n" + "\n".join(failed))
+            QMessageBox.warning(self, "ARGUS", "Could not assign:\n" + "\n".join(failed))
         if done:
             one = len(done) == 1
-            self.statusBar().showMessage(f"{'Asignado' if one else 'Asignados'} "
-                                         f"{plural(len(done), 'material', 'materiales')}: ya se "
-                                         f"{'puede' if one else 'pueden'} generar {'su' if one else 'sus'} .mat con "
-                                         "«Generar .mat y ENDF…» (o al ejecutar).", 10000)
+            if all(a.link is not None for a in done):
+                self.statusBar().showMessage(f"Assigned {plural(len(done), 'material')}, with your .mat "
+                                             f"{'file' if one else 'files'} (in the folder of the .in).", 10000)
+            else:
+                self.statusBar().showMessage(f"Assigned {plural(len(done), 'material')}: {'its' if one else 'their'} "
+                                             f".mat {'file' if one else 'files'} can now be generated with “Generate "
+                                             ".mat and ENDF…” (or when running).", 10000)
         return bool(done)
 
     def remove_material(self, n: int) -> None:
@@ -4369,14 +5238,14 @@ class MainWindow(QMainWindow):
             return
         s = self.session
         if s is not None and s.ok and n in s.geo.used_materials():
-            who = ("vóxeles del CT" if n not in s.geo.materials() else "cuerpos de la geometría")
-            QMessageBox.information(self, "ARGUS", f"El material {n} lo usan {who}: no se puede quitar.")
+            who = ("CT voxels" if n not in s.geo.materials() else "bodies of the geometry")
+            QMessageBox.information(self, "ARGUS", f"Material {n} is used by {who}: it cannot be removed.")
             return
         if n != len(self.input.doc.find("MFNAME")):
-            QMessageBox.information(self, "ARGUS", "Solo se puede quitar el último material: los demás cambiarían "
-                                    "de número (penhmain los numera por el orden de las líneas MFNAME).")
+            QMessageBox.information(self, "ARGUS", "Only the last material can be removed: the others would change "
+                                    "number (penhmain numbers them by the order of the MFNAME lines).")
             return
-        self.input.edit(f"Quitar el material {n}", remove_last_material)
+        self.input.edit(f"Remove material {n}", remove_last_material)
 
     # -- icono ------------------------------------------------------------------------------------
     def set_app_icon(self, style: str) -> None:
@@ -4393,33 +5262,55 @@ class MainWindow(QMainWindow):
         return self.findChildren(QDockWidget)
 
     def _on_central_tab(self, index: int) -> None:
-        """Entrar en «Geometrías complejas» oculta los paneles (y se recuerdan) y trae las vistas a su columna;
-        al volver, todo queda como estaba."""
-        if index == 1 and not self.complex.active:
-            self._abort_drags()
-            self._dock_state = self.saveState()
-            for d in self._docks():
-                d.hide()
-            self.complex.view_layout.addWidget(self.splitter)
-            self.splitter.setOrientation(Qt.Orientation.Vertical)
-            self.complex.activate()
-        elif index == 0 and self.complex.active:
+        """Entering «Complex geometries» or «.in» hides the panels (they are remembered) and takes the views to its
+        column; going back to «Geometry», everything is as it was."""
+        prev = self._central_index
+        if index == prev:
+            return
+        if prev == 1 and self.complex.active:
             if self.complex.manual:
                 self.complex.end_manual(ask_to_continue=True)
                 if self.complex.manual:  # «Seguir editando»: se queda en la pestaña
                     with QSignalBlocker(self.central):
                         self.central.setCurrentIndex(1)
-                    self.act_complex.setChecked(True)
+                    self._sync_tab_actions(1)
                     return
             self.complex.deactivate()
+        elif prev == 2 and self.in_tab.active:
+            self.in_tab.deactivate()  # (what was written in its text is applied)
+        if self.splitter.parentWidget() is not self.view_tab:
             self.view_tab.layout().addWidget(self.splitter)
             self.splitter.setOrientation(Qt.Orientation.Horizontal)
-            if self._dock_state is not None:
-                self.restoreState(self._dock_state)
+        if prev == 0:
+            self._abort_drags()
+            self._dock_state = self.saveState()
+            for d in self._docks():
+                d.hide()
+        elif index == 0 and self._dock_state is not None:
+            self.restoreState(self._dock_state)
+        self._central_index = index
+        if index == 1:
+            self.complex.view_layout.addWidget(self.splitter)
+            self.splitter.setOrientation(Qt.Orientation.Vertical)
+            self.complex.activate()
+        elif index == 2:
+            self.in_tab.activate()
         if self.view_mode == "split":
             self.splitter.setSizes([10000, 10000])
-        self.act_complex.setChecked(index == 1)
+        self._sync_tab_actions(index)
         QTimer.singleShot(0, self._refit_after_mode)
+
+    def _open_in_tab_line(self, line: int) -> None:
+        """A double click in the «.in text» panel: that line in the .in tab."""
+        if self.input is None:
+            return
+        self.central.setCurrentIndex(2)
+        if self.in_tab.active:
+            self.in_tab.goto_line(line)
+
+    def _sync_tab_actions(self, index: int) -> None:
+        self.act_complex.setChecked(index == 1)
+        self.act_in_tab.setChecked(index == 2)
 
     def show_preview(self, session) -> None:
         """Las vistas enseñan una geometría sin aplicar (vista previa de «Geometrías complejas») o, con None, otra vez
@@ -4461,7 +5352,7 @@ class MainWindow(QMainWindow):
                     # Se arregla una geometría que PENGEOM no aceptaba: el .in sigue nombrando los cuerpos como en la
                     # última que aceptaba (revisión de 0.16.2: no se seguía y quedaban nombrando otros cuerpos).
                     old = self.geo_ctrl.last_good_geometry()
-                    since = " (desde la última geometría que PENGEOM aceptaba)"
+                    since = " (since the last geometry PENGEOM accepted)"
                 if old is not None and old.ok:
                     # Escrito a mano no se sabe si un cuerpo que ya no está se ha borrado o ha cambiado de etiqueta:
                     # el .in sigue a los demás y las líneas que nombran alguno de esos se quedan como están (antes no
@@ -4474,9 +5365,9 @@ class MainWindow(QMainWindow):
                     if gone:
                         names = ", ".join(body_title(old, kb) for kb in gone[:4]) + (" …" if len(gone) > 4 else "")
                         self.last_follow_notes.append(
-                            f"no se han cambiado las líneas que nombran {names}, que ya no "
-                            f"{'está' if len(gone) == 1 else 'están'} (o {'tiene' if len(gone) == 1 else 'tienen'} "
-                            "otra etiqueta): revíselas")
+                            f"the lines that name {names} have not been changed, since "
+                            f"{'it is' if len(gone) == 1 else 'they are'} no longer there (or "
+                            f"{'has' if len(gone) == 1 else 'have'} another label): check them")
         finally:
             self._group = 0
         self._update_actions()
@@ -4530,7 +5421,7 @@ class MainWindow(QMainWindow):
         self._sync_slice_plane_3d()
 
     def _on_render_time_2d(self, t: float) -> None:
-        self._render_2d = f"corte: {1000 * t:.0f} ms"
+        self._render_2d = f"slice: {1000 * t:.0f} ms"
         self._show_render_info()
 
     def _on_render_info_3d(self, text: str) -> None:
@@ -4546,7 +5437,7 @@ class MainWindow(QMainWindow):
         """Menú contextual de la vista 3D: fuente, visibilidad, corte 2D y cámara."""
         if self.complex.manual:  # escribiendo a mano: solo la cámara (lo que se ve es el texto sin aplicar)
             menu = QMenu(self)
-            menu.addAction("Encuadrar", self.view3d.fit)
+            menu.addAction("Fit view", self.view3d.fit)
             self._exec_menu(menu, global_pos)
             return
         if self._preview_session is not None:  # lo que se veía era una vista previa: se quita y se mira otra vez
@@ -4557,9 +5448,9 @@ class MainWindow(QMainWindow):
         v3 = self.view3d
         geo = self.session.geo if self.session is not None and self.session.ok else None
         if info is None or geo is None:
-            menu.addAction("Encuadrar", v3.fit)
+            menu.addAction("Fit view", v3.fit)
             if v3.hidden_bodies or v3.material_visibility:
-                menu.addAction("Mostrar todos los cuerpos", v3.show_all)
+                menu.addAction("Show all bodies", v3.show_all)
             self._exec_menu(menu, global_pos)
             return
         kb = int(info["body"])
@@ -4576,44 +5467,44 @@ class MainWindow(QMainWindow):
         src = ctrl.doc.model.source if ctrl is not None else None
         if ctrl is not None and self._source_read() and not src.from_psf:
             if not src.radioactive:
-                a = menu.addAction(f"Apuntar el haz hacia aquí {where}")
+                a = menu.addAction(f"Aim the beam here {where}")
                 a.setEnabled(any(abs(x - y) > 1e-12 for x, y in zip(p, src.position)))
-                a.triggered.connect(lambda: ctrl.edit("Apuntar el haz", lambda d: se.aim_at(d, p)))
-            a = menu.addAction(f"Colocar la fuente aquí, en la superficie {where}")
-            a.triggered.connect(lambda: ctrl.edit("Colocar la fuente", lambda d: se.set_position(d, p)))
+                a.triggered.connect(lambda: ctrl.edit("Aim the beam", lambda d: se.aim_at(d, p)))
+            a = menu.addAction(f"Place the source here, on the surface {where}")
+            a.triggered.connect(lambda: ctrl.edit("Place the source", lambda d: se.set_position(d, p)))
             seg = v3.tracer.segment_through(info["origin"], info["direction"], kb, float(info["t"]))
             if seg is not None and np.isfinite(seg[1]):
                 mid = np.asarray(info["origin"]) + 0.5 * (seg[0] + seg[1]) * np.asarray(info["direction"])
                 m = [se.clean(float(x), 6) for x in mid]
-                a = menu.addAction(f"Colocar la fuente dentro de {name}, a mitad de su espesor aquí "
+                a = menu.addAction(f"Place the source inside {name}, halfway through its thickness here "
                                    f"({m[0]:g}, {m[1]:g}, {m[2]:g})")
-                a.triggered.connect(lambda: ctrl.edit("Colocar la fuente", lambda d: se.set_position(d, m)))
+                a.triggered.connect(lambda: ctrl.edit("Place the source", lambda d: se.set_position(d, m)))
             if geo.body(kb).origin != "enclosure":
                 self._add_source_body_actions(menu, kb)
             menu.addSeparator()
         elif ctrl is None:
-            a = menu.addAction("Crear un .in con la fuente aquí")
+            a = menu.addAction("Create a .in with the source here")
             a.triggered.connect(lambda: self._new_input_at(p))
             menu.addSeparator()
         k = self.view.plane.depth_axis
         if k is not None:
-            a = menu.addAction(f"Llevar el corte 2D a {'xyz'[k]} = {p[k]:g} cm")
+            a = menu.addAction(f"Move the 2D slice to {'xyz'[k]} = {p[k]:g} cm")
             a.triggered.connect(lambda: self._slice_through(p))
-        menu.addAction("Centrar la vista 3D aquí", lambda: v3.look_at(info["point"]))
+        menu.addAction("Center the 3D view here", lambda: v3.look_at(info["point"]))
         menu.addSeparator()
-        menu.addAction(f"Ocultar {name} en 3D", lambda: v3.set_body_hidden(kb, True))
+        menu.addAction(f"Hide {name} in 3D", lambda: v3.set_body_hidden(kb, True))
         if mat > 0:
-            sub = menu.addMenu(f"Material {mat} en 3D")
+            sub = menu.addMenu(f"Material {mat} in 3D")
             state = v3.material_visibility.get(mat, OPAQUE)
-            for value, text in ((OPAQUE, "Opaco"), (TRANSLUCENT, "Translúcido"), (HIDDEN, "Oculto")):
+            for value, text in ((OPAQUE, "Opaque"), (TRANSLUCENT, "Translucent"), (HIDDEN, "Hidden")):
                 a = sub.addAction(text)
                 a.setCheckable(True)
                 a.setChecked(state == value)
                 a.triggered.connect(lambda checked=False, val=value: self._set_material_3d(mat, val))
         if v3.hidden_bodies or v3.material_visibility:
-            menu.addAction("Mostrar todos los cuerpos", v3.show_all)
+            menu.addAction("Show all bodies", v3.show_all)
         menu.addSeparator()
-        a = menu.addAction(f"Seleccionar {name}")
+        a = menu.addAction(f"Select {name}")
         a.triggered.connect(lambda: self.select_body(kb))
         self._add_detector_actions(menu, kb)
         # Para añadir un cuerpo se toma el punto medio del tramo del rayo dentro del cuerpo pulsado.
@@ -4727,7 +5618,7 @@ class MainWindow(QMainWindow):
             kb = None  # geometría con errores (p. ej. por un PARINP): nada seleccionado ni en los paneles
         elif kb is not None and not 1 <= kb <= self.session.geo.nbodys:
             # p. ej. una línea del .in escrita para otra versión de la geometría (DSMAX 9 con 3 cuerpos)
-            self.statusBar().showMessage(f"La geometría no tiene el cuerpo n.º {kb}.", 8000)
+            self.statusBar().showMessage(f"The geometry has no body number {kb}.", 8000)
             kb = None
         self.view.set_selected(kb)
         self.view3d.set_selected(kb)
@@ -4789,14 +5680,14 @@ class MainWindow(QMainWindow):
         kb, mat = info["body"], info["mat"]
         geo = (self._preview_session or self.session).geo  # lo que se ve (también una vista previa)
         if kb > geo.nbodys:
-            self.body_label.setText("Fuera de la envolvente")
+            self.body_label.setText("Outside the enclosure")
         else:
             txt = body_title(geo, kb)
             if getattr(geo, "ct", None) is not None and kb == geo.ct_body:
                 self.body_label.setText(f"{txt}   ·   {self._voxel_text(geo, p, info.get('direction'))}")
                 return
             if not mat:
-                what = "0 (vacío)"
+                what = "0 (void)"
             else:
                 what = f"{mat}" + (f" ({self.material_names[mat]})" if mat in self.material_names else "")
             self.body_label.setText(f"{txt}   ·   material {what}")
@@ -4812,8 +5703,8 @@ class MainWindow(QMainWindow):
             return ""
         if not np.isfinite(v):
             return ""
-        rel = f" ± {100 * e / abs(v):.2g} %" if v and np.isfinite(e) and e > 0 else ""
-        return f"   ·   {ov.quantity or 'valor'} {v * ov.unit_factor:.4g} {ov.unit}{rel}"
+        rel = f" ± {100 * e / abs(v):.2g}%" if v and np.isfinite(e) and e > 0 else ""
+        return f"   ·   {ov.quantity or 'value'} {v * ov.unit_factor:.4g} {ov.unit}{rel}"
 
     def _voxel_text(self, geo, point, direction=None) -> str:
         """«vóxel (12, 40, 7) · material 3 (Pulmón) · 0,26 g/cm³» del punto del CT.
@@ -4824,25 +5715,29 @@ class MainWindow(QMainWindow):
 
         v = voxel_at(geo, point, direction, nudge=1e-6 if direction is not None else 0.0)
         if v is None:
-            return "fuera de la caja del CT"
+            return "outside the CT box"
         i, j, k, m, rho = v
         name = f" ({self.material_names[m]})" if m in self.material_names else ""
-        what = "0 (vacío)" if m == 0 else f"{m}{name}"
-        dens = f"{rho:.4g}".replace(".", ",")
-        return f"vóxel ({i + 1}, {j + 1}, {k + 1})   ·   material {what}   ·   {dens} g/cm³"
+        what = "0 (void)" if m == 0 else f"{m}{name}"
+        dens = f"{rho:.4g}"
+        return f"voxel ({i + 1}, {j + 1}, {k + 1})   ·   material {what}   ·   {dens} g/cm³"
 
     def about(self) -> None:
-        QMessageBox.about(self, "Acerca de ARGUS",
+        QMessageBox.about(self, "About ARGUS",
                           f"<h3>ARGUS {__version__}</h3>"
                           "<p>Advanced Radiation Geometry &amp; User-interface System.</p>"
-                          "<p>Visor y constructor de geometrías PENGEOM y ficheros de entrada de penhmain "
-                          "(PENELOPE). La lectura y la localización reproducen PENGEOM 2024 y el lector de "
-                          "penhmain 2025, y se verifican contra ellos.</p>")
+                          "<p>Viewer and builder of PENGEOM geometries and penhmain input files (PENELOPE). Reading "
+                          "and location reproduce PENGEOM 2024 and the penhmain 2025 reader, and are verified against "
+                          "them.</p>")
 
     def closeEvent(self, e) -> None:
-        if not self.maybe_save():
+        if not self.maybe_save_all():
             e.ignore()
             return
+        if not self._confirm_runs_on_close():
+            e.ignore()
+            return
+        self.save_session()
         self.settings.setValue("window/geometry", self.saveGeometry())
         self.settings.setValue("view/mode", self.view_mode)
         rw = getattr(self, "_results_window", None)
@@ -4875,9 +5770,9 @@ class MainWindow(QMainWindow):
             if getattr(ctrl, "_noticed", None) == seen or not ctrl.changed_on_disk():
                 continue
             ctrl._noticed = seen
-            self.statusBar().showMessage(f"«{ctrl.name}» ha cambiado en el disco (lo ha modificado otro programa). "
-                                         "Recargar (F5) abre esa versión; al guardar, ARGUS preguntará antes de "
-                                         "sobrescribirla.", 15000)
+            self.statusBar().showMessage(f"“{ctrl.name}” has changed on disk (another program has modified it). "
+                                         "Reload (F5) opens that version; when saving, ARGUS will ask before "
+                                         "overwriting it.", 15000)
 
     _shown = False  # la ventana ya se ha mostrado una vez
 

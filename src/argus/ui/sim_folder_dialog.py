@@ -68,7 +68,7 @@ class _Copier(QObject):
 class SimFolderDialog(QDialog):
     def __init__(self, parent, in_path: Path, doc, settings, geo=None):
         super().__init__(parent)
-        self.setWindowTitle("Preparar la carpeta de simulación")
+        self.setWindowTitle("Prepare simulation folder")
         self.in_path = Path(in_path)
         self.doc = doc
         self.geo = geo  # para los tejidos de un TAC (su ficha): «Generar los .mat que faltan»
@@ -79,10 +79,10 @@ class SimFolderDialog(QDialog):
         self.copied: list[Path] | None = None
         lay = QVBoxLayout(self)
         name = html.escape(self.in_path.name)
-        intro = QLabel(f"Se copia a una carpeta todo lo que necesita penhmain para <b>{name}</b>: el propio .in, la "
-                       "geometría con sus INCLUDE y su .ct, los .mat, los ficheros ENDF que listan (con protones o "
-                       "alfas), los de una fuente radiactiva o de espacio de fases y el ejecutable. Nunca se "
-                       "sobrescribe ni se borra nada.")
+        intro = QLabel(f"Everything penhmain needs for <b>{name}</b> is copied to a folder: the .in itself, the "
+                       "geometry file with its INCLUDE files and its .ct, the .mat files, the ENDF files they list "
+                       "(with protons or alphas), the files of a radioactive source or of input phase-space files, "
+                       "and the executable. Nothing is ever overwritten or deleted.")
         intro.setWordWrap(True)
         intro.setTextFormat(Qt.TextFormat.RichText)
         lay.addWidget(intro)
@@ -92,18 +92,18 @@ class SimFolderDialog(QDialog):
         lay.addWidget(self.hint)
         form = QFormLayout()
         lay.addLayout(form)
-        self.dest = self._path_row(form, "Carpeta de destino:", str(sf.default_destination(self.in_path)), "dir",
-                                   "Carpeta de destino")
+        self.dest = self._path_row(form, "Destination folder:", str(sf.default_destination(self.in_path)), "dir",
+                                   "Destination folder")
         saved_db = str(settings.value("sim/database", "") or "")
         db = saved_db if saved_db and Path(saved_db).is_dir() else str(sf.find_database(self.in_path.parent) or "")
-        self.database = self._path_row(form, "Base de datos de penhan:", db, "dir",
-                                       "Carpeta database de penhan (ENDF_data, nucleide-files, pdfiles)")
-        self.extra = self._path_row(form, "Más .mat en (opcional):", settings.value("sim/mat_dir", ""), "dir",
-                                    "Carpeta donde buscar los .mat que no estén junto al .in")
-        self.exe = self._path_row(form, "Ejecutable de penhmain:", settings.value("sim/penhmain", ""), "file",
-                                  "Ejecutable de penhmain (penhmain.x o penhmain.exe)")
+        self.database = self._path_row(form, "penhan database:", db, "dir",
+                                       "penhan database folder (ENDF_data, nucleide-files, pdfiles)")
+        self.extra = self._path_row(form, "More .mat files in (optional):", settings.value("sim/mat_dir", ""), "dir",
+                                    "Folder to search for the .mat files that are not next to the .in")
+        self.exe = self._path_row(form, "penhmain executable:", settings.value("sim/penhmain", ""), "file",
+                                  "penhmain executable (penhmain.x or penhmain.exe)")
         self.table = QTableWidget(0, 4)
-        self.table.setHorizontalHeaderLabels(["Fichero", "Qué es", "Estado", "Desde"])
+        self.table.setHorizontalHeaderLabels(["File", "What it is", "Status", "From"])
         self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
         self.table.verticalHeader().setVisible(False)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -116,15 +116,15 @@ class SimFolderDialog(QDialog):
         self.progress.setVisible(False)
         lay.addWidget(self.progress)
         self.buttons = QDialogButtonBox()
-        self.gen = self.buttons.addButton("Generar los .mat que faltan…", QDialogButtonBox.ButtonRole.ActionRole)
-        self.gen.setToolTip("Genera con su penhmat los .mat que faltan junto al .in (tejidos de un TAC y materiales de "
-                            "la lista de PENELOPE); después se copian aquí con sus ENDF")
+        self.gen = self.buttons.addButton("Generate the missing .mat files…", QDialogButtonBox.ButtonRole.ActionRole)
+        self.gen.setToolTip("Generates the missing .mat files next to the .in with your penhmat (CT tissues and "
+                            "materials of the PENELOPE material list); then they are copied here with their ENDF files")
         self.gen.setVisible(False)
         self.gen.clicked.connect(self.generate_materials)
-        self.go = self.buttons.addButton("Preparar", QDialogButtonBox.ButtonRole.AcceptRole)
-        self.open_btn = self.buttons.addButton("Abrir la carpeta", QDialogButtonBox.ButtonRole.ActionRole)
+        self.go = self.buttons.addButton("Prepare", QDialogButtonBox.ButtonRole.AcceptRole)
+        self.open_btn = self.buttons.addButton("Open the folder", QDialogButtonBox.ButtonRole.ActionRole)
         self.open_btn.setVisible(False)
-        self.close_btn = self.buttons.addButton("Cancelar", QDialogButtonBox.ButtonRole.RejectRole)
+        self.close_btn = self.buttons.addButton("Cancel", QDialogButtonBox.ButtonRole.RejectRole)
         self.go.clicked.connect(self.prepare)
         self.open_btn.clicked.connect(self.open_folder)
         self.close_btn.clicked.connect(self.reject)
@@ -140,7 +140,7 @@ class SimFolderDialog(QDialog):
         row = QHBoxLayout()
         edit = QLineEdit(str(value or ""))
         edit.textChanged.connect(lambda _t: self._timer.start())
-        b = QPushButton("Examinar…")
+        b = QPushButton("Browse…")
 
         def browse():
             start = str(self._path(edit) or self.in_path.parent)
@@ -176,7 +176,7 @@ class SimFolderDialog(QDialog):
         if dest is None:
             self.plan = None
             self.table.setRowCount(0)
-            self.status.setText("Elija la carpeta de destino.")
+            self.status.setText("Choose the destination folder.")
             self.go.setEnabled(False)
             return
         extra = self._path(self.extra)
@@ -189,7 +189,7 @@ class SimFolderDialog(QDialog):
         except OSError as exc:
             self.plan = None
             self.table.setRowCount(0)
-            self.status.setText(f"No se puede preparar la lista de ficheros: {exc}")
+            self.status.setText(f"Cannot prepare the list of files: {exc}")
             self.go.setEnabled(False)
             return
         self._fill()
@@ -214,7 +214,7 @@ class SimFolderDialog(QDialog):
         exe = self._path(self.exe)
         info = exe_info(exe) if exe is not None and exe.is_file() else None
         dest = self._path(self.dest)
-        self.hint.setText("Después, en la carpeta de simulación, se lanza penhmain con el .in como entrada, "
+        self.hint.setText("Then, in the simulation folder, run penhmain with the .in as input, "
                           + run_hint(info, self.in_path.name, dest) + ".")
 
     def _fill(self) -> None:
@@ -225,7 +225,7 @@ class SimFolderDialog(QDialog):
         t = self.table
         t.setRowCount(len(plan.items))
         for i, it in enumerate(plan.items):
-            state = it.status_text + ("" if it.required or it.status != "missing" else " (opcional)")
+            state = it.status_text + ("" if it.required or it.status != "missing" else " (optional)")
             if it.note:
                 state += f" — {it.note}"
             vals = [it.name, it.kind_text, state, str(it.source.parent) if it.source is not None else ""]
@@ -235,27 +235,27 @@ class SimFolderDialog(QDialog):
                     item.setForeground(QColor(COLORS.get(it.status, "#888")))
                 t.setItem(i, j, item)
         t.resizeColumnsToContents()
-        msg = [f"{plural(len(plan.to_copy), 'fichero')} para copiar ({human_size(plan.copy_bytes)})."]
+        msg = [f"{plural(len(plan.to_copy), 'file')} to copy ({human_size(plan.copy_bytes)})."]
         if plan.missing:
-            msg.append(f"{'Falta' if len(plan.missing) == 1 else 'Faltan'} {len(plan.missing)}: "
+            msg.append(f"{len(plan.missing)} missing: "
                        + ", ".join(i.name for i in plan.missing[:6])
                        + (" …" if len(plan.missing) > 6 else "")
-                       + f". Se puede preparar igualmente y {'añadirlo' if len(plan.missing) == 1 else 'añadirlos'} "
-                       "después" + (" (los .mat, con «Generar los .mat que faltan…»)." if missing_mats else "."))
+                       + f". You can prepare the folder anyway and add {'it' if len(plan.missing) == 1 else 'them'} "
+                       "later" + (" (the .mat files: “Generate the missing .mat files…”)." if missing_mats else "."))
         if plan.outside:
             one = len(plan.outside) == 1
-            msg.append(f"{plural(len(plan.outside), 'fichero')} con una ruta que sube de carpeta: no se "
-                       f"{'copia' if one else 'copian'} y penhmain no {'lo' if one else 'los'} encontraría desde la "
-                       "carpeta nueva (" + ", ".join(i.name for i in plan.outside[:3])
-                       + f"). {'Póngale' if one else 'Póngales'} en el .in un nombre sin carpeta.")
+            msg.append(f"{plural(len(plan.outside), 'file')} with a path that goes up a folder: "
+                       f"{'it is' if one else 'they are'} not copied, and penhmain would not find "
+                       f"{'it' if one else 'them'} from the new folder (" + ", ".join(i.name for i in plan.outside[:3])
+                       + f"). Give {'it' if one else 'them'} a name without a folder in the .in.")
         for it in plan.blank:  # penhmain buscaría el nombre con el blanco delante: no se copia, hay que corregir el .in
             msg.append(it.lead_problem[:1].upper() + it.lead_problem[1:] + ".")
         if plan.conflicts:
             one = len(plan.conflicts) == 1
-            msg.append(f"{plural(len(plan.conflicts), 'fichero')} no se {'copiará' if one else 'copiarán'}: en la "
-                       "carpeta ya hay otro fichero con ese nombre.")
+            msg.append(f"{plural(len(plan.conflicts), 'file')} will not be copied: the folder already has "
+                       f"{'another file' if one else 'other files'} with {'that name' if one else 'those names'}.")
         if not self.exe.text().strip():
-            msg.append("Sin ejecutable de penhmain: elíjalo para que se copie también.")
+            msg.append("No penhmain executable: choose it so that it is copied too.")
         msg += plan.notes
         self.status.setText(" ".join(msg))
         self.go.setEnabled(bool(plan.to_copy))
@@ -293,7 +293,7 @@ class SimFolderDialog(QDialog):
             self._copier.cancel.set()
             self._closing = True
             self.close_btn.setEnabled(False)
-            self.status.setText("Cancelando: se deja de copiar y se borra la copia a medias…")
+            self.status.setText("Cancelling: copying stops and the partial copy is deleted…")
             return
         super().reject()
 
@@ -307,7 +307,7 @@ class SimFolderDialog(QDialog):
         self.go.setVisible(retry)
         self.go.setEnabled(retry)
         self.open_btn.setVisible(True)
-        self.close_btn.setText("Cerrar")
+        self.close_btn.setText("Close")
         self.close_btn.setEnabled(True)
         if self._closing:
             super().reject()
@@ -316,7 +316,7 @@ class SimFolderDialog(QDialog):
         self._copier = None
         self.progress.setVisible(False)
         self.close_btn.setEnabled(True)
-        self.status.setText(f"No se ha podido copiar: {msg}")
+        self.status.setText(f"Could not copy: {msg}")
         self.go.setEnabled(True)
         if self._closing:
             super().reject()

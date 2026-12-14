@@ -199,7 +199,7 @@ class _Records:
                 out.append(t)
                 continue
             if t is None:
-                raise ValueError("un valor nulo")
+                raise ValueError("a null value")
             try:
                 if k == "int":
                     out.append(int(t))
@@ -211,13 +211,13 @@ class _Records:
                         raise ValueError(t)
                     out.append(u[0] == "T")
             except ValueError:
-                raise ValueError(f"«{t[:24]}»") from None
+                raise ValueError(f"“{t[:24]}”") from None
         return out
 
     @staticmethod
     def _check(n: int) -> None:
         if not 0 <= n <= MAX_VALUES:  # un contador absurdo: el volcado está dañado
-            raise ValueError(f"se piden {n} valores")
+            raise ValueError(f"{n} values requested")
 
     def reals(self, n: int) -> list[float]:
         self._check(n)
@@ -231,7 +231,7 @@ class _Records:
         """Un READ(9,*) de n valores que no hacen falta (los contadores): solo se cuentan, y se mira que sean números
         (penhmain los lee sin ERR=: uno que no lo es lo detiene con un error de ejecución)."""
         if not 0 <= n <= limit:
-            raise ValueError(f"se piden {n} valores")
+            raise ValueError(f"{n} values requested")
         left = n
         if n == 0:
             self._next()  # (un READ sin valores también pasa un registro)
@@ -241,7 +241,7 @@ class _Records:
             bad = _NOT_NUMBER.search(rec)
             if bad:
                 tok = next((t for t in rec.replace(",", " ").split() if _NOT_NUMBER.search(t)), bad.group(0))
-                raise ValueError(f"«{tok[:24]}»")
+                raise ValueError(f"“{tok[:24]}”")
             toks = rec.replace(",", " ").split()
             if "*" in rec or "/" in rec:
                 for t in toks:
@@ -270,9 +270,9 @@ def read_dump(path: str | os.PathLike) -> DumpInfo:
     try:
         st = p.stat()
     except (OSError, ValueError):  # ValueError: un nombre con un carácter NUL
-        return DumpInfo(p, "missing", "El fichero no existe.")
+        return DumpInfo(p, "missing", "The file does not exist.")
     if p.is_dir():
-        return DumpInfo(p, "folder", "Es una carpeta.")
+        return DumpInfo(p, "folder", "It is a folder.")
     key = (str(p.resolve()), st.st_mtime_ns, st.st_size)
     hit = _CACHE.get(key)
     if hit is not None:
@@ -280,7 +280,7 @@ def read_dump(path: str | os.PathLike) -> DumpInfo:
     try:
         with open(p, "rb") as f:
             if b"\0" in f.read(4096):  # un fichero binario (una imagen…): no se lee por líneas
-                info = DumpInfo(p, "foreign", "es un fichero binario")
+                info = DumpInfo(p, "foreign", "it is a binary file")
                 _CACHE[key] = info
                 return info
             f.seek(max(st.st_size - 256, 0))
@@ -290,9 +290,9 @@ def read_dump(path: str | os.PathLike) -> DumpInfo:
             # son casi todo el fichero, solo si falta la última línea).
             info = _parse(_Records(raw.decode("latin-1") for raw in f), p, tail, st.st_size)
     except OSError as exc:
-        return DumpInfo(p, "corrupt", f"no se puede leer ({_os_reason(exc)})")
+        return DumpInfo(p, "corrupt", f"cannot be read ({_os_reason(exc)})")
     except Exception:  # noqa: BLE001 - un volcado dañado no debe impedir abrir el .in
-        info = DumpInfo(p, "corrupt", "no se puede interpretar")
+        info = DumpInfo(p, "corrupt", "cannot be interpreted")
     if len(_CACHE) > 64:
         _CACHE.clear()
     _CACHE[key] = info
@@ -303,8 +303,8 @@ def _os_reason(exc: OSError) -> str:
     """Por qué no se puede leer, en castellano y sin la ruta (el texto del sistema va en inglés)."""
     import errno
 
-    return {errno.EACCES: "permiso denegado", errno.EPERM: "permiso denegado", errno.EISDIR: "es una carpeta",
-            errno.ENOENT: "no existe", errno.EIO: "error de lectura del disco"}.get(exc.errno or 0, "error del sistema")
+    return {errno.EACCES: "permission denied", errno.EPERM: "permission denied", errno.EISDIR: "it is a folder",
+            errno.ENOENT: "it does not exist", errno.EIO: "disk read error"}.get(exc.errno or 0, "system error")
 
 
 def parse_dump_text(text: str, path: Path | None = None, tail: str | None = None) -> DumpInfo:
@@ -328,14 +328,14 @@ def _first_fails(r: _Records, info: DumpInfo) -> DumpInfo:
     first = (r.first or "").strip()
     if len(texts) <= 1 and all(t in _EMPTY_TEXTS for t in texts):
         info.state = "empty"
-        info.message = f"«{first[:40]}»" if first else "vacío"
+        info.message = f"“{first[:40]}”" if first else "empty"
     elif len(texts) == 1 and _ONLY_NUMBERS.match(texts[0]):
         # La primera línea de un volcado, a medias (se interrumpió al empezar a escribirlo): no hay nada que perder.
         info.state = "empty"
-        info.message = "cortado en la primera línea"
+        info.message = "cut off in the first line"
     else:
         info.state = "foreign"
-        info.message = f"empieza por «{first[:40]}»"
+        info.message = f"it starts with “{first[:40]}”"
     return info
 
 
@@ -350,7 +350,7 @@ def _parse(r: _Records, path: Path | None, tail: str, size: int | None = None) -
         info.title = r.a65().rstrip()
     except EOFError:
         info.state = "corrupt"
-        info.message = "está incompleto (se acaba tras la primera línea)"
+        info.message = "is incomplete (it ends after the first line)"
         return info
     try:
         s1, s2 = r.items(["int", "int"])
@@ -374,10 +374,10 @@ def _parse(r: _Records, path: Path | None, tail: str, size: int | None = None) -
         (info.nbody,) = r.items(["int"])
     except EOFError:
         info.problem = "truncated"
-        info.message = "Se acaba antes de tiempo (en la línea " + f"{r.lineno})."
+        info.message = "It ends too early (at line " + f"{r.lineno})."
     except (ValueError, OverflowError, MemoryError) as exc:
         info.problem = "format"
-        info.message = f"Tiene un valor que no se puede leer ({_what(exc)}, línea {r.lineno})."
+        info.message = f"It has a value that cannot be read ({_what(exc)}, line {r.lineno})."
     if info.problem is None and info.nbody is not None:
         # Lo que viene después lo leen HENANR, IMDETR… sin ERR=: un valor que no se puede leer o un fichero que se
         # acaba antes detienen penhmain con un error de ejecución (duodécima revisión: se daba por bueno).
@@ -394,26 +394,27 @@ def _parse(r: _Records, path: Path | None, tail: str, size: int | None = None) -
                 _rest(r, info.tallies)  # los contadores de la dosis: uno dañado también detiene penhmain (DOSER)
         except EOFError:
             info.problem, info.problem_in = "truncated", "results"
-            info.message = ("No termina en «*** END ***» como los volcados completos y le faltan datos (¿se "
-                            "interrumpió al escribirlo?)." if "*** END ***" not in tail else
-                            f"Se acaba antes de tiempo (en la línea {r.lineno}).")
+            info.message = ("It does not end with “*** END ***” as complete dump files do, and data are missing (was "
+                            "it interrupted while it was being written?)." if "*** END ***" not in tail else
+                            f"It ends too early (at line {r.lineno}).")
         except (ValueError, OverflowError, MemoryError, IndexError) as exc:
             info.problem, info.problem_in = "format", "results"
-            info.message = f"Tiene un valor que no se puede leer en los resultados ({_what(exc)}, línea {r.lineno})."
+            info.message = f"It has a value that cannot be read in the results ({_what(exc)}, line {r.lineno})."
     elif info.problem is None and "*** END ***" not in tail:
         info.problem = "truncated"
-        info.message = "No termina en «*** END ***» como los volcados completos (¿se interrumpió al escribirlo?)."
+        info.message = ("It does not end with “*** END ***” as complete dump files do (was it interrupted while it was "
+                        "being written?).")
     return info
 
 
 def _what(exc: BaseException) -> str:
     """El valor que no se puede leer, para el mensaje («abc»), sin el texto de Python."""
     text = str(exc)
-    if text.startswith("«") or text in ("un valor nulo", "barra"):
-        return text if text != "barra" else "una barra «/»"
+    if text.startswith("“") or text in ("a null value", "barra"):
+        return text if text != "barra" else "a slash “/”"
     if isinstance(exc, MemoryError):
-        return "un número de valores enorme"
-    return "un número de valores que no tiene sentido" if "valores" in text else "un valor"
+        return "a huge number of values"
+    return "a number of values that makes no sense" if "values requested" in text else "a value"
 
 
 def _rest(r: _Records, t: DumpTallies) -> None:
@@ -553,8 +554,8 @@ def _close(a: float, b: float) -> bool:
     return a == b or abs(a - b) <= 1e-12 * max(abs(a), abs(b))
 
 
-PARTICLE_NAMES = {0: "fuente radiactiva", 1: "electrones", 2: "fotones", 3: "positrones", 4: "protones",
-                  5: "alfas"}
+PARTICLE_NAMES = {0: "radioactive source", 1: "electrons", 2: "photons", 3: "positrons", 4: "protons",
+                  5: "alphas"}
 
 
 def source_differences(info: DumpInfo, doc, geo=None) -> list[str]:
@@ -578,13 +579,14 @@ def source_diffs(info: DumpInfo, doc, geo=None) -> list[tuple[str, str]]:
     src = doc.model.source
     psf_in = bool(src.psf)
     if info.lpsf is not None and info.lpsf != psf_in:
-        out.append(("psf", "fuente: el volcado se hizo con espacios de fases (IPSFN) y el .in no tiene ninguno"
-                    if info.lpsf else "fuente: el .in lee espacios de fases (IPSFN) y el volcado no se hizo con ellos"))
+        out.append(("psf", "source: the dump file was made with phase-space files (IPSFN) and the .in has none"
+                    if info.lpsf else
+                    "source: the .in reads phase-space files (IPSFN) and the dump file was not made with them"))
     elif info.lpsf or psf_in:
         pass  # con espacios de fases, la partícula y la energía son las de cada partícula del fichero
     elif info.kparp is not None and info.kparp != src.kparp:
-        out.append(("particle", f"partícula primaria: {PARTICLE_NAMES.get(info.kparp, info.kparp)} en el volcado, "
-                    f"{PARTICLE_NAMES.get(src.kparp, src.kparp)} en el .in"))
+        out.append(("particle", f"primary particles: {PARTICLE_NAMES.get(info.kparp, info.kparp)} in the dump file, "
+                    f"{PARTICLE_NAMES.get(src.kparp, src.kparp)} in the .in"))
     elif info.kparp not in (None, 0):
         if src.spectrum or src.lines:
             rows = src.spectrum or src.lines
@@ -593,28 +595,27 @@ def source_diffs(info: DumpInfo, doc, geo=None) -> list[tuple[str, str]]:
             kind_ok = info.lspec if src.spectrum else info.lline
             if not kind_ok or info.nseb != want_n:
                 def count(n: int, spectrum: bool) -> str:
-                    return f"{n} " + (("intervalo" if n == 1 else "intervalos") if spectrum else
-                                      ("línea" if n == 1 else "líneas"))
+                    return plural(n, "bin" if spectrum else "line")
 
-                got = ("un espectro continuo" if info.lspec else "un espectro de líneas" if info.lline
-                       else "una energía única")
-                out.append(("spectrum_count", f"espectro: el volcado tiene {got}"
-                            + (f" con {count(info.nseb, info.lspec)}" if (info.lspec or info.lline) else "")
-                            + f"; el .in, {count(want_n, bool(src.spectrum))}"))
+                got = ("a continuous spectrum" if info.lspec else "a spectrum of discrete lines" if info.lline
+                       else "a single energy")
+                out.append(("spectrum_count", f"spectrum: the dump file has {got}"
+                            + (f" with {count(info.nseb, info.lspec)}" if (info.lspec or info.lline) else "")
+                            + f"; the .in, {count(want_n, bool(src.spectrum))}"))
             else:
                 n = len(es)
                 if not all(_close(a, b) for a, b in zip(es, info.energies[:n])) or \
                         not all(_close(a, b) for a, b in zip(ps, info.probs[:n])):
-                    out.append(("spectrum", "espectro: las energías o las probabilidades no son las mismas"))
+                    out.append(("spectrum", "spectrum: the energies or the probabilities are not the same"))
         elif info.lspec or info.lline:
-            out.append(("spectrum_count", "espectro: el volcado se hizo con un espectro y el .in tiene una energía "
-                        "única"))
+            out.append(("spectrum_count", "spectrum: the dump file was made with a spectrum and the .in has a single "
+                        "energy"))
         elif info.einitial is not None and not _close(info.einitial, src.energy):
-            out.append(("energy", f"energía: {fmt_energy(info.einitial)} en el volcado, {fmt_energy(src.energy)} en "
-                        "el .in"))
+            out.append(("energy", f"energy: {fmt_energy(info.einitial)} in the dump file, {fmt_energy(src.energy)} in "
+                        "the .in"))
     if geo is not None and getattr(geo, "ok", False) and info.nbody is not None and info.nbody != geo.nbodys:
-        out.append(("geometry", f"geometría: {fmt_int(info.nbody)} cuerpos en el volcado, {fmt_int(geo.nbodys)} en "
-                    "la geometría actual"))
+        out.append(("geometry", f"geometry: {plural(info.nbody, 'body')} in the dump file, {fmt_int(geo.nbodys)} in "
+                    "the current geometry"))
     return out
 
 
@@ -627,7 +628,7 @@ def _near(a: float, b: float) -> bool:
 
 
 def _bins_words(n: int, log: bool) -> str:
-    return plural(n, "intervalo") + (" logarítmicos" if log and n != 1 else " logarítmico" if log else "")
+    return plural(n, "logarithmic bin" if log else "bin")
 
 
 def _bins_diff(b: Bins, el: float, eu: float, nbe: int, log_min: float) -> str | None:
@@ -639,10 +640,10 @@ def _bins_diff(b: Bins, el: float, eu: float, nbe: int, log_min: float) -> str |
         lo = max(lo, log_min)
     hi = float(eu) if float(eu) >= 50.0 else None
     if b.n != n or b.log != log:
-        return f"{_bins_words(b.n, b.log)} en el volcado y {_bins_words(n, log)} en el .in"
+        return f"{_bins_words(b.n, b.log)} in the dump file and {_bins_words(n, log)} in the .in"
     if not _near(b.lo, lo) or (hi is not None and not _near(b.hi, hi)):
-        return (f"de {fmt_energy(b.lo)} a {fmt_energy(b.hi)} en el volcado y de {fmt_energy(lo)} a "
-                + (fmt_energy(hi) if hi is not None else "la energía máxima") + " en el .in")
+        return (f"from {fmt_energy(b.lo)} to {fmt_energy(b.hi)} in the dump file and from {fmt_energy(lo)} to "
+                + (fmt_energy(hi) if hi is not None else "the maximum energy") + " in the .in")
     return None
 
 
@@ -704,63 +705,63 @@ def tally_diffs(info: DumpInfo, doc, keys: tuple[str, ...] | None = None) -> lis
     g = sc.dose_grid(doc)
     if want("grid") and g.kind != "invalid":
         mine = None if g.kind == "none" else _penhmain_grid(g)
-        label = "rejilla de dosis"
+        label = "dose grid"
         if t.grid is None and mine is not None:
-            out.append(("grid", label, f"el .in tiene una ({sc.grid_text(mine)}) y el volcado no (penhmain no "
-                                       "calculará la dosis)"))
+            out.append(("grid", label, f"the .in has one ({sc.grid_text(mine)}) and the dump file does not (penhmain "
+                                       "will not calculate the dose)"))
         elif t.grid is not None and mine is None:
-            out.append(("grid", label, f"el volcado tiene una ({sc.grid_text(t.grid)}) y el .in no (penhmain la "
-                                       "seguirá calculando)"))
+            out.append(("grid", label, f"the dump file has one ({sc.grid_text(t.grid)}) and the .in does not (penhmain "
+                                       "will go on calculating it)"))
         elif t.grid is not None and mine is not None and not _same_grid(t.grid, mine):
             a, b = sc.grid_text(t.grid), sc.grid_text(mine)
             if a == b:
                 a, b = _grid_where(t.grid), _grid_where(mine)
-            out.append(("grid", label, f"{a} en el volcado y {b} en el .in"))
+            out.append(("grid", label, f"{a} in the dump file and {b} in the .in"))
     imp = sc.impact_detectors(doc)
     ang = sc.angular_detectors(doc)
     dep = sc.energy_detectors(doc)
     if want("impact"):
         if len(imp) != len(t.impact):
-            out.append(("impact", "detectores de impacto", _count_diff(len(t.impact), len(imp))))
+            out.append(("impact", "impact detectors", _count_diff(len(t.impact), len(imp))))
         else:
             for i, (d, (b, nage)) in enumerate(zip(imp, t.impact), start=1):
                 more = t.impact_more[i - 1] if i <= len(t.impact_more) else None
                 diff = _bins_diff(b, d.el, d.eu, d.nbe, 1.0)
                 age = abs(int(d.age[2])) if d.age is not None else 0
                 if diff is None and nage != age:
-                    diff = (f"{plural(nage, 'intervalo')} de edad en el volcado y "
-                            f"{plural(age, 'intervalo') if age else 'ninguno'} en el .in")
+                    diff = (f"{plural(nage, 'age bin')} in the dump file and "
+                            f"{plural(age, 'age bin') if age else 'none'} in the .in")
                 if diff is None and more is not None and more.age is not None and d.age is not None:
                     diff = _age_diff(more.age, d.age)
                 if diff:
-                    out.append(("impact", f"detector de impacto {i}", diff))
+                    out.append(("impact", f"impact detector {i}", diff))
                 if more is not None and more.idcut != d.idcut and d.idcut in (0, 1, 2):
-                    out.append(("impact", f"detector de impacto {i}", _idcut_diff(more.idcut, d.idcut, i, d)))
+                    out.append(("impact", f"impact detector {i}", _idcut_diff(more.idcut, d.idcut, i, d)))
     if want("angular"):
         if len(ang) != len(t.angular):
-            out.append(("angular", "detectores angulares", _count_diff(len(t.angular), len(ang))))
+            out.append(("angular", "angular detectors", _count_diff(len(t.angular), len(ang))))
         else:
             for i, (a, (b, angles)) in enumerate(zip(ang, t.angular), start=1):
                 el, eu, nbe = a.energy if a.energy is not None else sc.default("ADENER")
                 diff = _bins_diff(b, el, eu, nbe, 50.0)
                 mine = (a.theta1, a.theta2, a.phi1, a.phi2)
                 if diff is None and not all(_near(x, y) for x, y in zip(angles, mine)):
-                    diff = f"{_window(angles)} en el volcado y {_window(mine)} en el .in"
+                    diff = f"{_window(angles)} in the dump file and {_window(mine)} in the .in"
                 if diff:
-                    out.append(("angular", f"detector angular {i}", diff))
+                    out.append(("angular", f"angular detector {i}", diff))
                 kkad = t.angular_kpar[i - 1] if i <= len(t.angular_kpar) else None
                 kka = _kka(a.kpar)
                 if kkad is not None and kka is not None and tuple(kkad) != kka:
-                    out.append(("angular", f"detector angular {i}", f"cuenta {_kka_text(kkad)} en el volcado y "
-                                f"{_kka_text(kka)} en el .in"))
+                    out.append(("angular", f"angular detector {i}", f"counts {_kka_text(kkad)} in the dump file and "
+                                f"{_kka_text(kka)} in the .in"))
     if want("deposit"):
         if len(dep) != len(t.deposit):
-            out.append(("deposit", "detectores de energía depositada", _count_diff(len(t.deposit), len(dep))))
+            out.append(("deposit", "energy-deposition detectors", _count_diff(len(t.deposit), len(dep))))
         else:
             for i, (e, b) in enumerate(zip(dep, t.deposit), start=1):
                 diff = _bins_diff(b, e.el, e.eu, e.nbe, 50.0)
                 if diff:
-                    out.append(("deposit", f"detector de energía depositada {i}", diff))
+                    out.append(("deposit", f"energy-deposition detector {i}", diff))
     if want("names"):
         out += _name_diffs(t, imp, ang, dep)
     if want("energy"):
@@ -768,25 +769,25 @@ def tally_diffs(info: DumpInfo, doc, keys: tuple[str, ...] | None = None) -> lis
         el, eu, nbe = v[:3] if v is not None and len(v) >= 3 else sc.default("NBE")
         diff = _bins_diff(t.energy, el, eu, nbe, 1.0)
         if diff:
-            out.append(("energy", "espectro de lo que sale (NBE)", diff))
+            out.append(("energy", "energy distribution of emerging particles (NBE)", diff))
     if want("angles"):
         v = sc.value(doc, "NBANGL")
         nbth, nbph = v[:2] if v is not None and len(v) >= 2 else sc.default("NBANGL")
         nth, nph, log = abs(int(nbth)), abs(int(nbph)), int(nbth) < 0
         if (t.nth, t.nph, t.log_theta) != (nth, nph, log):
-            out.append(("angles", "ángulos de lo que sale (NBANGL)",
-                        f"{_angles(t.nth, t.nph, t.log_theta)} intervalos en el volcado y {_angles(nth, nph, log)} "
-                        "en el .in"))
+            out.append(("angles", "angular distribution of emerging particles (NBANGL)",
+                        f"{_angles(t.nth, t.nph, t.log_theta)} bins in the dump file and {_angles(nth, nph, log)} in "
+                        "the .in"))
     if want("epro"):
         proc = sc.external_process(doc)
         if t.epro != (proc is not None):
-            out.append(("epro", "proceso externo (EPROF)", "el volcado lo tiene y el .in no" if t.epro
-                        else "el .in lo pide y el volcado no lo tiene"))
+            out.append(("epro", "external process (EPROF)", "the dump file has it and the .in does not" if t.epro
+                        else "the .in requests it and the dump file does not have it"))
     return out
 
 
 def _count_diff(saved: int, mine: int) -> str:
-    return f"{fmt_int(saved)} en el volcado y {fmt_int(mine)} en el .in"
+    return f"{fmt_int(saved)} in the dump file and {fmt_int(mine)} in the .in"
 
 
 def _age_diff(saved: Bins, age: tuple[float, float, int]) -> str | None:
@@ -797,25 +798,26 @@ def _age_diff(saved: Bins, age: tuple[float, float, int]) -> str | None:
     hi = float(age[1])
     if saved.log == log and _near(saved.lo, lo) and _near(saved.hi, hi):
         return None
-    return (f"edades {_age_window(saved.lo, saved.hi, saved.log)} en el volcado y {_age_window(lo, hi, log)} en "
-            "el .in")
+    return (f"ages {_age_window(saved.lo, saved.hi, saved.log)} in the dump file and {_age_window(lo, hi, log)} in the "
+            ".in")
 
 
 def _age_window(lo: float, hi: float, log: bool) -> str:
-    return f"de {fmt_num(lo, 4)} a {fmt_num(hi, 4)} s (escala {'logarítmica' if log else 'lineal'})"
+    return f"from {fmt_num(lo, 4)} to {fmt_num(hi, 4)} s ({'logarithmic' if log else 'linear'} scale)"
 
 
 def _idcut_diff(saved: int, mine: int, i: int, det) -> str:
     """IDCUT: penhmain transporta con el del .in (absorber o no lo que entra, contar la fluencia) y escribe los
     resultados con el del volcado (penhmain.f 4758, 4980, 5091 frente a IMDETR, 7851)."""
-    text = f"IDCUT {saved} en el volcado y {mine} en el .in ("
+    text = f"IDCUT {saved} in the dump file and {mine} in the .in ("
     if mine == 2 and saved != 2:
-        return text + "penhmain contaría la fluencia y no la escribiría: el volcado no la tiene)"
+        return text + "penhmain would count the fluence and not write it: the dump file does not have it)"
     if saved == 2 and mine != 2:
-        tail = " y absorbería lo que entra en el detector" if mine == 0 else ""
-        return text + "penhmain dejaría de contar la fluencia, seguiría escribiendo la del volcado" + tail + ")"
-    return text + ("penhmain transportaría con el del .in, " + ("absorbiendo" if mine == 0 else "sin absorber")
-                   + " lo que entra en el detector, y lo guardado se hizo con el otro: mezclaría dos simulaciones)")
+        tail = " and absorb the particles that enter the detector" if mine == 0 else ""
+        return text + "penhmain would stop counting the fluence, keep writing the one in the dump file" + tail + ")"
+    return text + ("penhmain would transport with the IDCUT of the .in, " + ("absorbing" if mine == 0 else
+                   "not absorbing") + " the particles that enter the detector, while what is saved was made with "
+                   "the other one: it would mix two simulations)")
 
 
 def _kka(kpar: int | None) -> tuple[int, ...] | None:
@@ -833,10 +835,10 @@ def _kka_text(kka) -> str:
 
     names = [PARTICLE_NAMES[k] for k in range(1, 7) if k <= len(kka) and int(kka[k - 1]) == 1]
     if len(names) == 6:
-        return "todas las partículas"
+        return "all particles"
     if not names:
-        return "ninguna partícula"
-    return " y ".join([", ".join(names[:-1]), names[-1]]) if len(names) > 1 else names[0]
+        return "no particles"
+    return " and ".join([", ".join(names[:-1]), names[-1]]) if len(names) > 1 else names[0]
 
 
 def _in_name(det, kw: str, default: str) -> str:
@@ -864,16 +866,16 @@ def _name_diffs(t: DumpTallies, imp, ang, dep) -> list[tuple[str, str, str]]:
     if len(dep) == len(t.deposit_names):
         for i, (e, name) in enumerate(zip(dep, t.deposit_names), start=1):
             pairs.append((name, _in_name(e, "EDSPC", f"spc-enddet-{i:02d}.dat")))
-    moved = [f"«{saved.rstrip()}» y no «{mine}»" for saved, mine in pairs if saved.rstrip(" ") != mine]
+    moved = [f"“{saved.rstrip()}” and not “{mine}”" for saved, mine in pairs if saved.rstrip(" ") != mine]
     if not moved:
         return []
-    return [("names", "ficheros de los detectores", "penhmain seguirá escribiendo en los del volcado: "
+    return [("names", "detector files", "penhmain will keep writing to those of the dump file: "
              + ", ".join(moved))]
 
 
 def _window(a) -> str:
-    return f"θ de {fmt_num(a[0], 6)} a {fmt_num(a[1], 6)}°, φ de {fmt_num(a[2], 6)} a {fmt_num(a[3], 6)}°"
+    return f"θ from {fmt_num(a[0], 6)} to {fmt_num(a[1], 6)}°, φ from {fmt_num(a[2], 6)} to {fmt_num(a[3], 6)}°"
 
 
 def _angles(nth: int, nph: int, log: bool) -> str:
-    return f"{fmt_int(nth)} × {fmt_int(nph)}" + (" (θ logarítmico)" if log else "")
+    return f"{fmt_int(nth)} × {fmt_int(nph)}" + (" (logarithmic θ)" if log else "")

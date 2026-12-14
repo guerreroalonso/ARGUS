@@ -68,14 +68,14 @@ def label_text(text: str) -> str:
     """Etiqueta de 4 caracteres (alineada a la derecha) a partir de lo que escribe el usuario."""
     t = (text or "").strip()
     if not t:
-        raise EditError("La etiqueta no puede estar vacía.")
+        raise EditError("The label cannot be empty.")
     if len(t) > 4:
-        raise EditError("Las etiquetas de PENGEOM tienen como máximo 4 caracteres.")
+        raise EditError("PENGEOM labels have at most 4 characters.")
     bad = sorted({c for c in t if c in FORBIDDEN or not 32 <= ord(c) < 127})
     if bad:
         shown = " ".join(repr(c) for c in bad)
-        raise EditError(f"La etiqueta no puede llevar {shown} (solo letras, números y signos sencillos sin "
-                        "acentos; ni apóstrofos, paréntesis ni comas).")
+        raise EditError(f"The label cannot contain {shown} (only letters, digits and simple signs without accents; no "
+                        "apostrophes, parentheses or commas).")
     return t.rjust(4)
 
 
@@ -95,7 +95,7 @@ def renamable_body(geo: CompiledGeometry, kb: int) -> Element:
 def rename_body(doc: GeoDocument, geo: CompiledGeometry, kb: int, text: str) -> tuple[str, str]:
     """Cambia la etiqueta de un cuerpo, módulo o clon; devuelve (etiqueta de antes, etiqueta nueva)."""
     if geo.document is not doc:
-        raise ValueError("La geometría compilada no es la de este documento.")
+        raise ValueError("The compiled geometry does not belong to this document.")
     el = renamable_body(geo, kb)
     old = el.label
     new = label_text(text)
@@ -104,9 +104,9 @@ def rename_body(doc: GeoDocument, geo: CompiledGeometry, kb: int, text: str) -> 
         return old, old
     for other in _body_like(doc):
         if other is not el and label_key(other.label) == label_key(new):
-            raise EditError(f"Ya hay otro cuerpo o módulo con la etiqueta «{new.strip()}».")
+            raise EditError(f"There is already another body or module with the label “{new.strip()}”.")
     if geo.find_body(new) is not None:
-        raise EditError(f"Ya hay otro cuerpo o módulo con la etiqueta «{new.strip()}».")
+        raise EditError(f"There is already another body or module with the label “{new.strip()}”.")
     el.label = new
     el.modified = True
     for other in doc.elements:
@@ -128,16 +128,16 @@ def rename_surface(doc: GeoDocument, geo: CompiledGeometry | None, old_label: st
     """Cambia la etiqueta de una superficie del fichero principal y la de todas sus referencias."""
     el = find_element(doc, "surface", old_label)
     if not isinstance(el, SurfaceElement):
-        raise EditError(f"No hay ninguna superficie «{_lab(old_label)}» en el fichero principal.")
+        raise EditError(f"There is no surface “{_lab(old_label)}” in the main file.")
     old = el.label
     new = label_text(text)
     if label_key(new) == label_key(old):
         return old, old
     for other in doc.surfaces():
         if other is not el and label_key(other.label) == label_key(new):
-            raise EditError(f"Ya hay otra superficie con la etiqueta «{new.strip()}».")
+            raise EditError(f"There is already another surface with the label “{new.strip()}”.")
     if geo is not None and any(s.alias == new + "0" for s in geo.surfaces):
-        raise EditError(f"Ya hay otra superficie con la etiqueta «{new.strip()}».")
+        raise EditError(f"There is already another surface with the label “{new.strip()}”.")
     el.label = new
     el.modified = True
     for user in surface_users(doc, old):
@@ -156,13 +156,13 @@ def _surface_ref(el: Element, label: str) -> RefLine:
     for r in el.items:
         if r.is_surface and label_key(r.label) == label_key(label):
             return r
-    raise EditError(f"La superficie «{_lab(label)}» no limita a «{_lab(el.label)}».")
+    raise EditError(f"Surface “{_lab(label)}” does not limit “{_lab(el.label)}”.")
 
 
 def set_side(doc: GeoDocument, geo: CompiledGeometry, kb: int, surface_label: str, side: int) -> None:
     """Puntero de lado (-1: F < 0, dentro; +1: F > 0, fuera) de una superficie de un cuerpo o módulo."""
     if side not in (-1, 1):
-        raise EditError("El lado tiene que ser -1 o +1.")
+        raise EditError("The side must be -1 or +1.")
     el = editable_body(geo, kb)
     r = _surface_ref(el, surface_label)
     if r.side != side:
@@ -175,15 +175,15 @@ def remove_surface(doc: GeoDocument, geo: CompiledGeometry, kb: int, surface_lab
     el = editable_body(geo, kb)
     r = _surface_ref(el, surface_label)
     if sum(1 for x in el.items if x.is_surface) <= 1:
-        raise EditError("Es la única superficie que lo limita: un cuerpo necesita al menos una.")
+        raise EditError("It is the only surface that limits it; a body needs at least one.")
     el.items.remove(r)
     el.modified = True
-    notes = [f"«{_lab(el.label)}» ya no está limitado por la superficie «{_lab(surface_label)}»."]
+    notes = [f"“{_lab(el.label)}” is no longer limited by surface “{_lab(surface_label)}”."]
     if not surface_users(doc, surface_label):
         s = find_element(doc, "surface", surface_label)
         if s is not None:
             doc.elements.remove(s)
-            notes.append(f"Superficie «{_lab(surface_label)}» borrada (no la usa nadie más).")
+            notes.append(f"Surface “{_lab(surface_label)}” deleted (nothing else uses it).")
     return notes
 
 
@@ -200,13 +200,13 @@ def add_surface(doc: GeoDocument, geo: CompiledGeometry, kb: int, surface_label:
     sistema del cuerpo para que, tras moverla GEOMIN, quede en su sitio.
     """
     if side not in (-1, 1):
-        raise EditError("El lado tiene que ser -1 o +1.")
+        raise EditError("The side must be -1 or +1.")
     el = editable_body(geo, kb)
     s = find_element(doc, "surface", surface_label)
     if not isinstance(s, SurfaceElement):
-        raise EditError(f"No hay ninguna superficie «{_lab(surface_label)}» en el fichero principal.")
+        raise EditError(f"There is no surface “{_lab(surface_label)}” in the main file.")
     if any(r.is_surface and label_key(r.label) == label_key(surface_label) for r in el.items):
-        raise EditError(f"La superficie «{_lab(surface_label)}» ya limita a «{_lab(el.label)}»: cambie su lado.")
+        raise EditError(f"Surface “{_lab(surface_label)}” already limits “{_lab(el.label)}”; change its side.")
     notes: list[str] = []
     if as_seen and not surface_users(doc, surface_label) and not s.starred:
         rot, shift = _frame_for(geo, kb, parinp)
@@ -242,10 +242,10 @@ def new_plane(doc: GeoDocument, geo: CompiledGeometry, kb: int, point, normal, d
     el = editable_body(geo, kb)
     n = np.asarray(normal, dtype=float)
     if not np.all(np.isfinite(n)) or np.linalg.norm(n) < 1e-300:
-        raise EditError("La normal del plano no puede ser cero.")
+        raise EditError("The normal of the plane cannot be zero.")
     p = np.asarray(point, dtype=float)
     if not np.all(np.isfinite(p)):
-        raise EditError("Punto no válido.")
+        raise EditError("Invalid point.")
     rot, shift = _frame_for(geo, kb, parinp)
     n_loc = rot.T @ (n / np.linalg.norm(n))
     p_loc = rot.T @ (p - shift)
@@ -259,7 +259,7 @@ def new_plane(doc: GeoDocument, geo: CompiledGeometry, kb: int, point, normal, d
                        modified=True)
     pg = ", ".join(f"{v:g}" for v in p)
     ng = ", ".join(f"{v:.4g}" for v in n / np.linalg.norm(n))
-    set_description(s, description or f"plano por ({pg}), normal ({ng})")
+    set_description(s, description or f"plane through ({pg}), normal ({ng})")
     _insert_before(doc, el, [s])
     return lab
 
@@ -271,7 +271,7 @@ def new_implicit(doc: GeoDocument, geo: CompiledGeometry, kb: int, coefs: dict[s
     lab = new_label(doc, "surface", geo)
     s = SurfaceElement(ElementKind.SURFACE, label=lab, indices=(0, 0, 0, 0, 0), modified=True)
     set_implicit(s, coefs, transform or {})
-    set_description(s, description or ("cuádrica: " + classify(implicit_quadric(s))))
+    set_description(s, description or ("quadric: " + classify(implicit_quadric(s))))
     _insert_before(doc, el, [s])
     return lab
 
@@ -313,19 +313,19 @@ def set_implicit(el: SurfaceElement, coefs: dict[str, float], transform: dict[st
     Solo se cambian los valores dados; los fijados por PARINP no se pueden cambiar.
     """
     if not el.implicit:
-        raise EditError("La superficie está en forma reducida: se editan sus escalas, giros y desplazamientos "
-                        "(o conviértala antes a forma implícita).")
+        raise EditError("The surface is in reduced form; edit its scale factors, rotations and translations (or "
+                        "convert it to implicit form first).")
     current = {p.name: p for p in el.params}
     for name, v in coefs.items():
         if name not in COEF_NAMES:
-            raise EditError(f"Coeficiente desconocido: {name}.")
+            raise EditError(f"Unknown coefficient: {name}.")
         v = float(v)
         if not math.isfinite(v):
-            raise EditError(f"Valor no válido para {name}.")
+            raise EditError(f"Invalid value for {name}.")
         p = current.get(name)
         if p is not None and p.ipar > 0:
             if v != p.value:
-                raise EditError(f"{name} lo fija el .in (PARINP {p.ipar}): cámbielo allí.")
+                raise EditError(f"{name} is set by the .in (PARINP {p.ipar}); change it there.")
             continue
         if p is None:
             current[name] = ParamLine(name, v)
@@ -334,7 +334,7 @@ def set_implicit(el: SurfaceElement, coefs: dict[str, float], transform: dict[st
     # Se escriben en el orden canónico; los ceros sin PARINP sobran (GEOMIN pone 0 a los que faltan).
     el.params = [current[n] for n in COEF_NAMES if n in current and (current[n].value != 0.0 or current[n].ipar)]
     if not el.params or all(p.value == 0.0 and not p.ipar for p in el.params):
-        raise EditError("Todos los coeficientes son cero: eso no es una superficie.")
+        raise EditError("All the coefficients are zero; that is not a surface.")
     if transform is not None:
         el.transform = [p for p in _set_params(el.transform, transform, TRANSFORM_ORDER)
                         if p.value != 0.0 or p.ipar]
@@ -353,8 +353,8 @@ def to_implicit(el: SurfaceElement, parinp=None) -> None:
         return
     for p in el.params:
         if p.name.endswith("SCALE") and p.ipar > 0:
-            raise EditError(f"{p.name} lo fija el .in (PARINP {p.ipar}): en forma implícita no se puede "
-                            "conservar esa relación.")
+            raise EditError(f"{p.name} is set by the .in (PARINP {p.ipar}); that relation cannot be kept in implicit "
+                            "form.")
     xs = el.param("X-SCALE", 1.0)
     ys = el.param("Y-SCALE", 1.0)
     zs = el.param("Z-SCALE", 1.0)
@@ -381,8 +381,8 @@ def classify(q, tol: float = 1e-10) -> str:
     scale = max(float(np.abs(a).max()), float(np.abs(b).max()), abs(a0), 1e-300)
     if float(np.abs(a).max()) <= tol * scale:
         if float(np.abs(b).max()) <= tol * scale:
-            return "sin superficie (constante)"
-        return "plano"
+            return "no surface (constant)"
+        return "plane"
     lam, vec = np.linalg.eigh(a)
     lmax = float(np.abs(lam).max())
     nz = np.abs(lam) > tol * lmax
@@ -402,40 +402,40 @@ def classify(q, tol: float = 1e-10) -> str:
     sign_major = 1.0 if pos >= neg else -1.0
     if r == 3:
         if czero:
-            return "punto" if same else "cono"
+            return "point" if same else "cone"
         if same:
             if (c > 0) == (pos == 3):
-                return "vacía (sin puntos reales)"
-            return "esfera" if equal else "elipsoide"
+                return "empty (no real points)"
+            return "sphere" if equal else "ellipsoid"
         # Con dos autovalores positivos (cambiando el signo si hace falta): x² + y² − z² = −c.
         rhs = -c * sign_major
-        return "hiperboloide de una hoja" if rhs > 0 else "hiperboloide de dos hojas"
+        return "one-sheet hyperboloid" if rhs > 0 else "two-sheet hyperboloid"
     if r == 2:
         if lin:
             if same:
-                return "paraboloide de revolución" if equal else "paraboloide elíptico"
-            return "paraboloide hiperbólico"
+                return "paraboloid of revolution" if equal else "elliptic paraboloid"
+            return "hyperbolic paraboloid"
         if czero:
-            return "recta" if same else "par de planos que se cortan"
+            return "straight line" if same else "pair of intersecting planes"
         if same:
             if (c > 0) == (pos == 2):
-                return "vacía (sin puntos reales)"
-            return "cilindro" if equal else "cilindro elíptico"
-        return "cilindro hiperbólico"
+                return "empty (no real points)"
+            return "cylinder" if equal else "elliptic cylinder"
+        return "hyperbolic cylinder"
     # r == 1
     if lin:
-        return "cilindro parabólico"
+        return "parabolic cylinder"
     if czero:
-        return "plano (doble)"
+        return "plane (double)"
     if (c > 0) == (pos == 1):
-        return "vacía (sin puntos reales)"
-    return "par de planos paralelos"
+        return "empty (no real points)"
+    return "pair of parallel planes"
 
 
 def surface_kind(el: SurfaceElement, parinp=None) -> str:
     """«cilindro», «cono (implícita)»... para mostrar."""
     if el.implicit:
-        return classify(implicit_quadric(el, parinp)) + " (implícita)"
+        return classify(implicit_quadric(el, parinp)) + " (implicit)"
     return reduced_name(el.indices)
 
 
@@ -478,7 +478,7 @@ def transform_surface(el: SurfaceElement, rot: np.ndarray, shift: np.ndarray, pa
     for n in new:
         p = current.get(n)
         if p is not None and p.ipar > 0:
-            notes.append(f"{n} de la superficie «{_lab(el.label)}» usaba PARINP({p.ipar}); en la copia es un número.")
+            notes.append(f"{n} of surface “{_lab(el.label)}” used PARINP({p.ipar}); in the copy it is a number.")
             p.ipar = 0
     if el.implicit:
         el.transform = [p for p in _set_params(el.transform if el.has_ones_line else [], new, TRANSFORM_ORDER)

@@ -31,6 +31,7 @@ from pathlib import Path
 import numpy as np
 
 from ..core.diagnostics import Diagnostic, DiagnosticList, Severity
+from ..core.numfmt import plural
 from .ct import CtData, CtFormatError, load_ct
 from .model import (
     BodyElement,
@@ -109,10 +110,10 @@ class BodyEntry:
     @property
     def kind(self) -> str:
         if self.origin == "enclosure":
-            return "envolvente"
+            return "enclosure"
         if self.origin == "ct":
             return "CT"
-        return "módulo" if self.is_module else "cuerpo"
+        return "module" if self.is_module else "body"
 
     def own_surfaces(self) -> Iterator[tuple[int, int]]:
         """Superficies que lo limitan directamente: (KS, lado -1/+1)."""
@@ -188,23 +189,23 @@ def body_title(geo: CompiledGeometry, kb: int) -> str:
     """Nombre para mostrar. La etiqueta de usuario es la que se usa en el .in
     (penhmain identifica los cuerpos por su etiqueta, BALIAS)."""
     if kb > geo.nbodys:
-        return "Nivel superior (fuera de todo)"
+        return "Top level (outside everything)"
     b = geo.body(kb)
     lab = geo.balias(kb).strip()
     if b.origin == "enclosure":
-        return f"Envolvente (automática, n.º {kb})"
+        return f"Enclosure (automatic, no. {kb})"
     if b.origin == "ct":
         kind = "CT"
     else:
-        kind = "Módulo" if b.is_module else "Cuerpo"
+        kind = "Module" if b.is_module else "Body"
     if lab:
-        text = f"{kind} «{lab}»"
+        text = f"{kind} “{lab}”"
         if lab != str(kb):
-            text += f" (n.º {kb})"
+            text += f" (no. {kb})"
     else:
-        text = f"{kind} n.º {kb}"
+        text = f"{kind} no. {kb}"
     if b.origin == "clone":
-        text += f", clon de {b.clone_of}"
+        text += f", clone of no. {b.clone_of}"
     return text
 
 
@@ -262,8 +263,8 @@ class _Compiler:
             if p.ipar <= len(self.parinp):
                 self.parinp_used.add(p.ipar)
                 return float(self.parinp[p.ipar - 1])
-            self.fail(code, f"El parámetro usa PARINP({p.ipar}), pero el fichero .in solo define "
-                            f"{len(self.parinp)} valores PARINP.",
+            self.fail(code, f"The parameter uses PARINP({p.ipar}), but the .in file only defines "
+                            f"{plural(len(self.parinp), 'PARINP value')}.",
                       "GEOMIN: NPINP is too small (check PARINP).", p.line)
         return p.value
 
@@ -303,18 +304,18 @@ class _Compiler:
         elementos (``IF(NBODYS.GT.1)``, pengeom.f 925, 973 y 1222): en el primero no la comprueba y sigue con datos
         que no existen. ARGUS la rechaza igual, pero sin el código de PENGEOM (décima revisión)."""
         if len(self.B) <= 1:
-            self.fail(None, message + " PENGEOM no lo comprueba en el primer cuerpo o módulo del fichero: seguiría con "
-                                      "datos que no existen.", None, line)
+            self.fail(None, message + " PENGEOM does not check this in the first body or module of the file; it would "
+                                      "go on with data that do not exist.", None, line)
         self.fail(code, message, "GEOMIN: Undefined body label.", line)
 
     def check_new_body_label(self, alias: str, code: int, line: int | None) -> None:
         if alias in self.body_by_alias:
-            self.fail(code, f"La etiqueta '{alias[:4].strip()}' ya se usa en otro cuerpo o módulo.",
+            self.fail(code, f"The label “{alias[:4].strip()}” is already used by another body or module.",
                       "GEOMIN: Same label for two bodies (or modules).", line)
 
     def new_body(self, alias: str, el: Element | None, code_nb: int) -> BodyEntry:
         if len(self.B) + 1 > NB:
-            self.fail(code_nb, f"Demasiados cuerpos y módulos (máximo NB={NB}).",
+            self.fail(code_nb, f"Too many bodies and modules (maximum NB={NB}).",
                       "GEOMIN: The parameter NB must be increased.", el.first_line if el else None)
         b = BodyEntry(index=len(self.B) + 1, alias=alias, element=el, document=self.cur_doc,
                       include=self.cur_include)
@@ -336,7 +337,7 @@ class _Compiler:
                 return
             self.element(el)
         # Sin END: el parser ya lo diagnostica; no se completa la geometría.
-        self.fail(None, "Falta la línea END.")
+        self.fail(None, "The END line is missing.")
 
     def element(self, el: Element) -> None:
         if isinstance(el, SurfaceElement):
@@ -355,10 +356,10 @@ class _Compiler:
     def surface(self, el: SurfaceElement) -> None:
         alias = el.label + self.suffix()
         if self.find_surface(alias) is not None:
-            self.fail(2004, f"La etiqueta de superficie '{el.label.strip()}' está repetida.",
+            self.fail(2004, f"The surface label “{el.label.strip()}” is repeated.",
                       "GEOMIN: Same label for two surfaces.", el.first_line)
         if len(self.S) + 1 > NS:
-            self.fail(2005, f"Demasiadas superficies (máximo NS={NS}).",
+            self.fail(2005, f"Too many surfaces (maximum NS={NS}).",
                       "GEOMIN: The parameter NS must be increased.", el.first_line)
         if not el.implicit:
             xs = ys = zs = 1.0
@@ -368,7 +369,7 @@ class _Compiler:
                     v = self.value(p, 2008)
                     if v < 1.0e-15:
                         code = {"X-SCALE": 2009, "Y-SCALE": 2010, "Z-SCALE": 2011}[p.name]
-                        self.fail(code, f"{p.name} menor que 1.0E-15.",
+                        self.fail(code, f"{p.name} less than 1.0E-15.",
                                   "GEOMIN: Scale factor less than 1.0D-15.", p.line)
                     if p.name == "X-SCALE":
                         xs = v
@@ -398,10 +399,11 @@ class _Compiler:
                 q = rotshf(*self.transform(el.transform, 2015), q)
             if not any(q):
                 self.geo.diagnostics.warning(
-                    f"La superficie «{el.label.strip()}» tiene los 10 coeficientes nulos (F = 0 en todo el espacio): "
-                    "no define ninguna superficie. PENGEOM no avisa y lo que hace depende de cómo se compile (con "
-                    "«gfortran -Os», como indica penhmain.f, y en ARGUS, se toma por repetida de otra superficie). "
-                    "Corrija sus coeficientes o los PARINP que los dan.", file=self.cur_doc.path, line=el.first_line)
+                    f"Surface “{el.label.strip()}” has all 10 coefficients equal to zero (F = 0 everywhere); it does "
+                    "not define any surface. PENGEOM gives no warning and what it does depends on how it is compiled "
+                    "(with “gfortran -Os”, as penhmain.f indicates, and in ARGUS, it is taken as a duplicate of "
+                    "another surface). Correct its coefficients or the PARINP values that give "
+                    "them.", file=self.cur_doc.path, line=el.first_line)
         self.new_surface(alias, q, kplane=1 if is_plane(q) else 0, starred=el.starred,
                          element=el, document=self.cur_doc)
 
@@ -412,13 +414,13 @@ class _Compiler:
         for k, s in enumerate(b.surfaces):
             if s == ks:
                 if b.flags[k] < 3:
-                    self.fail(codes[0], f"La superficie {ks} aparece dos veces en el mismo elemento.",
+                    self.fail(codes[0], f"Surface {ks} appears twice in the same element.",
                               "GEOMIN: The last limiting surface has been defined twice.", line)
                 pos = k
                 break
         if pos is None:
             if len(b.surfaces) + 1 >= NXG:
-                self.fail(codes[1], f"Demasiadas superficies en un elemento (máximo {NXG - 1}).",
+                self.fail(codes[1], f"Too many surfaces in one element (maximum {NXG - 1}).",
                           "GEOMIN: The number of limiting surfaces is too large.", line)
             b.surfaces.append(ks)
             b.flags.append(5)
@@ -428,7 +430,7 @@ class _Compiler:
         elif side == 1:
             b.flags[pos] = 2
         else:
-            self.fail(codes[2], f"Puntero de lado no válido ({side}); debe ser -1 o +1.",
+            self.fail(codes[2], f"Invalid side pointer ({side}); it must be -1 or +1.",
                       "GEOMIN: Check side pointer value.", line)
 
     def _append_surfaces(self, b: BodyEntry, src: BodyEntry, max_flag: int, new_flag: int,
@@ -439,7 +441,7 @@ class _Compiler:
             if ks in b.surfaces:
                 continue
             if len(b.surfaces) + 1 >= NXG:
-                self.fail(code, f"Demasiadas superficies en un elemento (máximo {NXG - 1}).",
+                self.fail(code, f"Too many surfaces in one element (maximum {NXG - 1}).",
                           "GEOMIN: The number of limiting surfaces is too large.", line)
             b.surfaces.append(ks)
             b.flags.append(new_flag)
@@ -457,28 +459,28 @@ class _Compiler:
             if it.is_surface:
                 ks = self.find_surface(a)
                 if ks is None:
-                    self.fail(2021, f"La superficie '{it.label.strip()}' no está definida (antes de este cuerpo).",
+                    self.fail(2021, f"Surface “{it.label.strip()}” is not defined (before this body).",
                               "GEOMIN: Undefined surface label.", it.line)
                 self._add_surface_ref(b, ks, it.side, (2022, 2023, 2024), it.line)
             elif it.keyword == "BODY":
                 kb = self.find_body_before_last(a)
                 if kb is None:
-                    self.undefined_ref(2025, f"El cuerpo limitante '{it.label.strip()}' no está definido antes.",
+                    self.undefined_ref(2025, f"Limiting body “{it.label.strip()}” is not defined earlier.",
                                        it.line)
                 src = self.B[kb - 1]
                 if src.is_module:
-                    self.fail(2026, f"'{it.label.strip()}' es un módulo; use 'MODULE  (...)' para referirse a él.",
+                    self.fail(2026, f"“{it.label.strip()}” is a module; use “MODULE  (...)” to refer to it.",
                               "GEOMIN: This body is a module.", it.line)
                 self._append_surfaces(b, src, 99, 3, 2027, it.line)
                 b.limiting.append(kb)
             elif it.keyword == "MODULE":
                 kb = self.find_body_before_last(a)
                 if kb is None:
-                    self.undefined_ref(2028, f"El módulo limitante '{it.label.strip()}' no está definido antes.",
+                    self.undefined_ref(2028, f"Limiting module “{it.label.strip()}” is not defined earlier.",
                                        it.line)
                 src = self.B[kb - 1]
                 if not src.is_module:
-                    self.fail(2029, f"'{it.label.strip()}' es un cuerpo; use 'BODY    (...)' para referirse a él.",
+                    self.fail(2029, f"“{it.label.strip()}” is a body; use “BODY    (...)” to refer to it.",
                               "GEOMIN: This module is a body.", it.line)
                 self._append_surfaces(b, src, 2, 3, 2030, it.line)
                 b.limiting.append(kb)
@@ -502,21 +504,21 @@ class _Compiler:
             if it.is_surface:
                 ks = self.find_surface(a)
                 if ks is None:
-                    self.fail(2036, f"La superficie '{it.label.strip()}' no está definida (antes de este módulo).",
+                    self.fail(2036, f"Surface “{it.label.strip()}” is not defined (before this module).",
                               "GEOMIN: Undefined surface label.", it.line)
                 self._add_surface_ref(m, ks, it.side, (2037, 2038, 2039), it.line)
             elif it.keyword == "BODY":
                 kb = self.find_body_before_last(a)
                 if kb is None:
-                    self.undefined_ref(2040, f"El cuerpo '{it.label.strip()}' no está definido antes de este módulo.",
+                    self.undefined_ref(2040, f"Body “{it.label.strip()}” is not defined before this module.",
                                        it.line)
                 d = self.B[kb - 1]
                 if d.is_module:
-                    self.fail(2041, f"'{it.label.strip()}' es un módulo; use 'MODULE  (...)'.",
+                    self.fail(2041, f"“{it.label.strip()}” is a module; use “MODULE  (...)”.",
                               "GEOMIN: This body is a module.", it.line)
                 if d.mother > 0 and d.mother != m.index:
-                    self.fail(2042, f"El cuerpo '{it.label.strip()}' ya está dentro de {self._block_name(d.mother)}; "
-                                    "un cuerpo solo puede estar en un módulo.",
+                    self.fail(2042, f"Body “{it.label.strip()}” is already inside {self._block_name(d.mother)}; a body "
+                                    "can only be in one module.",
                               "GEOMIN: You are trying to assign two mothers to the last body.", it.line)
                 d.mother = m.index
                 m.daughters.append(kb)
@@ -535,15 +537,15 @@ class _Compiler:
             elif it.keyword == "MODULE":
                 kb = self.find_body_before_last(a)
                 if kb is None:
-                    self.undefined_ref(2044, f"El módulo '{it.label.strip()}' no está definido antes de este módulo.",
+                    self.undefined_ref(2044, f"Module “{it.label.strip()}” is not defined before this module.",
                                        it.line)
                 d = self.B[kb - 1]
                 if not d.is_module:
-                    self.fail(2045, f"'{it.label.strip()}' es un cuerpo; use 'BODY    (...)'.",
+                    self.fail(2045, f"“{it.label.strip()}” is a body; use “BODY    (...)”.",
                               "GEOMIN: This module is a body.", it.line)
                 if d.mother > 0 and d.mother != m.index:
-                    self.fail(2046, f"El módulo '{it.label.strip()}' ya está dentro de {self._block_name(d.mother)}; "
-                                    "un módulo solo puede estar en otro.",
+                    self.fail(2046, f"Module “{it.label.strip()}” is already inside {self._block_name(d.mother)}; a "
+                                    "module can only be in one other module.",
                               "GEOMIN: You are trying to assign two mothers to the last module.", it.line)
                 d.mother = m.index
                 m.daughters.append(kb)
@@ -584,18 +586,18 @@ class _Compiler:
         self.check_new_body_label(alias_c, 2052, el.first_line)
         target = el.module_label + sfx
         if not self.B:
-            self.fail(2054, "No hay ningún módulo definido que clonar.",
+            self.fail(2054, "There is no module defined to clone.",
                       "GEOMIN: This module is not defined.", el.module_line)
         korig = None
         for b in self.B:
             if b.alias == target:
                 if not b.is_module:
-                    self.fail(2055, f"'{el.module_label.strip()}' es un cuerpo; solo se pueden clonar módulos.",
+                    self.fail(2055, f"“{el.module_label.strip()}” is a body; only modules can be cloned.",
                               "GEOMIN: The selected object is a body.", el.module_line)
                 korig = b.index
                 break
         if korig is None:
-            self.fail(2056, f"'{el.module_label.strip()}' no corresponde a ningún módulo.",
+            self.fail(2056, f"“{el.module_label.strip()}” does not correspond to any module.",
                       "GEOMIN: The label does not correspond to a module.", el.module_line)
         t = self.transform(el.transform, 2058) if el.has_ones_line else (0.0,) * 6
         # Descendientes (búsqueda en anchura de GEOMIN).
@@ -643,7 +645,7 @@ class _Compiler:
                     if not s0.starred:
                         ksd = len(self.S) + 1
                         if ksd > NS:
-                            self.fail(2060, f"Demasiadas superficies (máximo NS={NS}).",
+                            self.fail(2060, f"Too many surfaces (maximum NS={NS}).",
                                       "GEOMIN: The parameter NS must be increased.", el.first_line)
                         iscl[ks] = ksd
                         new = self.new_surface("    0", rotshf(*t, s0.q), kplane=0, starred=False,
@@ -654,7 +656,7 @@ class _Compiler:
                         iscl[ks] = ks
         for kb in range(nbodys + 1, kbd + 1):
             if kb > NB:
-                self.fail(2061, f"Demasiados cuerpos y módulos (máximo NB={NB}).",
+                self.fail(2061, f"Too many bodies and modules (maximum NB={NB}).",
                           "GEOMIN: The parameter NB must be increased.", el.first_line)
             kbo = ibor[kb]
             o = self.B[kbo - 1]
@@ -670,13 +672,13 @@ class _Compiler:
                 nb.limiting = [ibcl.get(x, 0) for x in o.limiting]
                 for x in nb.limiting:
                     if x >= kb:
-                        self.fail(2063, "Clon incoherente: un cuerpo limitante no está definido antes.",
+                        self.fail(2063, "Inconsistent clone: a limiting body is not defined earlier.",
                                   "GEOMIN: The limiting body or module is not yet defined", el.first_line)
             else:
                 nb.daughters = [ibcl.get(x, 0) for x in o.daughters]
                 for x in nb.daughters:
                     if x != kb and x >= kb:
-                        self.fail(2064, "Clon incoherente: una hija no está definida antes.",
+                        self.fail(2064, "Inconsistent clone: a daughter is not defined earlier.",
                                   "GEOMIN: The limiting body or module is not yet defined", el.first_line)
         top = self.B[kbd - 1]
         blank = top.alias
@@ -706,24 +708,24 @@ class _Compiler:
         else:
             kw = "MODULE" if b.is_module else "BODY"
         if b.origin == "clone" and el is not b.clone_element:
-            return f"una copia del clon {b.clone_element.label.strip()}" if b.clone_element is not None \
-                else f"el cuerpo n.º {kb}"
-        where = f" de {Path(b.document.path).name}" if b.document is not None and b.document is not self.doc \
+            return f"a copy made by clone {b.clone_element.label.strip()}" if b.clone_element is not None \
+                else f"body no. {kb}"
+        where = f" in {Path(b.document.path).name}" if b.document is not None and b.document is not self.doc \
             and b.document.path else ""
         return f"{kw} ({(el.label if el is not None else b.alias[:4]).strip()}){where}"
 
     def include(self, el: IncludeElement) -> None:
         if not self.cur_main:
-            self.fail(2067, "Solo se admite un nivel de INCLUDE.", "GEOMIN: Too many include levels.",
+            self.fail(2067, "Only one level of INCLUDE is allowed.", "GEOMIN: Too many include levels.",
                       el.first_line)
         sub = el.document
         if sub is None:
-            self.fail(None, f"No se ha podido leer el fichero incluido '{el.filename}'.", None, el.file_line)
+            self.fail(None, f"Could not read the included file “{el.filename}”.", None, el.file_line)
         self.keepl = el.starred
         if not el.starred:
             self.nincl += 1
             if self.nincl > 35:
-                self.fail(2068, "Demasiados ficheros incluidos (máximo 35).",
+                self.fail(2068, "Too many included files (maximum 35).",
                           "GEOMIN: Too many include levels.", el.first_line)
             self.c1 = _CA[self.nincl]
         prev_doc = self.cur_doc
@@ -736,11 +738,11 @@ class _Compiler:
                 ended = True
                 break
             if isinstance(sel, IncludeElement):
-                self.fail(2067, "Un fichero incluido no puede incluir otros ficheros.",
+                self.fail(2067, "An included file cannot include other files.",
                           "GEOMIN: Too many include levels.", sel.first_line)
             self.element(sel)
         if not ended:
-            self.fail(None, f"El fichero incluido '{el.filename}' no termina con END.", None, None)
+            self.fail(None, f"The included file “{el.filename}” does not end with END.", None, None)
         self.cur_doc = prev_doc
         self.cur_main = True
         self.cur_include = None
@@ -751,19 +753,19 @@ class _Compiler:
             try:
                 return self.ct_loader(filename)
             except FileNotFoundError:
-                self.fail(2106, f"No existe el fichero CT '{visible_name(filename)}'." + hidden_chars_note(filename),
+                self.fail(2106, f"The CT file “{visible_name(filename)}” does not exist." + hidden_chars_note(filename),
                           "GEOMIN: CT definition file does not exist.", line)
         base = self.base_dir or Path(".")
         path = base / filename
         self.geo.ct_path = path
         if not path.is_file():
-            self.fail(2106, f"No existe el fichero CT '{visible_name(filename)}' en {base}."
+            self.fail(2106, f"The CT file “{visible_name(filename)}” does not exist in {base}."
                       + hidden_chars_note(filename), "GEOMIN: CT definition file does not exist.", line)
         try:
             return load_ct(path)
         except (CtFormatError, ValueError, OSError, OverflowError, MemoryError) as exc:
-            why = "no hay memoria para leerlo" if isinstance(exc, MemoryError) else exc
-            self.fail(None, f"No se puede leer el fichero CT '{filename}': {why}", None, line)
+            why = "not enough memory to read it" if isinstance(exc, MemoryError) else exc
+            self.fail(None, f"Cannot read the CT file “{filename}”: {why}", None, line)
         raise AssertionError  # pragma: no cover
 
     def ctbox(self, el: CtBoxElement) -> None:
@@ -776,7 +778,7 @@ class _Compiler:
         m.daughters = [m.index]
         ct = self._load_ct(el.filename, el.file_line)
         if len(self.S) + 6 > NS:
-            self.fail(2109, f"Demasiadas superficies (máximo NS={NS}).",
+            self.fail(2109, f"Too many surfaces (maximum NS={NS}).",
                       "GEOMIN: The parameter NS must be increased.", el.first_line)
         xm, ym, zm = ct.size
         planes = [
@@ -814,10 +816,10 @@ class _Compiler:
         motherless = [b.index for b in B if b.mother == 0]
         if not (len(motherless) == 1 and B[motherless[0] - 1].is_module):
             if len(B) > NB - 1:
-                self.fail(2069, f"Demasiados cuerpos para añadir la envolvente (máximo NB={NB}).",
+                self.fail(2069, f"Too many bodies to add the enclosure (maximum NB={NB}).",
                           "GEOMIN: The parameter NB must be increased.")
             if len(self.S) > NS - 1:
-                self.fail(2070, f"Demasiadas superficies para añadir la envolvente (máximo NS={NS}).",
+                self.fail(2070, f"Too many surfaces to add the enclosure (maximum NS={NS}).",
                           "GEOMIN: The parameter NS must be increased.")
             sph = self.new_surface("    0", ENCLOSURE_QUADRIC, kplane=0, origin="enclosure")
             enc = BodyEntry(index=len(B) + 1, alias="    0", is_module=True, material=0, origin="enclosure")
@@ -832,7 +834,7 @@ class _Compiler:
                     if fl > 3 or ks in enc.surfaces:
                         continue
                     if len(enc.surfaces) + 1 >= NXG:
-                        self.fail(2071, "Demasiadas superficies en la envolvente (parámetro NXG).",
+                        self.fail(2071, "Too many surfaces in the enclosure (parameter NXG).",
                                   "GEOMIN: The parameter NXG is too small.")
                     enc.surfaces.append(ks)
                     enc.flags.append(4)
@@ -930,10 +932,9 @@ class _Compiler:
                 if min(kfl, kflp) < 3:
                     body.flags[ksl] = min(kfl, kflp)
                     if kfl != kflp and max(kfl, kflp) < 3:
-                        what = "El módulo" if body.is_module else "El cuerpo"
-                        self.fail(2072, f"{what} {kb} está limitado por dos superficies equivalentes "
-                                        f"({ks} y {kst}) con lados opuestos; probablemente es muy pequeño o "
-                                        "está muy lejos del origen.",
+                        what = "Module" if body.is_module else "Body"
+                        self.fail(2072, f"{what} {kb} is limited by two equivalent surfaces ({ks} and {kst}) with "
+                                        "opposite sides; it is probably very small or very far from the origin.",
                                   "GEOMIN: Possibly unresolved body or module.")
                 elif not body.is_module:
                     body.flags[ksl] = 3
@@ -954,9 +955,9 @@ class _Compiler:
                 for ks2, kf2 in zip(mo.surfaces, mo.flags):
                     if ks2 == ks:
                         if (kf == 1 and kf2 == 2) or (kf == 2 and kf2 == 1):
-                            what = "cuerpo" if not b.is_module else "módulo"
-                            self.fail(2074, f"La superficie {ks} limita al {what} {b.index} y a su madre "
-                                            f"{mo.index} con punteros de lado opuestos.",
+                            what = "body" if not b.is_module else "module"
+                            self.fail(2074, f"Surface {ks} limits {what} {b.index} and its mother {mo.index} with "
+                                            "opposite side pointers.",
                                       "GEOMIN: Inconsistent side pointers.")
                         break
 
@@ -1000,8 +1001,9 @@ def _npinp_error(doc: GeoDocument, parinp) -> Diagnostic | None:
     n = len(parinp or [])
     if first.ichpar is None or first.ichpar <= n or first.code not in _NPINP_CODES:
         return None
-    return Diagnostic(Severity.ERROR, f"Para PENGEOM, el error de esta línea es otro: usa PARINP({first.ichpar}) "
-                                      f"(columnas 33-36) y el .in define {n}.",
+    return Diagnostic(Severity.ERROR, "For PENGEOM, the error in this line is a different one: it uses "
+                                      f"PARINP({first.ichpar}) (columns 33-36) and the .in defines "
+                                      f"{plural(n, 'PARINP value')}.",
                       file=first.file, line=first.line, code=_NPINP_CODES[first.code],
                       fortran_reason="GEOMIN: NPINP is too small (check PARINP).")
 
@@ -1065,7 +1067,7 @@ def compile_geometry(doc: GeoDocument, parinp: Sequence[float] | None = None,
             npinp = _npinp_error(doc, parinp)
             if npinp is not None:
                 geo.diagnostics.items.append(npinp)
-        geo.diagnostics.error("La geometría tiene errores de formato; corríjalos antes de compilarla.")
+        geo.diagnostics.error("The geometry has format errors; correct them before compiling it.")
         return geo
     try:
         comp.run()

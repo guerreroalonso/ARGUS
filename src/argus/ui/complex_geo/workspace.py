@@ -47,9 +47,9 @@ if TYPE_CHECKING:  # pragma: no cover
 
 PREVIEW_DELAY_MS = 350
 MANUAL_DELAY_MS = 600
-VIEWER_HINT = ("Pulse «Update the File Viewer» (Alt+U) para ver aquí una copia del texto que se está editando.\n\n"
-               "La copia es la del momento en que se pulsa y no cambia mientras se edita: sirve para tener delante "
-               "cómo estaba.")
+VIEWER_HINT = ("Press “Update the File Viewer” (Alt+U) to see a copy of the text being edited in this viewer.\n\n"
+               "The copy is taken when the button is pressed and does not change while editing: it keeps in view "
+               "how the text was.")
 ERROR_STYLE = "color: #b3261e;"
 NOTE_STYLE = "color: #2d5f2e;"
 INFO_STYLE = "color: #5b6270;"
@@ -87,15 +87,14 @@ class ComplexGeometryWorkspace(QWidget):
         self.text.lineClicked.connect(self._on_line_clicked)
         self.text.textChanged.connect(self._on_text_edited)
         self.btn_relabel = QPushButton("Relabel")
-        self.btn_relabel.setToolTip("Cambia todas las etiquetas por los números que les da PENGEOM (los de "
-                                    "geometry.rep y los que usa penhmain en el .in), con sus referencias")
+        self.btn_relabel.setToolTip("Replaces all the labels with the numbers that PENGEOM assigns to them (the ones "
+                                    "in geometry.rep and the ones penhmain uses in the .in), with their references")
         self.btn_relabel.clicked.connect(self.relabel)
         self.btn_manual = QPushButton("Manual edit")
-        self.btn_manual.setToolTip("Escribir directamente en el texto (la geometría se ve al momento si PENGEOM "
-                                   "la acepta)")
+        self.btn_manual.setToolTip("Write directly in the text (the geometry is shown at once if PENGEOM accepts it)")
         self.btn_manual.clicked.connect(self.toggle_manual)
         self.btn_end = QPushButton("End manual edit")
-        self.btn_end.setToolTip("Aplica lo escrito a mano (un paso de deshacer)")
+        self.btn_end.setToolTip("Applies what was written by hand (one undo step)")
         self.btn_end.clicked.connect(lambda: self.end_manual())
         top = QHBoxLayout()
         top.addWidget(self.btn_relabel)
@@ -140,16 +139,16 @@ class ComplexGeometryWorkspace(QWidget):
         msg.setAlignment(Qt.AlignmentFlag.AlignCenter)
         msg.setStyleSheet("font-size: 15pt; color: #5b6270;")
         el.addWidget(msg)
-        sub = QLabel("Cree una geometría nueva (vacía) o abra un .geo o un .in para construirla aquí bloque a "
-                     "bloque, con las pestañas de PenGeomJar.")
+        sub = QLabel("Create a new (empty) geometry or open a .geo or a .in to build it here block by block, "
+                     "with the PenGeomJar tabs.")
         sub.setWordWrap(True)
         sub.setAlignment(Qt.AlignmentFlag.AlignCenter)
         el.addWidget(sub)
         row = QHBoxLayout()
         row.addStretch(1)
-        self.btn_new_geo = QPushButton("Nueva geometría…")
+        self.btn_new_geo = QPushButton("New geometry…")
         self.btn_new_geo.clicked.connect(lambda: self.host.new_geometry("empty"))
-        self.btn_open = QPushButton("Abrir…")
+        self.btn_open = QPushButton("Open…")
         self.btn_open.clicked.connect(self.host.open_dialog)
         row.addWidget(self.btn_new_geo)
         row.addWidget(self.btn_open)
@@ -188,8 +187,8 @@ class ComplexGeometryWorkspace(QWidget):
         self.file_viewer = GeoTextView()
         self.file_viewer.show_text(VIEWER_HINT)
         self.btn_update_viewer = QPushButton("Update the File Viewer")
-        self.btn_update_viewer.setToolTip("Copia aquí el texto de la geometría tal como está ahora (con los cambios "
-                                          "sin guardar); la copia no cambia mientras se edita (Alt+U)")
+        self.btn_update_viewer.setToolTip("Copies the text of the geometry as it is now (with the unsaved changes) "
+                                          "into this viewer; the copy does not change while editing (Alt+U)")
         self.btn_update_viewer.clicked.connect(self.update_file_viewer)
         self.viewer_info = QLabel("")
         self.viewer_info.setStyleSheet(INFO_STYLE)
@@ -205,9 +204,9 @@ class ComplexGeometryWorkspace(QWidget):
         self.outer_tabs.addTab(fv, "File Viewer")
         self.outer_tabs.addTab(self.tabs, "Edition Tabs")
         self.outer_tabs.setCurrentIndex(1)
-        self.chk_preview = QCheckBox("Vista previa al escribir")
-        self.chk_preview.setToolTip("Lo que se escribe en una pestaña se ve ya en el texto (en naranja) y en la "
-                                    "geometría, antes de pulsar Modify o Add")
+        self.chk_preview = QCheckBox("Preview while typing")
+        self.chk_preview.setToolTip("What is typed in a tab is shown at once in the text (in orange) and in the "
+                                    "geometry, before pressing Modify or Add")
         self.chk_preview.setChecked(str(self.host.settings.value("complex/preview", "true")) != "false")
         self.chk_preview.toggled.connect(self._on_preview_toggled)
         middle = QWidget()
@@ -331,13 +330,14 @@ class ComplexGeometryWorkspace(QWidget):
         tab = self.pending_tab()
         if tab is None or self.doc is None:
             return True
-        what = "un bloque nuevo" if self.new_tab is not None else "cambios"
+        new = self.new_tab is not None
+        what = ("a new block that is not applied yet (Add applies it)" if new
+                else "changes that are not applied yet (Modify applies them)")
+        # ``action`` (also from MainWindow) goes after "to": "select another block", "close this case"…
         r = QMessageBox.question(
-            self, "Geometrías complejas",
-            f"En la pestaña «{TAB_TITLES[tab]}» hay {what} sin aplicar (se aplica"
-            + (" con Add" if self.new_tab is not None else "n con Modify")
-            + f").\n\n¿Descartar{'lo' if self.new_tab is not None else 'los'}"
-            + (f" para {action}?" if action else "?"),
+            self, "Complex geometries",
+            f"The “{TAB_TITLES[tab]}” tab has {what}.\n\nDiscard {'it' if new else 'them'}"
+            + (f" to {action}?" if action else "?"),
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
         if r != QMessageBox.StandardButton.Yes:
             return False
@@ -350,7 +350,7 @@ class ComplexGeometryWorkspace(QWidget):
         self.new_tab = None
         self._dirty.clear()
         self.select_block(self.sel, scroll=False)
-        self._say("Descartado lo escrito.", INFO_STYLE)
+        self._say("Discarded what was typed.", INFO_STYLE)
 
     # ------------------------------------------------------------------------------------------------------------------
     # Entrar, salir y lo que pasa fuera
@@ -423,7 +423,7 @@ class ComplexGeometryWorkspace(QWidget):
         pestaña oculta, se deja para cuando se vea (con geometrías grandes, el texto cuesta)."""
         self._kb_cache = None
         self._preview_timer.stop()
-        if self.preview is not None and self.preview.op != "manual" and self.status.text().startswith("Vista previa"):
+        if self.preview is not None and self.preview.op != "manual" and self.status.text().startswith("Preview"):
             self._say("")  # (la vista previa ya no está: su mensaje tampoco)
         self.preview = None
         if not self.active:
@@ -462,11 +462,11 @@ class ComplexGeometryWorkspace(QWidget):
             had = bool(self._dirty)
             self.select_block(self.sel, scroll=False)
             if had:
-                self._say("El bloque ha cambiado (p. ej. al deshacer): se ha vuelto a cargar y lo escrito sin aplicar "
-                          "se ha descartado.", INFO_STYLE)
+                self._say("The block has changed (e.g. after an undo): it has been reloaded and what was typed and not "
+                          "applied has been discarded.", INFO_STYLE)
         if not bk.editable_blocks(doc) and self.new_tab is None and self.session is not None and self.session.ok:
-            self._say("Geometría vacía: para empezar, pulse New en la pestaña Surface y escriba la primera superficie "
-                      "(después, los cuerpos que limita, en Body). Cada bloque se añade con Add.", INFO_STYLE)
+            self._say("Empty geometry: to begin, press New in the Surface tab and write the first surface (then the "
+                      "bodies it limits, in Body). Each block is added with Add.", INFO_STYLE)
         self._update_buttons()
 
     def _show_problems(self, session) -> None:
@@ -483,8 +483,9 @@ class ComplexGeometryWorkspace(QWidget):
             first = next((d for d in session.diagnostics if d.severity == Severity.ERROR), None)
             ctrl = self.host.geo_ctrl
             undo = ctrl is not None and ctrl.stack.canUndo()
-            self._say("PENGEOM no acepta la geometría: " + (self.where(first, path) + first.message if first else "")
-                      + " Corríjala con «Manual edit»" + (" o deshaga el último cambio." if undo else "."),
+            self._say("PENGEOM does not accept the "
+                      "geometry: " + (self.where(first, path) + first.message if first else "")
+                      + " Correct it with “Manual edit”" + (" or undo the last change." if undo else "."),
                       ERROR_STYLE)
 
     @staticmethod
@@ -493,8 +494,8 @@ class ComplexGeometryWorkspace(QWidget):
         if diag is None or diag.line is None:
             return ""
         if diag.file not in (None, path):
-            return f"{Path(str(diag.file)).name}, línea {diag.line + 1}: "
-        return f"línea {diag.line + 1}: "
+            return f"{Path(str(diag.file)).name}, line {diag.line + 1}: "
+        return f"line {diag.line + 1}: "
 
     def follow_body(self, kb: int | None) -> None:
         """Se ha elegido un cuerpo en las vistas: se elige su bloque (si no hay nada escrito sin aplicar)."""
@@ -532,7 +533,7 @@ class ComplexGeometryWorkspace(QWidget):
             else:
                 self._remark()
             return
-        if pending and (i == self.sel or not self.confirm_discard("elegir otro bloque")):
+        if pending and (i == self.sel or not self.confirm_discard("select another block")):
             self._remark()  # lo escrito sin aplicar se queda (el clic en el texto no lo tira)
             return
         self.select_block(i)
@@ -656,9 +657,9 @@ class ComplexGeometryWorkspace(QWidget):
             b["new"].setEnabled(editable and self.new_tab is None)
             b["add"].setEnabled(editable and (new_mode or loaded))
             b["add"].setText("Add" if new_mode or not loaded else "Duplicate")
-            b["add"].setToolTip("Añade el bloque nuevo detrás del bloque elegido" if new_mode or not loaded else
-                                "Añade una copia de lo que hay en la pestaña detrás del bloque elegido (con otra "
-                                "etiqueta si la suya ya existe)")
+            b["add"].setToolTip("Adds the new block after the selected block" if new_mode or not loaded else
+                                "Adds a copy of what is in the tab after the selected block (with another label "
+                                "if its own already exists)")
             b["cancel"].setEnabled(has and not self.manual and (new_mode or tid in self._dirty))
             w.set_editable(editable and (new_mode or loaded))
         for k in range(self.tabs.count()):
@@ -670,9 +671,8 @@ class ComplexGeometryWorkspace(QWidget):
         self.btn_relabel.setEnabled(editable and self.new_tab is None)
         self.btn_manual.setEnabled(has and self.new_tab is None and self.host.session is not None)
         self.btn_manual.setText("Cancel edit" if self.manual else "Manual edit")
-        self.btn_manual.setToolTip("Descarta lo escrito a mano" if self.manual else
-                                   "Escribir directamente en el texto (la geometría se ve al momento si PENGEOM la "
-                                   "acepta)")
+        self.btn_manual.setToolTip("Discards what was written by hand" if self.manual else
+                                   "Write directly in the text (the geometry is shown at once if PENGEOM accepts it)")
         self.btn_end.setEnabled(self.manual)
 
     def _form(self, tab: str):
@@ -703,10 +703,10 @@ class ComplexGeometryWorkspace(QWidget):
     def _edit_error(self, exc: Exception) -> None:
         text = str(exc)
         tab = self.new_tab or self._selected_tab()
-        if "ya está dentro de" in text and tab == bk.TAB_MODULE and self.new_tab is None:
-            text += (" Un Duplicate copia también las hijas de la tabla, que ya están en el módulo de antes: para "
-                     "copiar un módulo con todo lo que tiene dentro, use un CLONE (pestaña Clone).")
-        self._say(f"No se ha hecho: {text}", ERROR_STYLE)
+        if "is already inside" in text and tab == bk.TAB_MODULE and self.new_tab is None:
+            text += (" A Duplicate also copies the daughters in the table, which are already in the original module: "
+                     "to copy a module with everything inside it, use a CLONE (Clone tab).")
+        self._say(f"Not done: {text}", ERROR_STYLE)
         field = getattr(exc, "field", None)
         if field and tab:
             self.tab_widgets[tab].focus_field(field)
@@ -716,10 +716,10 @@ class ComplexGeometryWorkspace(QWidget):
         follow = list(getattr(self.host, "last_follow_notes", []) or [])
         text = what + (" " + " ".join(notes) if notes else "")
         if follow:
-            text += " En el .in: " + "; ".join(follow) + "."
+            text += " In the .in: " + "; ".join(follow) + "."
         new = self._new_case_errors()
         if new:  # hecho, pero penhmain no podría simular así: se dice aquí (el panel de mensajes no se ve)
-            text += " Atención: " + new[0] + (f" (y {len(new) - 1} más en el panel de mensajes)" if len(new) > 1
+            text += " Warning: " + new[0] + (f" (and {len(new) - 1} more in the “Messages” panel)" if len(new) > 1
                                                else "")
             self._say(text, ERROR_STYLE)
             return
@@ -743,15 +743,15 @@ class ComplexGeometryWorkspace(QWidget):
 
         # Un Modify también puede hacer desaparecer cuerpos que nombra el .in (p. ej. el módulo de un CLONE, el
         # fichero de un INCLUDE): como al borrar, se pregunta antes.
-        if not self._confirm_in_loss(fn, "Modify", f"Reescribir {title}", renames):
+        if not self._confirm_in_loss(fn, "Modify", f"Rewriting {title}", renames):
             return
         res = self._edit(f"Modify {title}", fn, renames)
         if res is not None:
             self.select_block(res.index)
             if self.committed_text() == before:
-                self._say("Sin cambios: el bloque ya estaba así.", INFO_STYLE)
+                self._say("No changes: the block was already like that.", INFO_STYLE)
             else:
-                self._report(f"{bk.block_title(self.doc.elements[res.index])} reescrito.", res)
+                self._report(f"{bk.block_title(self.doc.elements[res.index])} rewritten.", res)
 
     def add(self, tab: str) -> None:
         form = self._form(tab)
@@ -768,7 +768,7 @@ class ComplexGeometryWorkspace(QWidget):
         if res is not None:
             self.new_tab = None
             self.select_block(res.index)
-            self._report(f"Añadido {bk.block_title(self.doc.elements[res.index])}.", res)
+            self._report(f"Added {bk.block_title(self.doc.elements[res.index])}.", res)
 
     def delete(self, tab: str) -> None:
         i = self.sel
@@ -779,7 +779,7 @@ class ComplexGeometryWorkspace(QWidget):
         def fn(doc, geo):
             return bk.delete_block(doc, i)
 
-        if not self._confirm_in_loss(fn, "Delete", f"Borrar {title}"):
+        if not self._confirm_in_loss(fn, "Delete", f"Deleting {title}"):
             return
         blocks = self._blocks()
         before = [k for k in blocks if k < i]
@@ -787,7 +787,7 @@ class ComplexGeometryWorkspace(QWidget):
         if res is not None:
             # Queda elegido el bloque de antes: un Add después va donde estaba el borrado.
             self.select_block(before[-1] if before else None)
-            self._report(f"Borrado {title}.", res)
+            self._report(f"Deleted {title}.", res)
 
     def _confirm_in_loss(self, fn, title: str, doing: str, renames: dict | None = None) -> bool:
         """Si el cambio ``fn`` hace desaparecer cuerpos que nombra el .in (el del bloque, los de un módulo, las copias
@@ -806,15 +806,15 @@ class ComplexGeometryWorkspace(QWidget):
             return True
         shown = "\n".join(f"    {t.strip()}" for t in lost[:10]) + ("\n    …" if len(lost) > 10 else "")
         r = QMessageBox.question(
-            self, title, f"{doing} quita del .in {plural(len(lost), 'línea', 'líneas')} (las de los cuerpos que "
-            f"desaparecen y las de los detectores que se quedan sin cuerpos):\n\n{shown}\n\nSe quitan en el mismo paso "
-            "de deshacer. ¿Seguir?",
+            self, title, f"{doing} removes {plural(len(lost), 'line')} from the .in (those of the bodies that "
+            f"disappear and those of the detectors left without bodies):\n\n{shown}\n\nThey are removed in the "
+            "same undo step. Continue?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
         return r == QMessageBox.StandardButton.Yes
 
     def new(self, tab: str) -> None:
         """New: la pestaña vacía (con una etiqueta libre propuesta); las demás, bloqueadas hasta Add o Cancel."""
-        if not self.confirm_discard("empezar un bloque nuevo"):
+        if not self.confirm_discard("start a new block"):
             return
         self._preview_timer.stop()
         self.drop_preview()
@@ -831,15 +831,15 @@ class ComplexGeometryWorkspace(QWidget):
             form.label = label
         w.set_form(form)
         self._update_buttons()
-        self._say(f"Bloque nuevo: escriba los campos de «{TAB_TITLES[tab]}» y pulse Add (irá detrás del bloque "
-                  "elegido); Cancel para dejarlo.", INFO_STYLE)
+        self._say(f"New block: fill in the fields of “{TAB_TITLES[tab]}” and press Add (it goes after the selected "
+                  "block); Cancel to leave it.", INFO_STYLE)
         if hasattr(w, "label"):
             w.label.setFocus()
             w.label.selectAll()
 
     def cancel(self, tab: str) -> None:
         self.select_block(self.sel, scroll=False)
-        self._say("Descartado lo escrito.", INFO_STYLE)
+        self._say("Discarded what was typed.", INFO_STYLE)
 
     def _on_form_changed(self, tab: str) -> None:
         self._dirty.add(tab)
@@ -854,19 +854,18 @@ class ComplexGeometryWorkspace(QWidget):
     def _browse_include(self) -> None:
         s = self.host.session
         folder = str(s.base_dir) if s is not None else ""
-        path, _ = QFileDialog.getOpenFileName(self, "Fichero incluido", folder, "Todos los ficheros (*)")
+        path, _ = QFileDialog.getOpenFileName(self, "Included file", folder, "All files (*)")
         if not path:
             return
         p = Path(path)
         if s is not None and p.parent.resolve() != Path(s.base_dir).resolve():
-            QMessageBox.information(self, "ARGUS", "PENGEOM busca los ficheros incluidos en la carpeta de trabajo de "
-                                                   f"penhmain ({s.base_dir}): copie allí el fichero y elíjalo de "
-                                                   "nuevo.")
+            QMessageBox.information(self, "ARGUS", "PENGEOM looks for included files in the working folder of penhmain "
+                                                   f"({s.base_dir}): copy the file there and choose it again.")
             return
         if len(p.name) > bk.MAX_FILENAME:
-            QMessageBox.information(self, "ARGUS", f"«{p.name}» tiene {len(p.name)} caracteres y PENGEOM solo lee "
-                                                   f"{bk.MAX_FILENAME} (CHARACTER*12): cámbiele el nombre al fichero "
-                                                   "y elíjalo de nuevo.")
+            QMessageBox.information(self, "ARGUS", f"“{p.name}” has {len(p.name)} characters and PENGEOM "
+                                                   f"reads only {bk.MAX_FILENAME} (CHARACTER*12): rename the "
+                                                   "file and choose it again.")
             return
         w = self.tab_widgets[bk.TAB_INCLUDE]
         w.file.setText(p.name)
@@ -904,7 +903,7 @@ class ComplexGeometryWorkspace(QWidget):
     def _go(self, i: int) -> None:
         if i == self.sel and self.pending_tab() is not None:
             return  # ya está elegido (y lo escrito sin aplicar se queda)
-        if self.confirm_discard("elegir otro bloque"):
+        if self.confirm_discard("select another block"):
             self.select_block(i)
 
     def _can_navigate(self) -> bool:
@@ -922,9 +921,9 @@ class ComplexGeometryWorkspace(QWidget):
         blocks = self._blocks()
         title = bk.block_title(self.doc.elements[i])
         if i in blocks and not 0 <= blocks.index(i) + delta < len(blocks):
-            self._say(f"{title} ya es el {'primer' if delta < 0 else 'último'} bloque.", INFO_STYLE)
+            self._say(f"{title} is already the {'first' if delta < 0 else 'last'} block.", INFO_STYLE)
             return
-        if not self.confirm_discard("mover el bloque"):
+        if not self.confirm_discard("move the block"):
             return
         s = self.host.session
 
@@ -940,29 +939,29 @@ class ComplexGeometryWorkspace(QWidget):
             if change is not None:
                 r = QMessageBox.question(
                     self, "Move block",
-                    f"Mover {title} cambia la geometría, no solo el orden: {change} (PENGEOM aplica las "
-                    "transformaciones de los módulos en el orden en que se definen, y con superficies compartidas el "
-                    "orden importa).\n\n¿Moverlo igualmente?",
+                    f"Moving {title} changes the geometry, not only the order: {change} (PENGEOM applies the "
+                    "transformations of the modules in the order in which they are defined, and with shared surfaces "
+                    "the order matters).\n\nMove it anyway?",
                     QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.No)
                 if r != QMessageBox.StandardButton.Yes:
                     return
         res = self._edit(f"Move block {'up' if delta < 0 else 'down'}: {title}", fn)
         if res is not None:
             self.select_block(res.index)
-            self._report(f"{title}: {'subido' if delta < 0 else 'bajado'} un bloque.", res)
+            self._report(f"{title}: moved {'up' if delta < 0 else 'down'} one block.", res)
 
     def relabel(self) -> None:
         s = self.host.session
         if s is None or not s.ok or self.host.geo_ctrl is None or self.manual:
             return
-        if not self.confirm_discard("hacer Relabel"):
+        if not self.confirm_discard("run Relabel"):
             return
         r = QMessageBox.question(
             self, "Relabel",
-            "Relabel cambia las etiquetas de las superficies, los cuerpos, los módulos, los clones y el CT por los "
-            "números que les da PENGEOM (los de geometry.rep, y los que usa penhmain en el .in), con todas sus "
-            "referencias. Los clones y los INCLUDE se quedan como están (sus copias cuentan en la numeración, así "
-            "que puede haber saltos). El .in abierto sigue a los cuerpos.\n\nSe puede deshacer. ¿Seguir?",
+            "Relabel replaces the labels of the surfaces, bodies, modules, clones and the CT with the numbers that "
+            "PENGEOM assigns to them (the ones in geometry.rep and the ones penhmain uses in the .in), with all their "
+            "references. Clones and INCLUDEs stay as they are (their copies count in the numbering, so there may be "
+            "gaps). The open .in follows the bodies.\n\nThis can be undone. Continue?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes)
         if r != QMessageBox.StandardButton.Yes:
             return
@@ -978,7 +977,7 @@ class ComplexGeometryWorkspace(QWidget):
 
             change = geometry_change(before, after, renumber_map(before, after, renames))
             if change is not None:
-                raise EditError(f"Relabel cambiaría la geometría ({change}).")
+                raise EditError(f"Relabel would change the geometry ({change}).")
 
         fn.check = same_geometry
         sel = self.sel
@@ -988,9 +987,9 @@ class ComplexGeometryWorkspace(QWidget):
         if res is not None:
             self.select_block(sel, scroll=False)
             if ctrl is not None and ctrl.text == before:  # ya lo estaban: no se ha cambiado nada
-                self._say("Las etiquetas ya son los números de PENGEOM: no ha cambiado nada.", NOTE_STYLE)
+                self._say("The labels are already the PENGEOM numbers: nothing has changed.", NOTE_STYLE)
             else:
-                self._report("Etiquetas renumeradas con los números de PENGEOM.", res)
+                self._report("Labels renumbered with the PENGEOM numbers.", res)
 
     # ------------------------------------------------------------------------------------------------------------------
     # Manual edit
@@ -1002,7 +1001,7 @@ class ComplexGeometryWorkspace(QWidget):
             self.start_manual()
 
     def start_manual(self) -> None:
-        if self.doc is None or not self.confirm_discard("escribir a mano"):
+        if self.doc is None or not self.confirm_discard("write by hand"):
             return
         self._preview_timer.stop()
         self.drop_preview()
@@ -1027,9 +1026,9 @@ class ComplexGeometryWorkspace(QWidget):
         self._update_buttons()
         self.host._update_actions()  # (las ediciones de la geometría desde otros sitios, bloqueadas)
         self._on_cursor_moved()
-        self._say("Manual edit: escriba en el texto; la geometría se ve al momento si PENGEOM la acepta. «End manual "
-                  "edit» lo aplica (un paso de deshacer); «Cancel edit» lo descarta. Mientras tanto no se edita la "
-                  "geometría desde otros sitios.", INFO_STYLE)
+        self._say("Manual edit: write in the text; the geometry is shown at once if PENGEOM accepts it. “End "
+                  "manual edit” applies it (one undo step); “Cancel edit” discards it. Meanwhile, the geometry "
+                  "cannot be edited from elsewhere.", INFO_STYLE)
 
     def _on_cursor_moved(self) -> None:
         """Escribiendo a mano, dónde está el cursor (las columnas importan en un .geo), como en PenGeomJar."""
@@ -1052,13 +1051,14 @@ class ComplexGeometryWorkspace(QWidget):
         try:
             s = preview_text(self.host.session, text)
         except Exception as exc:  # noqa: BLE001 - lo que no se pueda ni leer se dice y ya
-            self._say(f"No se puede leer el texto: {exc}", ERROR_STYLE)
+            self._say(f"The text cannot be read: {exc}", ERROR_STYLE)
             return
         self._show_problems(s)
         if s.ok:
             self.preview = _Preview("manual", text, s, None, None)
             self.host.show_preview(s)
-            self._say("Manual edit: PENGEOM acepta el texto (se ve en la geometría). «End manual edit» lo aplica.",
+            self._say("Manual edit: PENGEOM accepts the text (it is shown in the geometry). “End "
+                      "manual edit” applies it.",
                       NOTE_STYLE)
         else:
             if self.preview is not None:
@@ -1066,8 +1066,8 @@ class ComplexGeometryWorkspace(QWidget):
                 self.host.show_preview(None)
             first = next((d for d in s.diagnostics if d.severity == Severity.ERROR), None)
             where = self.where(first, s.doc.path)
-            self._say("Manual edit: PENGEOM no aceptaría el texto — " + (where + first.message if first else "")
-                      + " (la geometría sigue como estaba).", ERROR_STYLE)
+            self._say("Manual edit: PENGEOM would not accept the text — " + (where + first.message if first else "")
+                      + " (the geometry stays as it was).", ERROR_STYLE)
 
     def end_manual(self, ask_to_continue: bool = True) -> None:
         """End manual edit: el texto escrito pasa a ser la geometría (si PENGEOM no lo acepta, se pregunta)."""
@@ -1081,7 +1081,7 @@ class ComplexGeometryWorkspace(QWidget):
             if not check.ok:
                 first = next((d for d in check.diagnostics if d.severity == Severity.ERROR), None)
                 where = self.where(first, check.doc.path)
-                msg = (where[:1].upper() + where[1:] + first.message) if first is not None else "error desconocido"
+                msg = (where[:1].upper() + where[1:] + first.message) if first is not None else "unknown error"
                 if ask_to_continue and not self.ask_apply_broken(msg):
                     return
             line = self.text.textCursor().blockNumber()
@@ -1091,7 +1091,7 @@ class ComplexGeometryWorkspace(QWidget):
             self.refresh()
             if self.session is not None and self.session.ok:
                 self.select_block(bk.block_at_line(self.doc, line))  # como PenGeomJar: el bloque del cursor
-                self._report("Aplicado lo escrito a mano (un paso de deshacer).", None)
+                self._report("Applied what was written by hand (one undo step).", None)
         else:
             self._leave_manual()
             self.refresh()
@@ -1099,10 +1099,10 @@ class ComplexGeometryWorkspace(QWidget):
     def ask_apply_broken(self, msg: str) -> bool:
         """¿Aplicar un texto que PENGEOM no acepta? (False: seguir editando)."""
         box = QMessageBox(QMessageBox.Icon.Warning, "End manual edit",
-                          f"PENGEOM no aceptaría la geometría:\n\n{msg}\n\nSi se aplica así, la geometría no se verá "
-                          "ni se podrá editar con las pestañas hasta corregirla.", parent=self)
-        keep = box.addButton("Seguir editando", QMessageBox.ButtonRole.RejectRole)
-        apply = box.addButton("Aplicar así", QMessageBox.ButtonRole.AcceptRole)
+                          f"PENGEOM would not accept the geometry:\n\n{msg}\n\nIf it is applied as it is, the geometry "
+                          "will not be shown and cannot be edited with the tabs until it is corrected.", parent=self)
+        keep = box.addButton("Keep editing", QMessageBox.ButtonRole.RejectRole)
+        apply = box.addButton("Apply anyway", QMessageBox.ButtonRole.AcceptRole)
         box.setDefaultButton(keep)
         box.exec()
         return box.clickedButton() is apply
@@ -1113,7 +1113,7 @@ class ComplexGeometryWorkspace(QWidget):
         self._manual_timer.stop()
         self._leave_manual()
         self.refresh()
-        self._say("Descartado lo escrito a mano.", INFO_STYLE)
+        self._say("Discarded what was written by hand.", INFO_STYLE)
 
     def _leave_manual(self) -> None:
         self.manual = False
@@ -1174,7 +1174,7 @@ class ComplexGeometryWorkspace(QWidget):
             form = w.form()
         except bk.BlockError as exc:
             self.drop_preview()
-            self._say(f"Vista previa: {exc}", INFO_STYLE)
+            self._say(f"Preview: {exc}", INFO_STYLE)
             return
         sel = self.sel
         out: list = []
@@ -1188,7 +1188,7 @@ class ComplexGeometryWorkspace(QWidget):
             text, new = preview_edit(s, fn)
         except EditError as exc:
             self.drop_preview()
-            self._say(f"Vista previa: no se podría hacer — {exc}", ERROR_STYLE)
+            self._say(f"Preview: it could not be done — {exc}", ERROR_STYLE)
             return
         res = out[-1]
         el = new.doc.elements[res.index] if res.index is not None and res.index < len(new.doc.elements) else None
@@ -1202,9 +1202,9 @@ class ComplexGeometryWorkspace(QWidget):
             self._trace(new, el, pending=True)
         else:
             self.host.view.set_surface_traces([])
-        how = ("pulse Add para añadirlo" if op == "add" else
-               "pulse Modify para aplicarlo a este bloque (o Duplicate para añadirlo como un bloque nuevo)")
-        self._say(f"Vista previa (sin aplicar): {how}, o Cancel para descartarlo."
+        how = ("press Add to add it" if op == "add" else
+               "press Modify to apply it to this block (or Duplicate to add it as a new block)")
+        self._say(f"Preview (not applied): {how}, or Cancel to discard it."
                   + (" " + " ".join(res.notes) if res.notes else ""), NOTE_STYLE)
 
     def drop_preview(self) -> None:

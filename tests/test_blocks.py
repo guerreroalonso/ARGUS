@@ -192,7 +192,7 @@ def test_modify_label_renames_its_references():
 
 def test_modify_refuses_a_label_that_already_exists():
     doc = _doc(CHAIR)
-    with pytest.raises(bk.BlockError, match="Ya hay otra superficie con la etiqueta «2»"):
+    with pytest.raises(bk.BlockError, match="There is already another surface with the label “2”"):
         def fn(d, g):
             f = bk.form_of(d.elements[0], d)
             f.label = "2"
@@ -221,7 +221,7 @@ def test_modify_body_tables_keep_order_and_sides():
         f.surfaces = [(s, -side if s.strip() == "8" else side) for s, side in f.surfaces]
         return bk.modify_block(d, i, f, g)
 
-    with pytest.raises(EditError, match="punteros de lado opuestos"):
+    with pytest.raises(EditError, match="opposite side pointers"):
         _apply(doc, flip)
 
 
@@ -246,15 +246,15 @@ def test_new_items_go_after_their_kind():
 # ---------------------------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("change, field, message", [
-    (lambda f: f.params.__setitem__("X-SCALE", bk.Param("X-SCALE", "abc")), "X-SCALE", "no es un número"),
-    (lambda f: f.params.__setitem__("X-SCALE", bk.Param("X-SCALE", "-1")), "X-SCALE", "mayor que 1.0E-15"),
-    (lambda f: f.params.__setitem__("Y-SCALE", bk.Param("Y-SCALE", "", "3")), "Y-SCALE", "escriba también un valor"),
+    (lambda f: f.params.__setitem__("X-SCALE", bk.Param("X-SCALE", "abc")), "X-SCALE", "is not a number"),
+    (lambda f: f.params.__setitem__("X-SCALE", bk.Param("X-SCALE", "-1")), "X-SCALE", "greater than 1.0E-15"),
+    (lambda f: f.params.__setitem__("Y-SCALE", bk.Param("Y-SCALE", "", "3")), "Y-SCALE", "write a value as well"),
     (lambda f: f.params.__setitem__("OMEGA", bk.Param("OMEGA", "1", "51")), "OMEGA.index",
-         r"entre 0 \(ninguno\) y 50"),
+         r"between 0 \(none\) and 50"),
     (lambda f: setattr(f, "indices", (0, 0, 0, 0, 0)), "indices", r"Surface \(implicit\)"),
-    (lambda f: setattr(f, "label", "ABCDE"), "label", "como máximo 4"),
-    (lambda f: setattr(f, "label", "A(B"), "label", "paréntesis"),
-    (lambda f: setattr(f, "description", "x" * 60), "description", "caben 55"),
+    (lambda f: setattr(f, "label", "ABCDE"), "label", "at most 4"),
+    (lambda f: setattr(f, "label", "A(B"), "label", "parentheses"),
+    (lambda f: setattr(f, "description", "x" * 60), "description", "55 fit"),
 ])
 def test_form_errors_name_the_field(change, field, message):
     doc = _doc(CHAIR)
@@ -280,16 +280,16 @@ def test_numbers_like_the_user_writes_them():
 def test_body_material_and_tables_are_checked():
     doc = _doc(CHAIR)
     f = bk.form_of(doc.elements[_index(doc, "BODY (1)")], doc)
-    for material, msg in (("", "Falta el número de material"), ("x", "no es un número entero"),
-                          ("9999", "caja CT"), ("-2", "entre 0")):
+    for material, msg in (("", "The material number is missing"), ("x", "is not an integer"),
+                          ("9999", "CT box"), ("-2", "between 0")):
         g = bk.BodyForm(**{**f.__dict__, "material": material})
         with pytest.raises(bk.BlockError, match=msg):
             bk.element_of(g, doc)
     g = bk.BodyForm(**{**f.__dict__, "surfaces": f.surfaces + [("1", 1)]})
-    with pytest.raises(bk.BlockError, match="dos veces"):
+    with pytest.raises(bk.BlockError, match="appears twice"):
         bk.element_of(g, doc)
     g = bk.BodyForm(**{**f.__dict__, "bodies": ["2"], "modules": ["2"]})
-    with pytest.raises(bk.BlockError, match="dos veces"):
+    with pytest.raises(bk.BlockError, match="appears twice"):
         bk.element_of(g, doc)
 
 
@@ -305,7 +305,7 @@ def test_add_after_the_selected_block_with_a_free_label():
         return bk.add_block(d, 0, f, g)
 
     after, new, geo, res = _apply(doc, fn)
-    assert res.index == 1 and "ya existe" in res.notes[0]
+    assert res.index == 1 and "already exists" in res.notes[0]
     el = new.elements[1]
     assert isinstance(el, SurfaceElement) and el.label.strip() == bk.free_label(doc, bk.TAB_SURFACE)
     lines = after.splitlines()
@@ -322,7 +322,7 @@ def test_add_moves_below_what_it_names_and_before_end():
         return bk.add_block(d, 0, form, g)  # elegido el bloque 0, pero usa la superficie 2
 
     after, new, geo, res = _apply(doc, fn)
-    assert res.index == 2 and "PENGEOM exige" in res.notes[0]
+    assert res.index == 2 and "PENGEOM requires" in res.notes[0]
     assert bk.block_title(new.elements[2]) == "BODY (B1)" and isinstance(new.elements[3], EndElement)
     # Sin bloque elegido: al final, antes de END.
     after2, new2, geo2, res2 = _apply(new, lambda d, g: bk.add_block(d, None, bk.SurfaceForm("9"), g))
@@ -359,7 +359,7 @@ def test_add_to_an_empty_geometry_builds_it_block_by_block(tmp_path, need_probe)
 
 def test_delete_refuses_what_others_use_and_takes_the_comments(tmp_path):
     doc = _doc(CHAIR)
-    with pytest.raises(bk.BlockError, match="lo usa BODY"):
+    with pytest.raises(bk.BlockError, match="is used by BODY"):
         _apply(doc, lambda d, g: bk.delete_block(d, 0))
     text = ("T\n" + Z + "\nC la esfera\nSURFACE (   1)\nINDICES=( 1, 1, 1, 0,-1)\n" + Z + "\nC sin usar\n"
             "SURFACE (   2)\nINDICES=( 0, 0, 0, 1, 0)\n" + Z + "\nBODY    (   1)\nMATERIAL(   1)\n"
@@ -377,7 +377,7 @@ def test_move_blocks_and_definition_order():
     assert res.index == 0 and bk.block_title(new.elements[0]) == "SURFACE (2)"
     assert after.splitlines()[4] == "SURFACE (   2)   leg (cylinder)"
     i = _index(doc, "BODY (1)")  # subirlo por encima de sus superficies: PENGEOM no lo aceptaría
-    with pytest.raises(EditError, match="no está definida"):
+    with pytest.raises(EditError, match="is not defined"):
         _apply(doc, lambda d, g: _move_many(d, i, i))
     last = max(bk.editable_blocks(doc))
     after3, new3, geo3, res3 = _apply(doc, lambda d, g: bk.move_block(d, last, 1))  # no pasa de END
@@ -570,4 +570,4 @@ def test_a_typed_label_finds_the_one_in_the_file():
         "B2", "fuera", "2", surfaces=[("S1", 1)]), g))
     assert "SURFACE (S1  ), SIDE POINTER=(+1)" in after and geo.ok
     after2, new2, geo2, res = _apply(doc, lambda d, g: bk.add_block(d, 1, bk.form_of(d.elements[1], d), g))
-    assert geo2.ok and "ya existe" in res.notes[0]  # Duplicate de «B1  »: su superficie sigue siendo «S1  »
+    assert geo2.ok and "already exists" in res.notes[0]  # Duplicate de «B1  »: su superficie sigue siendo «S1  »

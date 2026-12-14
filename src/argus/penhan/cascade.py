@@ -73,8 +73,12 @@ from .materials import hadron_data_needed
 from .programs import HOST, NO_WINDOW, Launch, decode_output, exe_info, launch_for, wsl_executable
 from .simfolder import SimPlan, plan_folder
 
-CASCADE_DIR = "cascada"
-MANIFEST = "argus-cascada.json"
+CASCADE_DIR = "showers"
+MANIFEST = "argus-showers.json"
+# Before 0.18.0 (Spanish interface) the folders were «cascada», «cascada-2»… with «argus-cascada.json»: they are
+# still found and continued in their own folder.
+LEGACY_CASCADE_DIRS = ("cascada",)
+LEGACY_MANIFESTS = ("argus-cascada.json",)
 MANIFEST_VERSION = 2  # 1: ARGUS 0.13.0 (otra firma; sin RSEED, la segunda ejecución repetía las lluvias de la primera)
 DEFAULT_SHOWERS = 1000
 NPSHOW_DEFAULT = 50  # penhmain.f: NPSHOW = MIN(LTRACK, 50)
@@ -85,11 +89,13 @@ MAX_SEED_PAIR = 1001  # pares precalculados de RAND0
 RUN_SCRIPT = "argus-run.sh"
 PID_FILE = "argus-pid"
 RC_FILE = "argus-rc"
-LAUNCH_LOG = "argus-lanzador.out"
+LAUNCH_LOG = "argus-launcher.out"
+LEGACY_LAUNCH_LOGS = ("argus-lanzador.out",)  # before 0.18.0
 OUTPUT = "penhmain.out"
 PSF_CHUNK = "argus-psf.dat"
 PSF_RECORD = 136  # caracteres de cada línea del espacio de fases que lee penhmain (RDPSF)
-CUT_PREFIX = "argus-corte-"  # carpetas temporales de los cortes (dentro de la de la cascada)
+CUT_PREFIX = "argus-cut-"  # carpetas temporales de los cortes (dentro de la de la cascada)
+LEGACY_CUT_PREFIXES = ("argus-corte-",)  # before 0.18.0
 CUT_ROUNDS = 3  # vueltas de cortes por ejecución (la segunda y la tercera, solo si algo no cuadra)
 PROBE_TIMEOUT = 300.0
 PID_WAIT = 20.0  # lo que se espera a que WSL arranque y apunte el PID de penhmain (para pararlo)
@@ -224,7 +230,7 @@ def run_seeds(case: tuple[int, int], n: int) -> list[tuple[int, int]]:
     k = 1
     while len(out) < n:
         if k > MAX_SEED_PAIR:
-            raise ValueError(f"penhmain tiene {MAX_SEED_PAIR} pares de semillas: no caben {fmt_int(n)} ejecuciones")
+            raise ValueError(f"penhmain has {MAX_SEED_PAIR} pre-calculated seed pairs: too few for {fmt_int(n)} runs")
         if k not in used:
             out.append((-k, 0))
         k += 1
@@ -437,6 +443,8 @@ class CascadeInfo:
 
 def read_manifest(folder: str | os.PathLike) -> CascadeInfo | None:
     p = Path(folder) / MANIFEST
+    if not p.is_file():
+        p = next((Path(folder) / n for n in LEGACY_MANIFESTS if (Path(folder) / n).is_file()), p)
     try:
         data = json.loads(p.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -493,7 +501,7 @@ def find_cascades(case_folder: str | os.PathLike, case: str | None = None) -> li
     except OSError:
         return []
     for d in subs:
-        if d.is_dir() and d.name.lower().startswith(CASCADE_DIR):
+        if d.is_dir() and d.name.lower().startswith((CASCADE_DIR, *LEGACY_CASCADE_DIRS)):
             info = read_manifest(d)
             if info is not None and (case is None or os.path.normcase(info.case) == os.path.normcase(case)):
                 out.append(info)
@@ -535,6 +543,15 @@ def _read_small(p: Path, limit: int = 20000) -> str | None:
         return None
 
 
+def _launch_log(d: Path) -> str | None:
+    """What the launcher wrote in the run folder (the name before 0.18.0 too)."""
+    for name in (LAUNCH_LOG, *LEGACY_LAUNCH_LOGS):
+        text = _read_small(d / name)
+        if text is not None:
+            return text
+    return None
+
+
 def _last_lines(text: str | None, n: int = 3) -> str:
     lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
     out = " · ".join(lines[-n:])
@@ -553,20 +570,20 @@ def run_state(run_dir: str | os.PathLike) -> RunState:
     rc = _read_small(d / RC_FILE, 2000)
     rc = rc.strip() if rc is not None else None
     if rc and rc.startswith("lanzar:"):
-        return RunState("error", f"no se ha podido lanzar penhmain:{rc[len('lanzar:'):]}")
+        return RunState("error", f"penhmain could not be started:{rc[len('lanzar:'):]}")
     if rc == "cancelada":
         return RunState("pendiente")
     err = log_error(text) if text else None
     if not err and rc:
-        err = log_error(_read_small(d / LAUNCH_LOG) or "")
+        err = log_error(_launch_log(d) or "")
     if err:
         return RunState("error", err)
     if rc:  # el proceso ha terminado sin «*** END ***»
-        why = _last_lines(text) or _last_lines(_read_small(d / LAUNCH_LOG))
-        code = f" (código {rc})" if rc not in ("0", "tiempo") else ""
+        why = _last_lines(text) or _last_lines(_launch_log(d))
+        code = f" (exit code {rc})" if rc not in ("0", "tiempo") else ""
         if rc == "tiempo":
-            return RunState("error", "penhmain no ha terminado a tiempo" + (f": {why}" if why else ""))
-        return RunState("error", f"penhmain ha terminado sin acabar la simulación{code}" + (f": {why}" if why else ""))
+            return RunState("error", "penhmain did not finish in time" + (f": {why}" if why else ""))
+        return RunState("error", f"penhmain ended without finishing the simulation{code}" + (f": {why}" if why else ""))
     if text is None:
         return RunState("pendiente")
     return RunState("simulando")
@@ -641,8 +658,9 @@ def _windows_process(pid: int, access: int):  # pragma: no cover - solo en Windo
     return ctypes.windll.kernel32.OpenProcess(access, False, int(pid))
 
 
-def _windows_alive(pid: int, run_dir: Path) -> bool:  # pragma: no cover - solo en Windows
-    """¿Sigue el proceso ``pid`` y es un programa de la carpeta de la ejecución (no otro con el PID reutilizado)?"""
+def _windows_alive(pid: int, run_dir: Path, exe_dir: Path | None = None) -> bool:  # pragma: no cover - solo en Windows
+    """¿Sigue el proceso ``pid`` y es un programa de la carpeta de la ejecución (no otro con el PID reutilizado)?
+    0.23.0: ``exe_dir``, the folder of PENHAN of ARGUS, which runs in its place (not from the folder of the run)."""
     import ctypes
     from ctypes import wintypes
 
@@ -658,7 +676,8 @@ def _windows_alive(pid: int, run_dir: Path) -> bool:  # pragma: no cover - solo 
         size = wintypes.DWORD(len(buf))
         if k32.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(size)):
             image = os.path.normcase(os.path.abspath(os.path.dirname(buf.value)))
-            return image == os.path.normcase(os.path.abspath(str(run_dir)))
+            dirs = [run_dir] + ([exe_dir] if exe_dir is not None else [])
+            return any(image == os.path.normcase(os.path.abspath(str(d))) for d in dirs)
         return True
     finally:
         k32.CloseHandle(h)
@@ -680,8 +699,9 @@ def _wsl_run(run_dir: Path, script: str) -> int:
     return r.returncode
 
 
-def pid_alive(run_dir: str | os.PathLike, launch: Launch) -> bool:
-    """¿Sigue en marcha el penhmain de esta ejecución (el del PID apuntado, en esta carpeta)?"""
+def pid_alive(run_dir: str | os.PathLike, launch: Launch, exe_dir: str | os.PathLike | None = None) -> bool:
+    """¿Sigue en marcha el penhmain de esta ejecución (el del PID apuntado, en esta carpeta)? ``exe_dir`` (0.23.0):
+    the folder of PENHAN of ARGUS, which runs in its place."""
     run_dir = Path(run_dir)
     pid = _read_pid(run_dir)
     if pid is None:
@@ -690,7 +710,7 @@ def pid_alive(run_dir: str | os.PathLike, launch: Launch) -> bool:
         if launch.how == "wsl":
             return _wsl_run(run_dir, _wsl_same_folder(pid)) == 0
         if os.name == "nt":
-            return _windows_alive(pid, run_dir)
+            return _windows_alive(pid, run_dir, Path(exe_dir) if exe_dir else None)
         os.kill(pid, 0)
     except (ProcessLookupError, PermissionError):  # no existe, o es de otro usuario (no es el nuestro)
         return False
@@ -707,8 +727,10 @@ def pid_alive(run_dir: str | os.PathLike, launch: Launch) -> bool:
     return True
 
 
-def kill_pid(run_dir: str | os.PathLike, launch: Launch) -> None:
-    """Para el penhmain de una ejecución por su PID (una de otra sesión de ARGUS, o la que lanza WSL)."""
+def kill_pid(run_dir: str | os.PathLike, launch: Launch, exe_dir: str | os.PathLike | None = None) -> None:
+    """Para el penhmain de una ejecución por su PID (una de otra sesión de ARGUS, o la que lanza WSL). ``exe_dir``
+    (0.23.0): the folder of PENHAN of ARGUS (on Windows its processes of «-j N» die with it: they are in its job;
+    on Linux, they end when it ends)."""
     run_dir = Path(run_dir)
     pid = _read_pid(run_dir)
     if pid is None:
@@ -720,12 +742,12 @@ def kill_pid(run_dir: str | os.PathLike, launch: Launch) -> None:
         elif os.name == "nt":  # pragma: no cover - solo en Windows
             import ctypes
 
-            if _windows_alive(pid, run_dir):
+            if _windows_alive(pid, run_dir, Path(exe_dir) if exe_dir else None):
                 h = _windows_process(pid, 0x0001)  # PROCESS_TERMINATE
                 if h:
                     ctypes.windll.kernel32.TerminateProcess(h, 1)
                     ctypes.windll.kernel32.CloseHandle(h)
-        elif pid_alive(run_dir, launch):
+        elif pid_alive(run_dir, launch, exe_dir):
             try:
                 os.killpg(pid, 9)
             except OSError:
@@ -915,8 +937,8 @@ def _psf_chunk(sel: list[PsfShower], first: int, last: int, names: list[str]) ->
     latin-1, como se leen: byte a byte). La cabecera, en latin-1 (con un guion largo, que no lo es, salía
     «lluvias 51?100»: 0.17.3)."""
     shown = ", ".join(n.strip() for n in names)
-    head = (f"# ARGUS (cascada): las lluvias con N = {first} a {last} del espacio de fases {shown} (las líneas, "
-            "tal cual).\n")
+    head = (f"# ARGUS (showers): the showers with N = {first} to {last} from the phase-space file {shown} (lines "
+            "copied unchanged).\n")
     body = "\n".join(ln for s in sel for ln in s.lines) + "\n"
     return (head + body).encode("latin-1", errors="replace")
 
@@ -947,13 +969,13 @@ def record_cut(run_dir: str | os.PathLike, b: int, points: dict[int, int] | None
     """Apunta en ``argus-cortes.json`` de la ejecución lo que ha dicho el corte tras ``b`` lluvias (los puntos que había
     escrito penhmain de cada tipo de partícula) o por qué no ha servido. Si los .trk de la ejecución han cambiado desde
     los cortes anteriores, estos ya no valen."""
-    from ..results.shower import CUTS_FILE, trk_files
+    from ..results.shower import CUTS_FILE, cuts_path, trk_files
 
     run_dir = Path(run_dir)
     with _CUTS_LOCK:
         p = run_dir / CUTS_FILE
         files = trk_files(run_dir)
-        data = _read_json(p)
+        data = _read_json(cuts_path(run_dir))
         if data.get("kind") != "cortes" or data.get("files") != files:
             data = {"kind": "cortes", "version": 1, "files": files, "cuts": {}, "failed": {}}
         data.setdefault("cuts", {})
@@ -962,7 +984,7 @@ def record_cut(run_dir: str | os.PathLike, b: int, points: dict[int, int] | None
             data["cuts"][str(int(b))] = {str(int(k)): int(v) for k, v in points.items()}
             data["failed"].pop(str(int(b)), None)
         else:
-            data["failed"][str(int(b))] = error or "no ha servido"
+            data["failed"][str(int(b))] = error or "did not work"
         try:
             _write_json(p, data)
         except OSError:
@@ -971,9 +993,9 @@ def record_cut(run_dir: str | os.PathLike, b: int, points: dict[int, int] | None
 
 def failed_cuts(run_dir: str | os.PathLike) -> dict[int, str]:
     """Los cortes de una ejecución que no han servido (y por qué), si son de sus trayectorias de ahora."""
-    from ..results.shower import CUTS_FILE, trk_files
+    from ..results.shower import cuts_path, trk_files
 
-    data = _read_json(Path(run_dir) / CUTS_FILE)
+    data = _read_json(cuts_path(run_dir))
     if data.get("kind") != "cortes" or data.get("files") != trk_files(run_dir):
         return {}
     try:
@@ -1008,11 +1030,11 @@ def check_cut(run_dir: str | os.PathLike, cut_dir: str | os.PathLike) -> tuple[d
     for name, size in part.items():
         if name not in whole:
             if size:
-                return None, f"{name} no está en la ejecución entera"
+                return None, f"{name} is not in the whole run"
             continue
         if not _is_prefix(cut_dir / name, run_dir / name):
-            return None, (f"{name} no es el principio del de la ejecución entera: penhmain no ha repetido las mismas "
-                          "trayectorias con las mismas semillas")
+            return None, (f"{name} is not the beginning of the whole run's file: penhmain did not repeat the same "
+                          "tracks with the same seeds")
     # Si el corte ya había abierto el .trk de un tipo, su fort.7x tiene que estar entero.
     from ..results.data import PARTICLE_FILE_WORDS
 
@@ -1020,7 +1042,7 @@ def check_cut(run_dir: str | os.PathLike, cut_dir: str | os.PathLike) -> tuple[d
         trk = [n for n, k in PARTICLE_FILE_WORDS.items() if k == kp]
         opened = any(part.get(f"{w}.trk", 0) for w in trk)
         if opened and part.get(f"fort.{unit}", 0) != whole.get(f"fort.{unit}", 0):
-            return None, f"fort.{unit} no está entero aunque ya se escribía su .trk"
+            return None, f"fort.{unit} is not complete although its .trk was already being written"
     return stream_points(cut_dir), ""
 
 
@@ -1042,7 +1064,7 @@ def cut_psf(run_dir: str | os.PathLike, case: str, showers: int, b: int, folder:
     found = run_psf_showers(run_dir, case, showers)
     if found is None or not 0 < b <= len(found):
         return None
-    return _psf_chunk(found[:b], found[0].n, found[b - 1].n, [f"de {folder}" if folder else "de la ejecución"])
+    return _psf_chunk(found[:b], found[0].n, found[b - 1].n, [f"of {folder}" if folder else "of the run"])
 
 
 def write_cut_folder(run_dir: Path, cut_dir: Path, items, in_name: str, exe_name: str, nsimsh: float,
@@ -1098,7 +1120,7 @@ def _run_script(exe_name: str, in_name: str) -> bytes:
     def q(s: str) -> str:
         return "'" + s.replace("'", "'\\''") + "'"
 
-    return ("#!/bin/sh\n# Generado por ARGUS: una ejecución de la cascada (las trayectorias de unas lluvias).\n"
+    return ("#!/bin/sh\n# Generated by ARGUS: a run of the shower simulation (the tracks of some showers).\n"
             f"echo $$ > {PID_FILE}\n"
             f"chmod +x ./{q(exe_name)} 2>/dev/null\n"
             f"exec ./{q(exe_name)} < {q(in_name)} > {OUTPUT} 2>&1\n").encode()
@@ -1129,16 +1151,17 @@ class CascadePlan:
         out = []
         for it in (self.files[0].problems if self.files else []):
             if it.status == "outside":
-                out.append(f"{it.name} ({_lower_first(it.kind_text)}): la ruta sube de carpeta o depende de la unidad "
-                           "y la cascada no puede cambiarla (cópielo junto al .in y cítelo solo con su nombre)")
+                out.append(f"{it.name} ({_lower_first(it.kind_text)}): the path goes up a folder or depends on the "
+                           "drive, and the shower simulation cannot change it (copy it next to the .in and refer to "
+                           "it by its name only)")
             elif it.status == "blank":
                 out.append(it.lead_problem)
             elif it.status == "winpath":
                 out.append(f"{it.name} ({_lower_first(it.kind_text)}): {it.status_text}")
             elif it.status == "failed":
-                out.append(f"no se ha podido preparar {it.name}" + (f" ({it.note})" if it.note else ""))
+                out.append(f"could not prepare {it.name}" + (f" ({it.note})" if it.note else ""))
             else:
-                out.append(f"no se encuentra {it.name} ({_lower_first(it.kind_text)}"
+                out.append(f"cannot find {it.name} ({_lower_first(it.kind_text)}"
                            + (f": {it.note})" if it.note else ")"))
         return out
 
@@ -1193,7 +1216,8 @@ def plan_cascade(in_path: str | os.PathLike, doc: InDocument, exe: str | os.Path
             per = [psf_nsimsh(psf_parts, k) for k in range(len(psf_parts))]
             groups = [len(part) for part in psf_parts]
             if len(found) < showers:
-                notes.append(f"El espacio de fases solo tiene {plural(len(found), 'lluvia')}: la cascada, también.")
+                notes.append(f"The phase-space file has only {plural(len(found), 'shower')}; so does the shower "
+                             "simulation.")
     seeds = run_seeds(case_seeds(doc), len(per))
     folder = Path(folder) if folder is not None else new_cascade_folder(in_path.parent)
     width = max(2, len(str(len(per))))
@@ -1327,7 +1351,7 @@ class JobStatus:
 
 def _showers_text(done: int, total: int) -> str:
     """«3 de 100 lluvias», «0 de 1 lluvia»."""
-    return f"{fmt_int(done)} de {fmt_int(total)} {'lluvia' if total == 1 else 'lluvias'}"
+    return f"{fmt_int(done)} of {fmt_int(total)} {'shower' if total == 1 else 'showers'}"
 
 
 class CascadeJob:
@@ -1367,7 +1391,7 @@ class CascadeJob:
         self._cuts_total = 0
         self._cuts_done = 0
         self._cuts_running = 0
-        self._status = JobStatus("preparando", "Preparando la cascada…", showers_total=self.showers,
+        self._status = JobStatus("preparando", "Preparing the shower simulation…", showers_total=self.showers,
                                  started=time.time())
 
     # -- estado ------------------------------------------------------------------------------------------------
@@ -1439,17 +1463,17 @@ class CascadeJob:
         try:
             self._work()
         except Exception as exc:  # noqa: BLE001 - se enseña en la interfaz
-            self._set(stage="error", text=f"La cascada no ha podido simularse: {str(exc).rstrip('.')}.",
+            self._set(stage="error", text=f"The showers could not be simulated: {str(exc).rstrip('.')}.",
                       error=str(exc), finished=time.time())
 
     def _work(self) -> None:
         if self.launch.pending:
             # Aún no se sabía si funciona WSL: se le pregunta aquí y no en la interfaz (la primera vez tarda lo que
             # tarde en arrancar; 0.16.3).
-            self._set(stage="preparando", text="Comprobando si funciona WSL (el Linux de Windows)…")
+            self._set(stage="preparando", text="Checking whether WSL (Linux on Windows) works…")
             launch = launch_for(exe_info(self.exe), host=self.host)
             if not launch.ok:
-                raise RuntimeError(f"penhmain no se puede ejecutar en este ordenador: {launch.note}")
+                raise RuntimeError(f"penhmain cannot be run on this computer: {launch.note}")
             self.launch = launch
         sigs = signatures(self.in_path, self.doc, self.exe, self.showers)
         sig = sigs[0]
@@ -1460,7 +1484,7 @@ class CascadeJob:
                     self.info = info
                     if done >= total:
                         self._clean_cuts(info.path)  # (las de una sesión que se cerró de golpe mientras cortaba)
-                        self._set(stage="terminada", text=f"Cascada ya simulada: {plural(done, 'lluvia')} "
+                        self._set(stage="terminada", text=f"Already simulated: {plural(done, 'shower')} "
                                                           f"({info.path.name})." + psf_short_note(total, info.showers),
                                   runs=states, showers_done=done, showers_total=total, folder=info.path,
                                   cap=info.cap, finished=time.time())
@@ -1472,8 +1496,8 @@ class CascadeJob:
                                              endf_dir=self.endf_dir)
                     simulated = all(st.status == "terminada" for st in states)
                     self._set(stage="preparando", cap=info.cap,
-                              text="Comprobando de qué lluvia es cada trayectoria…" if simulated
-                              else "Completando la cascada a medias…")
+                              text="Finding the shower of each track…" if simulated
+                              else "Completing the unfinished shower simulation…")
                     write_cascade(self.plan, cancel=self._cancel.is_set)
                     self._run_all(skip_done=True)
                     return
@@ -1485,15 +1509,14 @@ class CascadeJob:
         if first.problems:
             raise RuntimeError("; ".join(first.problems))
         if cap is None:
-            self._set(stage="sonda", text="Comprobando cuántas lluvias guarda este penhmain (una lluvia de "
-                                          "prueba)…")
+            self._set(stage="sonda", text="Checking how many showers this penhmain records (one test shower)…")
             cap = self._probe()
             if self._cancel.is_set():
-                self._set(stage="cancelada", text="Cascada cancelada.", finished=time.time())
+                self._set(stage="cancelada", text="Shower simulation cancelled.", finished=time.time())
                 return
             if self.on_cap is not None:
                 self.on_cap(cap)
-        self._set(stage="preparando", text="Preparando las carpetas de la cascada…", cap=cap)
+        self._set(stage="preparando", text="Preparing the folders of the shower simulation…", cap=cap)
         folder = new_cascade_folder(self.in_path.parent, create=True)
         self.plan = plan_cascade(self.in_path, self.doc, self.exe, showers=self.showers, cap=cap,
                                  database=self.database, folder=folder, signature=sig, endf_dir=self.endf_dir)
@@ -1511,7 +1534,7 @@ class CascadeJob:
 
         from ..results.folder import log_error
 
-        with tempfile.TemporaryDirectory(prefix="argus-sonda-", ignore_cleanup_errors=True) as tmp:
+        with tempfile.TemporaryDirectory(prefix="argus-probe-", ignore_cleanup_errors=True) as tmp:
             folder = Path(tmp)
             base, sources, _files = _inside_names(self.in_path, self.doc, self.database, self.endf_dir)
             d = cascade_doc(base, self.showers, case_seeds(self.doc), probe=True)
@@ -1533,12 +1556,12 @@ class CascadeJob:
         if n is not None and n > 0:
             return n
         if state.status == "error":
-            raise RuntimeError(f"la ejecución de prueba de penhmain ha fallado: {state.error}")
+            raise RuntimeError(f"the test run of penhmain failed: {state.error}")
         if rc:
-            raise RuntimeError(f"la ejecución de prueba de penhmain ha fallado (código {rc})")
+            raise RuntimeError(f"the test run of penhmain failed (exit code {rc})")
         err = log_error(text)
         if err:
-            raise RuntimeError(f"la ejecución de prueba de penhmain ha fallado: {err}")
+            raise RuntimeError(f"the test run of penhmain failed: {err}")
         return NPSHOW_DEFAULT
 
     def _run_one(self, i: int, run_dir: Path, timeout: float | None = None) -> int | None:
@@ -1561,6 +1584,13 @@ class CascadeJob:
                 kwargs["creationflags"] = NO_WINDOW
             else:
                 kwargs["start_new_session"] = True
+            # 0.23.0 (ADR-036): a copy of the penhmain of PENHAN of ARGUS does not find its database next to it: it
+            # gets it (and «no Enter at the end») from the environment.
+            from .bundle import find_bundle
+
+            bundle = find_bundle()
+            if bundle is not None and bundle.owns(self.exe):
+                kwargs["env"] = {**os.environ, **bundle.env()}
             p = subprocess.Popen(argv, **kwargs)
         except OSError as exc:
             _write_control(run_dir / RC_FILE, f"lanzar: {exc.strerror or exc}")
@@ -1616,14 +1646,14 @@ class CascadeJob:
         r = plan.runs[i]
         if not run_has_tracks(dirs[i]):
             self._exact[i] = False
-            self._cut_error[i] = ("penhmain ha terminado sin escribir ninguna trayectoria (ningún .trk): ¿escribe este "
-                                  "penhmain las de LTRACK?")
+            self._cut_error[i] = ("penhmain finished without writing any track (no .trk file): does this penhmain "
+                                  "write the LTRACK tracks?")
             return
         try:
             s = load_run(dirs[i], in_name=self.in_path.name, showers=r.showers)
         except Exception as exc:  # noqa: BLE001 - un fallo al leer una ejecución no para las demás (se apunta en ella)
             self._exact[i] = False
-            self._cut_error[i] = f"no se han podido leer sus trayectorias: {exc}"
+            self._cut_error[i] = f"could not read its tracks: {exc}"
             return
         if s.exact:
             self._exact[i] = True
@@ -1635,7 +1665,7 @@ class CascadeJob:
         rounds = self._rounds.get(i, 0)
         if not need or rounds >= CUT_ROUNDS:
             why = next(iter(failed.values()), "") if failed else ""
-            self._cut_error[i] = ("no se ha podido saber de qué lluvia es cada trayectoria"
+            self._cut_error[i] = ("could not find out which shower each track belongs to"
                                   + (f" ({why})" if why else ""))
             return
         self._rounds[i] = rounds + 1
@@ -1648,8 +1678,8 @@ class CascadeJob:
         try:
             self._cut_one(i, b, run_dir)
         except Exception as exc:  # noqa: BLE001 - que no muera en silencio: se apunta en la ejecución
-            self._cut_failed.setdefault(i, {})[b] = f"no se ha podido hacer: {exc}"
-            record_cut(run_dir, b, None, f"no se ha podido hacer: {exc}")
+            self._cut_failed.setdefault(i, {})[b] = f"could not be done: {exc}"
+            record_cut(run_dir, b, None, f"could not be done: {exc}")
 
     def _cut_one(self, i: int, b: int, run_dir: Path) -> None:
         """Un corte: la ejecución ``i`` otra vez, parando tras ``b`` lluvias, en una carpeta temporal dentro de la de la
@@ -1663,8 +1693,8 @@ class CascadeJob:
         nsimsh = cut_nsimsh(run_dir, self.in_path.name, r.showers, b)
         psf = cut_psf(run_dir, self.in_path.name, r.showers, b, r.folder)
         if nsimsh is None or (psf is None and run_psf_showers(run_dir, self.in_path.name, 1) is not None):
-            self._cut_failed.setdefault(i, {})[b] = "no se sabe dónde parar"
-            record_cut(run_dir, b, None, "no se sabe dónde parar")
+            self._cut_failed.setdefault(i, {})[b] = "it is not known where to stop"
+            record_cut(run_dir, b, None, "it is not known where to stop")
             return
         cut_dir = Path(tempfile.mkdtemp(prefix=f"{CUT_PREFIX}{r.folder}-{b}-", dir=plan.folder))
         try:
@@ -1681,7 +1711,7 @@ class CascadeJob:
                 return  # sin apuntar nada: se hará la próxima vez
             st = run_state(cut_dir)
             if st.status != "terminada":
-                why = st.error or "penhmain no ha terminado"
+                why = st.error or "penhmain did not finish"
                 self._cut_failed.setdefault(i, {})[b] = why
                 record_cut(run_dir, b, None, why)
                 return
@@ -1721,7 +1751,8 @@ class CascadeJob:
         with self._lock:
             mine = {str(d) for _p, d in self._procs.values()}
         try:
-            left = [p for p in Path(folder).iterdir() if p.is_dir() and p.name.startswith(CUT_PREFIX)]
+            left = [p for p in Path(folder).iterdir()
+                    if p.is_dir() and p.name.startswith((CUT_PREFIX, *LEGACY_CUT_PREFIXES))]
         except OSError:
             return
         for p in left:
@@ -1830,8 +1861,7 @@ class CascadeJob:
         states = [run_state(d) for d in dirs]
         done = self._exact_showers(dirs, states)
         if self._cancel.is_set():
-            self._set(stage="cancelada", text=f"Cascada cancelada: {_showers_text(done, total)} simuladas."
-                      if total != 1 else f"Cascada cancelada: {_showers_text(done, total)} simulada.",
+            self._set(stage="cancelada", text=f"Shower simulation cancelled: {_showers_text(done, total)} simulated.",
                       runs=states, showers_done=done, finished=time.time())
             return
         bad = [(r.folder, s.error) for r, s in zip(plan.runs, states) if s.status == "error"]
@@ -1839,20 +1869,19 @@ class CascadeJob:
                 if states[i].status == "terminada" and not self._exact.get(i)]
         if bad or done < total:
             if bad:
-                why = f"{bad[0][0]}: {bad[0][1]}" + (f" (y {plural(len(bad) - 1, 'ejecución', 'ejecuciones')} más con "
-                                                     "errores)" if len(bad) > 1 else "")
+                why = f"{bad[0][0]}: {bad[0][1]}" + (f" (and {plural(len(bad) - 1, 'more run')} with "
+                                                     "errors)" if len(bad) > 1 else "")
             else:
                 left = [r.folder for r, s in zip(plan.runs, states) if s.status != "terminada"]
-                why = (f"{', '.join(left[:3])}{'…' if len(left) > 3 else ''}: "
-                       f"{'no ha terminado' if len(left) == 1 else 'no han terminado'}")
-            self._set(stage="error", text=f"Cascada con errores: {_showers_text(done, total)}. {why}", error=why,
+                why = (f"{', '.join(left[:3])}{'…' if len(left) > 3 else ''}: did not finish")
+            self._set(stage="error", text=f"Showers with errors: {_showers_text(done, total)}. {why}", error=why,
                       runs=states, showers_done=done, finished=time.time())
             return
         with self._lock:
             n_cuts = self._cuts_done
-        cuts = f" y {plural(n_cuts, 'corte')}" if n_cuts else ""
-        self._set(stage="terminada", text=f"Cascada simulada: {plural(done, 'lluvia')} en "
-                                          f"{plural(len(dirs), 'ejecución', 'ejecuciones')} de penhmain{cuts} "
+        cuts = f" and {plural(n_cuts, 'cut run')}" if n_cuts else ""
+        self._set(stage="terminada", text=f"Shower simulation finished: {plural(done, 'shower')} in "
+                                          f"{plural(len(dirs), 'penhmain run')}{cuts} "
                                           f"({_fmt_time(time.time() - self._status.started)})."
                                           + psf_short_note(total, plan.showers),
                   runs=states, showers_done=done, finished=time.time())
@@ -1868,21 +1897,21 @@ class CascadeJob:
             cuts_total, cuts_done, cuts_running = self._cuts_total, self._cuts_done, self._cuts_running
         total = sum(r.count for r in plan.runs)
         if len(dirs) == 1:
-            runs = "una ejecución, " + ("terminada" if n_done else "en marcha" if running or others else "pendiente")
+            runs = "1 run, " + ("finished" if n_done else "running" if running or others else "pending")
         else:
-            runs = f"{n_done} de {len(dirs)} ejecuciones terminadas, {running} en marcha"
+            runs = f"{n_done} of {len(dirs)} runs finished, {running} running"
             if others:
-                runs += f" y {others} de otra sesión de ARGUS"
-            runs += f", {jobs} a la vez"
-        text = f"Simulando la cascada con {self.exe.name}: {_showers_text(done, total)} ({runs})."
+                runs += f" and {others} from another ARGUS session"
+            runs += f", {jobs} at a time"
+        text = f"Simulating showers with {self.exe.name}: {_showers_text(done, total)} ({runs})."
         if cuts_total:
-            text += (" Para saber de qué lluvia es cada trayectoria, penhmain repite algunas ejecuciones parando "
-                     f"antes: {fmt_int(cuts_done)} de {fmt_int(cuts_total)} "
-                     + ("corte hecho" if cuts_total == 1 else "cortes hechos")
-                     + (f", {cuts_running} en marcha." if cuts_running else "."))
+            text += (" To find the shower of each track, penhmain repeats some runs, stopping "
+                     f"earlier: {fmt_int(cuts_done)} of {fmt_int(cuts_total)} "
+                     + ("cut run done" if cuts_total == 1 else "cut runs done")
+                     + (f", {cuts_running} running." if cuts_running else "."))
         if plan.hadrons and n_done < len(dirs):
-            text += " Con protones, alfas o neutrones, cada ejecución de penhmain prepara antes los datos nucleares " \
-                    "(unos minutos)."
+            text += " With protons, alphas or neutrons, each penhmain run first prepares the nuclear data " \
+                    "(a few minutes)."
         self._set(text=text, runs=states, showers_done=done, cuts_done=cuts_done, cuts_total=cuts_total)
 
 
@@ -1900,15 +1929,15 @@ def psf_short_note(total: int, asked: int) -> str:
     """« El espacio de fases solo tiene N lluvias.» si la cascada tiene menos de las pedidas (solo pasa con un
     espacio de fases: no tiene más)."""
     if 0 < total < asked:
-        return f" El espacio de fases solo tiene {plural(total, 'lluvia')} (se pidieron {fmt_int(asked)})."
+        return f" The phase-space file has only {plural(total, 'shower')} ({fmt_int(asked)} were requested)."
     return ""
 
 
 def _fmt_time(t: float) -> str:
     if t >= 3600:
-        return f"{t / 3600:.1f} h".replace(".", ",")
+        return f"{t / 3600:.1f} h"
     if t >= 60:
-        return f"{t / 60:.1f} min".replace(".", ",")
+        return f"{t / 60:.1f} min"
     return f"{t:.0f} s"
 
 

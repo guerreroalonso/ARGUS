@@ -21,7 +21,7 @@ from .formats import NUMBER, parse_float, read_text
 PRIMARY_KPAR = {"electrons": 1, "photons": 2, "positrons": 3, "protons": 4, "alphas": 5, "neutrons": 6,
                 "set by subroutine source": 0}
 WHERE = {"upbound": "up", "downbound": "down", "absorbed": "abs"}
-WHERE_TITLES = {"up": "salen hacia arriba", "down": "salen hacia abajo", "abs": "se absorben"}
+WHERE_TITLES = {"up": "upbound", "down": "downbound", "abs": "absorbed"}
 
 _LINE = re.compile(
     r"^\s*(?P<label>[^.|]+?)\s*\.{2,}\s*(?P<value>" + NUMBER + r")"
@@ -84,9 +84,9 @@ class Summary:
         from .data import PARTICLE_NAMES
 
         if self.from_psf:
-            return "partículas de espacios de fases"
+            return "particles from phase-space files"
         if self.kparp == 0:
-            return "desintegraciones (fuente radiactiva)"
+            return "decays (radioactive source)"
         return PARTICLE_NAMES.get(self.kparp or -1, self.primary or "?")
 
 

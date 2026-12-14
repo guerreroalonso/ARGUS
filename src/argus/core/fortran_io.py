@@ -157,10 +157,10 @@ def parse_real(field: str, decimals: int = 0) -> float:
     if text == "":
         return 0.0
     if _INF_NAN_RE.match(text):
-        raise NonFiniteFieldError(f"valor no finito: {field.strip()!r}")
+        raise NonFiniteFieldError(f"non-finite value: {field.strip()!r}")
     value = _parse_finite(field, text, decimals)
     if not math.isfinite(value):
-        raise NonFiniteFieldError(f"valor fuera de rango: {field.strip()!r}")
+        raise NonFiniteFieldError(f"value out of range: {field.strip()!r}")
     return value
 
 
@@ -174,7 +174,7 @@ def _parse_finite(field: str, text: str, decimals: int) -> float:
     if not m or (m.group("int") == "" and not m.group("frac")):
         if _NO_DIGITS_RE.match(text):
             return 0.0
-        raise FortranReadError(f"campo real no válido: {field!r}")
+        raise FortranReadError(f"invalid real field: {field!r}")
     sign = -1.0 if m.group("sign") == "-" else 1.0
     int_part = m.group("int") or ""
     frac_part = m.group("frac")
@@ -218,12 +218,12 @@ def parse_int(field: str) -> int:
     vale 0 («+  »).
     """
     if field.lstrip(" ") in ("+", "-"):
-        raise FortranReadError(f"campo entero no válido: {field!r}")
+        raise FortranReadError(f"invalid integer field: {field!r}")
     text = field.replace(" ", "")
     if text in {"", "+", "-"}:
         return 0
     if not re.fullmatch(r"[+-]?\d+", text):
-        raise FortranReadError(f"campo entero no válido: {field!r}")
+        raise FortranReadError(f"invalid integer field: {field!r}")
     return int(text)
 
 
@@ -278,7 +278,7 @@ def read_record(line: str, items: list[Item]) -> list:
             continue
         # Campo numérico. En una lectura interna, gfortran no acepta una coma dentro del campo.
         if "," in field:
-            raise FortranReadError(f"coma dentro de un campo numérico: {field!r}")
+            raise FortranReadError(f"comma inside a numeric field: {field!r}")
         field = rec[pos : max(min(pos + it.width, end), pos)]  # sin los blancos del final del registro
         pos += it.width
         if it.kind == "I":
@@ -286,7 +286,7 @@ def read_record(line: str, items: list[Item]) -> list:
         elif it.kind == "E":
             values.append(parse_real(field, it.decimals))
         else:  # pragma: no cover - descriptores no soportados
-            raise ValueError(f"descriptor no soportado: {it.kind}")
+            raise ValueError(f"unsupported descriptor: {it.kind}")
     return values
 
 
@@ -305,8 +305,8 @@ def format_e22_15(value: float) -> str:
     """
     value = float(value)
     if not math.isfinite(value):
-        raise NonFiniteValueError(f"El valor {value} no es un número finito (Inf o NaN): no se puede escribir en el "
-                                  ".geo (formato E22.15 de PENGEOM).")
+        raise NonFiniteValueError(f"The value {value} is not a finite number (Inf or NaN): it cannot be written in the "
+                                  ".geo (PENGEOM format E22.15).")
     if value == 0.0:
         return " 0.000000000000000E+00"
     text = f"{value:.15E}"

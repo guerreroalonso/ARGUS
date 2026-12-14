@@ -20,7 +20,18 @@ from pathlib import Path
 
 import numpy as np
 from PySide6.QtCore import QEventLoop, QPointF, QRectF, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QAction, QActionGroup, QColor, QFont, QImage, QLinearGradient, QPainter, QPen
+from PySide6.QtGui import (
+    QAction,
+    QActionGroup,
+    QColor,
+    QCursor,
+    QFont,
+    QImage,
+    QLinearGradient,
+    QPainter,
+    QPen,
+    QPolygonF,
+)
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -43,11 +54,12 @@ from PySide6.QtWidgets import (
     QSpinBox,
     QStackedWidget,
     QToolButton,
+    QToolTip,
     QVBoxLayout,
     QWidget,
 )
 
-from ...core.numfmt import fmt_int, plural
+from ...core.numfmt import fmt_count, fmt_energy, fmt_int, fmt_num, plural
 from ...penhan import cascade as cs
 from ...render.track_layer import (
     ALL_PARTICLES,
@@ -58,6 +70,9 @@ from ...render.track_layer import (
     energy_lut,
     format_time,
     layer_from_showers,
+    pick_segments,
+    segment_pixels,
+    visible_kinds,
 )
 from ...results.data import PARTICLE_NAMES, Tracks
 from ...results.display import ENERGY_SCALE, DisplayOptions, auto_energy
@@ -67,11 +82,11 @@ from ..settings import app_settings
 from .style import INK_2, particle_color
 
 CASCADE_KEY = "cascada"  # resultado «Cascada de partículas» del árbol de la ventana de resultados
-CASCADE_TITLE = "Cascada de partículas (3D)"
+CASCADE_TITLE = "Showers (3D)"
 GAS_DENSITY = 0.01  # g/cm³: por debajo, gas (aire…): oculto al empezar, para que no tape las trayectorias
 BASE_SECONDS = 10.0  # lo que dura la animación entera a velocidad ×1
 LOG_RATIO = 1000.0  # escala logarítmica del tiempo: tres décadas por debajo del final
-SPEEDS = [("×0,1", 0.1), ("×0,25", 0.25), ("×0,5", 0.5), ("×1", 1.0), ("×2", 2.0), ("×4", 4.0)]
+SPEEDS = [("×0.1", 0.1), ("×0.25", 0.25), ("×0.5", 0.5), ("×1", 1.0), ("×2", 2.0), ("×4", 4.0)]
 TICK_MS = 30
 
 
@@ -97,6 +112,11 @@ class CascadeData:
     total: int = 0  # lluvias pedidas
     unverified: int = 0  # lluvias simuladas de las que aún no se sabe la lluvia de cada trayectoria (faltan cortes)
     untracked: list[str] = field(default_factory=list)  # ejecuciones terminadas sin ninguna trayectoria (sin .trk)
+    # 0.22.3: las partículas de cada clase que crea una lluvia por término medio (penhmain-res.dat), para decir cuántas
+    # cabe esperar en las lluvias que se ven (con 300 lluvias de electrones de 10 MeV en agua no suele salir ningún
+    # positrón: penhmain da uno cada ~800 lluvias, y parecía que ARGUS no los dibujaba).
+    expected: dict[int, float] = field(default_factory=dict)  # KPAR -> secundarias por lluvia (sin la primaria)
+    expected_from: str = ""  # de dónde sale («the simulation of the case, 1.0e8 showers»)
 
     @property
     def key(self) -> tuple:
@@ -107,37 +127,37 @@ class CascadeData:
 def _untracked_text(runs: list[str]) -> str:
     """« run-01 y run-02 han terminado sin ninguna trayectoria (ningún .trk)…»."""
     names = ", ".join(runs[:3]) + ("…" if len(runs) > 3 else "")
-    verb = "ha terminado" if len(runs) == 1 else "han terminado"
-    return (f"{names} {verb} sin ninguna trayectoria (ningún .trk): se han borrado o el penhmain no escribe las de "
-            "LTRACK.")
+    verb = "has finished" if len(runs) == 1 else "have finished"
+    return (f"{names} {verb} without any particle tracks (no .trk file): the files were deleted or this "
+            "penhmain does not write the LTRACK tracks.")
 
 
 def source_description(doc) -> tuple[int | None, str]:
     """(KPAR de las primarias o None, «electrones de 6 MeV»…) de la fuente de un .in."""
     src = doc.model.source
     if src.from_psf:
-        return None, "partículas del espacio de fases"
+        return None, "particles from the phase-space file"
     if src.radioactive:
-        return None, f"desintegraciones de {src.nuclide}" if src.nuclide else "fuente radiactiva"
+        return None, f"{src.nuclide} decays" if src.nuclide else "radioactive source"
     k = int(src.kparp)
     name = PARTICLE_NAMES.get(k, f"KPAR {k}")
 
     def energies(values: list[float]) -> str:
         u = auto_energy(max(values))
-        texts = [f"{v * ENERGY_SCALE[u]:.3g}".replace(".", ",") for v in values]
-        return (", ".join(texts[:-1]) + " y " + texts[-1] if len(texts) > 1 else texts[0]) + f" {u}"
+        texts = [f"{v * ENERGY_SCALE[u]:.3g}" for v in values]
+        return (", ".join(texts[:-1]) + " and " + texts[-1] if len(texts) > 1 else texts[0]) + f" {u}"
 
     if src.spectrum:
         top = max((e for e, _p in src.spectrum), default=0.0)
-        return k, f"{name} (espectro hasta {energies([top])})" if top > 0 else f"{name} (espectro)"
+        return k, f"{name} (spectrum up to {energies([top])})" if top > 0 else f"{name} (spectrum)"
     if src.lines:
         main = sorted(src.lines, key=lambda ep: -ep[1])[:3]
         vals = sorted(e for e, _p in main if e > 0)
-        more = " (y otras)" if len(src.lines) > 3 else ""
-        return k, f"{name} de {energies(vals)}{more}" if vals else f"{name} (líneas)"
+        more = " (and others)" if len(src.lines) > 3 else ""
+        return k, f"{energies(vals)} {name}{more}" if vals else f"{name} (discrete lines)"
     e = float(src.energy)
     if e > 0:
-        return k, f"{name} de {energies([e])}"
+        return k, f"{energies([e])} {name}"
     return k, name
 
 
@@ -147,8 +167,8 @@ def cascade_stale(info: cs.CascadeInfo, in_path: Path | None, exe: Path | None, 
     if in_path is None or not in_path.is_file() or os.path.normcase(info.case) != os.path.normcase(in_path.name):
         return None
     if info.repeats_showers:
-        return ("Esta cascada se simuló con ARGUS 0.13.0, que con las semillas por defecto repetía en la segunda "
-                "ejecución las lluvias de la primera: simúlela de nuevo.")
+        return ("These showers were simulated with ARGUS 0.13.0, which, with the default seeds, repeated the "
+                "showers of the first run in the second run; simulate them again.")
     if exe is None or not Path(exe).is_file():
         cand = info.run_paths[0] / info.exe if info.runs and info.exe else None
         exe = cand if cand is not None and cand.is_file() else None
@@ -168,12 +188,57 @@ def cascade_stale(info: cs.CascadeInfo, in_path: Path | None, exe: Path | None, 
         except (OSError, ValueError):
             old_psf = False
         if old_psf:
-            return ("Esta cascada se simuló con un ARGUS anterior, que con un espacio de fases pedía las lluvias de "
-                    "penhmain (su N, que cuenta también las que no llegaron al fichero) y salían menos de las pedidas: "
-                    "simúlela de nuevo para tener las que se piden.")
-        return ("El caso ha cambiado después de simular esta cascada (el .in, la geometría, los materiales o "
-                "penhmain): simúlela de nuevo para ver la de ahora.")
+            return ("These showers were simulated with an earlier ARGUS which, with a phase-space file, asked "
+                    "penhmain for the showers (its N, which also counts those that did not reach the file), and "
+                    "fewer showers than requested came out; simulate them again to get the requested ones.")
+        return ("The case has changed since these showers were simulated (the .in, the geometry, the materials "
+                "or penhmain); simulate them again to see the current ones.")
     return None
+
+
+def expected_secondaries(folder: str | os.PathLike, info: cs.CascadeInfo | None = None,
+                         primary: int | None = None) -> tuple[dict[int, float], str]:
+    """Las partículas secundarias de cada clase (KPAR) que crea una lluvia por término medio, de la tabla «Secondary-
+    particle generation probabilities» de penhmain-res.dat (las que salen por arriba, por abajo y las absorbidas): la
+    de la simulación del caso (en ``folder``) si es de la misma partícula primaria; si no, la de las ejecuciones de la
+    cascada, pesadas por sus lluvias. Devuelve ({KPAR: número}, de dónde sale); vacío si no hay ninguna (0.22.3)."""
+    from ...results.summary import read_summary
+
+    def per_shower(s) -> dict[int, float]:
+        out: dict[int, float] = {}
+        for (kp, _where), m in s.secondaries.items():
+            out[kp] = out.get(kp, 0.0) + max(m.value, 0.0)
+        return out
+
+    case_res = Path(folder) / "penhmain-res.dat"
+    if case_res.is_file():
+        try:
+            s = read_summary(case_res)
+        except (OSError, ValueError):
+            s = None
+        if s is not None and s.secondaries and s.showers > 0 and (
+                primary is None or s.kparp is None or s.kparp == primary):
+            return per_shower(s), f"the simulation of the case, {fmt_count(s.showers)} showers"
+    if info is None:
+        return {}, ""
+    total: dict[int, float] = {}
+    showers = 0.0
+    for run in info.run_paths:
+        res = run / "penhmain-res.dat"
+        if not res.is_file():
+            continue
+        try:
+            s = read_summary(res)
+        except (OSError, ValueError):
+            continue
+        if not s.secondaries or s.showers <= 0:
+            continue
+        for kp, v in per_shower(s).items():
+            total[kp] = total.get(kp, 0.0) + v * s.showers
+        showers += s.showers
+    if showers <= 0:
+        return {}, ""
+    return {kp: v / showers for kp, v in total.items()}, f"the runs of these showers, {fmt_count(showers)} showers"
 
 
 def load_cascade_data(folder: str | os.PathLike, in_path: str | os.PathLike | None, *,
@@ -218,6 +283,7 @@ def load_cascade_data(folder: str | os.PathLike, in_path: str | os.PathLike | No
         data.showers = s
         data.layer = layer_from_showers(s).prepare()  # (aquí, en otro hilo: al verla, la ventana no se para)
     data.stale = cascade_stale(info, in_path, Path(exe) if exe else None, doc)
+    data.expected, data.expected_from = expected_secondaries(folder, info, data.primary)
     return data
 
 
@@ -355,11 +421,11 @@ def mp4_problem() -> str | None:
     try:
         from PySide6.QtMultimedia import QMediaFormat
     except ImportError as exc:  # pragma: no cover - depende de la instalación
-        return f"falta Qt Multimedia ({exc})"
+        return f"Qt Multimedia is missing ({exc})"
     fmt = QMediaFormat(QMediaFormat.FileFormat.MPEG4)
     codecs = fmt.supportedVideoCodecs(QMediaFormat.ConversionMode.Encode)
     if not any(c in codecs for c in (QMediaFormat.VideoCodec.H264, QMediaFormat.VideoCodec.MPEG4)):
-        return "Qt Multimedia no tiene aquí un codificador de vídeo MP4 (H.264 o MPEG-4)"
+        return "Qt Multimedia has no MP4 video encoder here (H.264 or MPEG-4)"
     return None
 
 
@@ -411,7 +477,7 @@ def write_mp4(path: str | os.PathLike, frames: Iterable[QImage], fps: float, tim
                 app.processEvents(QEventLoop.ProcessEventsFlag.AllEvents, 20)
                 time.sleep(0.002)
             if not ready[0] and not errors:
-                errors.append("el codificador de vídeo no acepta más imágenes")
+                errors.append("the video encoder does not accept more frames")
         if errors:
             break
         sent += 1
@@ -423,7 +489,7 @@ def write_mp4(path: str | os.PathLike, frames: Iterable[QImage], fps: float, tim
     if errors:
         raise RuntimeError(errors[0])
     if rec.recorderState() != QMediaRecorder.RecorderState.StoppedState:
-        raise RuntimeError("la grabación del vídeo no ha terminado")
+        raise RuntimeError("the video recording has not finished")
     return sent
 
 
@@ -433,32 +499,32 @@ class ExportAnimationDialog(QDialog):
     def __init__(self, parent, max_width: int, seconds: float, mp4_note: str | None, aspect: float = 0.6):
         super().__init__(parent)
         self._aspect = max(float(aspect), 0.05)
-        self.setWindowTitle("Exportar la animación")
+        self.setWindowTitle("Export the animation")
         form = QFormLayout(self)
         self.format = QComboBox()
-        self.format.addItem("Vídeo MP4 (para presentaciones)", "mp4")
-        self.format.addItem("GIF animado (para una página o un documento)", "gif")
+        self.format.addItem("MP4 video (for presentations)", "mp4")
+        self.format.addItem("Animated GIF (for a web page or a document)", "gif")
         if mp4_note:
             self.format.model().item(0).setEnabled(False)
-            self.format.setItemData(0, f"No disponible: {mp4_note}", Qt.ItemDataRole.ToolTipRole)
+            self.format.setItemData(0, f"Not available: {mp4_note}", Qt.ItemDataRole.ToolTipRole)
             self.format.setCurrentIndex(1)
-        form.addRow("Formato:", self.format)
+        form.addRow("Format:", self.format)
         self.seconds = QDoubleSpinBox()
         self.seconds.setRange(1.0, 120.0)
         self.seconds.setDecimals(1)
         self.seconds.setSuffix(" s")
         self.seconds.setValue(min(max(seconds, 1.0), 120.0))
-        self.seconds.setToolTip("Lo que dura el vídeo: toda la animación (de t = 0 al final), a la velocidad que se "
-                                "elija aquí")
-        form.addRow("Duración:", self.seconds)
+        self.seconds.setToolTip("Length of the video: the whole animation (from t = 0 to the end), at the speed "
+                                "chosen here")
+        form.addRow("Duration:", self.seconds)
         self.fps = QSpinBox()
         self.fps.setRange(5, 60)
-        form.addRow("Imágenes por segundo:", self.fps)
+        form.addRow("Frames per second:", self.fps)
         self.px_width = QSpinBox()
         self.px_width.setRange(160, max(int(max_width), 160))
         self.px_width.setSuffix(" px")
-        self.px_width.setToolTip("Como mucho, el tamaño de la vista 3D (agrándela para exportar más grande)")
-        form.addRow("Anchura:", self.px_width)
+        self.px_width.setToolTip("At most the size of the 3D view (enlarge it to export larger)")
+        form.addRow("Width:", self.px_width)
         self.note = QLabel("")
         self.note.setWordWrap(True)
         self.note.setStyleSheet(f"color: {INK_2};")
@@ -482,12 +548,12 @@ class ExportAnimationDialog(QDialog):
 
     def _update_note(self) -> None:
         n = int(round(self.seconds.value() * self.fps.value()))
-        text = f"{plural(n, 'imagen', 'imágenes')}."
+        text = f"{plural(n, 'frame')}."
         if self.format.currentData() == "gif":
             w = self.px_width.value()
             mb = n * w * max(int(w * self._aspect), 1) / 1e6  # Pillow las tiene todas en memoria (1 byte/píxel)
-            text += (f" Un GIF grande ocupa mucho (necesita unos {fmt_int(round(mb))} MB de memoria al guardarlo): "
-                     "para una presentación, mejor el vídeo.")
+            text += (f" A large GIF takes a lot of space (it needs about {fmt_int(round(mb))} MB of memory to save "
+                     "it); for a presentation, the video is better.")
         self.note.setText(text)
 
     def values(self) -> tuple[str, float, int, int]:
@@ -500,6 +566,13 @@ class ExportAnimationDialog(QDialog):
 
 def _fmt_int(n: int) -> str:
     return fmt_int(n)
+
+
+def _about(x: float) -> str:
+    """Un número que cabe esperar, redondeado como se diría: «0.38», «12», «1,680»."""
+    if x >= 100:
+        return fmt_count(float(f"{x:.3g}"))
+    return f"{x:.0f}" if x >= 10 else f"{x:.2g}"
 
 
 def _same_folder(a, b) -> bool:
@@ -538,6 +611,9 @@ class ShowerView(QWidget):
         self._gen_key: tuple | None = None
         self._gen_max = 0
         self._mat_actions: dict[int, dict[int, QAction]] = {}
+        # La ficha de la trayectoria bajo el cursor (0.22.0): {"track", "pos", "lines"} o None.
+        self._hover: dict | None = None
+        self._pixels: tuple | None = None  # (cámara y tamaño, los tramos en píxeles): para saber qué hay bajo el cursor
         self._build()
         self.anim_timer = QTimer(self)
         self.anim_timer.setInterval(TICK_MS)
@@ -565,16 +641,16 @@ class ShowerView(QWidget):
         ml.addWidget(self.msg)
         row = QHBoxLayout()
         row.addStretch(1)
-        self.start_label = QLabel("Lluvias:")
+        self.start_label = QLabel("Showers:")
         row.addWidget(self.start_label)
         self.start_n = QSpinBox()
         self.start_n.setRange(1, cs.MAX_SHOWERS)
         self.start_n.setSingleStep(100)
-        self.start_n.setToolTip("Cuántas lluvias (partículas primarias) se simulan para verlas")
+        self.start_n.setToolTip("How many showers (primary particles) are simulated to view them")
         row.addWidget(self.start_n)
-        self.start_btn = QPushButton("Simular la cascada")
-        self.start_btn.setToolTip("Simula las primeras lluvias del caso con su penhmain, en la carpeta «cascada» "
-                                  "junto al .in (en segundo plano)")
+        self.start_btn = QPushButton("Simulate showers")
+        self.start_btn.setToolTip("Simulates the first showers of the case with its penhmain, in the folder showers "
+                                  "next to the .in (in the background)")
         self.start_btn.clicked.connect(lambda: self.start_cascade(self.start_n.value()))
         row.addWidget(self.start_btn)
         row.addStretch(1)
@@ -588,8 +664,8 @@ class ShowerView(QWidget):
         mp.setSpacing(2)
         # Las filas de controles siguen en otra línea si no caben (pantallas al 125 o 150 %).
         r1 = FlowLayout()
-        self.mode_first = QRadioButton("las primeras")
-        self.mode_one = QRadioButton("solo la")
+        self.mode_first = QRadioButton("the first")
+        self.mode_one = QRadioButton("only shower")
         self.mode_first.setChecked(True)
         grp = QButtonGroup(self)
         grp.addButton(self.mode_first)
@@ -598,27 +674,27 @@ class ShowerView(QWidget):
         self.first_n.setRange(1, 1)
         digits = self.fontMetrics().horizontalAdvance("88 888") + 34
         self.first_n.setMinimumWidth(digits)
-        self.first_n.setToolTip("Cuántas lluvias se ven a la vez (desde la primera)")
+        self.first_n.setToolTip("How many showers are shown at once (from the first one)")
         self.first_of = QLabel("")
         self.one_k = QSpinBox()
         self.one_k.setRange(1, 1)
         self.one_k.setMinimumWidth(digits)
-        self.one_k.setToolTip("Qué lluvia se ve (de una en una)")
+        self.one_k.setToolTip("Which shower is shown (one at a time)")
         self.prev_btn = QToolButton()
         self.prev_btn.setText("◀")
-        self.prev_btn.setToolTip("La lluvia anterior")
+        self.prev_btn.setToolTip("Previous shower")
         self.next_btn = QToolButton()
         self.next_btn.setText("▶")
-        self.next_btn.setToolTip("La lluvia siguiente")
-        r1.addWidget(group(QLabel("Lluvias:"), self.mode_first, self.first_n, self.first_of))
+        self.next_btn.setToolTip("Next shower")
+        r1.addWidget(group(QLabel("Showers:"), self.mode_first, self.first_n, self.first_of))
         r1.addSpacing(10)
         r1.addWidget(group(self.mode_one, self.one_k, self.prev_btn, self.next_btn))
         r1.addSpacing(12)
         self.color = QComboBox()
         for k, text in COLOR_MODES.items():
             self.color.addItem(text, k)
-        self.color.setToolTip("Por partícula; por energía (en cada punto); por lluvia; por generación (las "
-                              "primarias, sus hijas, sus nietas…)")
+        self.color.setToolTip("By particle; by energy (at each point); by shower; by generation (the primary "
+                              "particles, their daughters, granddaughters…)")
         r1.addWidget(group(QLabel("Color:"), self.color))
         r1.addSpacing(12)
         self.line_width = QDoubleSpinBox()
@@ -627,28 +703,30 @@ class ShowerView(QWidget):
         self.line_width.setDecimals(1)
         self.line_width.setSuffix(" px")
         self.line_width.setValue(self.track_style.line_width)
-        r1.addWidget(group(QLabel("Grosor:"), self.line_width))
+        r1.addWidget(group(QLabel("Line width:"), self.line_width))
         r1.addSpacing(12)
         self.geo_btn = QToolButton()
-        self.geo_btn.setText("Geometría")
+        self.geo_btn.setText("Geometry")
         self.geo_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        self.geo_btn.setToolTip("Cómo se ve cada material: translúcido (se ven las trayectorias de dentro), opaco u "
-                                "oculto")
+        self.geo_btn.setToolTip("How each material is shown: translucent (the tracks inside are visible), opaque or "
+                                "hidden")
         self.geo_menu = QMenu(self.geo_btn)
         self.geo_btn.setMenu(self.geo_menu)
         self.fit_btn = QToolButton()
-        self.fit_btn.setText("Encuadrar")
-        self.fit_btn.setToolTip("Acercar la cámara a las trayectorias que se ven (las lluvias y partículas elegidas)")
+        self.fit_btn.setText("Fit tracks")
+        self.fit_btn.setToolTip("Bring the camera to the tracks that are shown (the chosen showers and particles)")
         r1.addWidget(group(self.geo_btn, self.fit_btn))
         r1.addStretch(1)
         mp.addLayout(r1)
         r2 = FlowLayout()
         checks = QWidget()
         self.checks_box = FlowLayout(checks, spacing=10)
-        r2.addWidget(group(QLabel("Partículas:"), checks))  # la etiqueta, con sus casillas
+        r2.addWidget(group(QLabel("Particles:"), checks))  # la etiqueta, con sus casillas
         r2.addStretch(1)
         self.shower_info = QLabel("")
         self.shower_info.setStyleSheet(f"color: {INK_2};")
+        self.shower_info.setToolTip("Rest the cursor on a track to see what it is; right-click it to show only its "
+                                    "shower")
         r2.addWidget(self.shower_info)
         mp.addLayout(r2)
         self.view_holder = QVBoxLayout()
@@ -656,17 +734,17 @@ class ShowerView(QWidget):
         mp.addLayout(self.view_holder, 1)
         # Animación.
         r3 = FlowLayout()
-        self.play_btn = QPushButton("▶ Reproducir")
-        self.play_btn.setToolTip("Ver cómo se desarrolla la cascada en el tiempo (tiempo real de vuelo de cada "
-                                 "partícula)")
-        self.all_btn = QPushButton("Todo")
-        self.all_btn.setToolTip("Ver las trayectorias enteras (sin animación)")
+        self.play_btn = QPushButton("▶ Play")
+        self.play_btn.setToolTip("Watch the showers develop in time (real flight time of each "
+                                 "particle)")
+        self.all_btn = QPushButton("All")
+        self.all_btn.setToolTip("Show the whole tracks (no animation)")
         r3.addWidget(group(self.play_btn, self.all_btn))
         self.slider = QSlider(Qt.Orientation.Horizontal)
         self.slider.setMinimumWidth(160)
         self.slider.setRange(0, 1000)
         self.slider.setValue(1000)
-        self.slider.setToolTip("Instante de la animación")
+        self.slider.setToolTip("Animation time")
         r3.addWidget(self.slider, 1)
         self.time_label = QLabel("")
         self.time_label.setMinimumWidth(150)
@@ -675,18 +753,18 @@ class ShowerView(QWidget):
         for text, v in SPEEDS:
             self.speed.addItem(text, v)
         self.speed.setCurrentIndex(3)
-        self.speed.setToolTip(f"A ×1, la animación entera dura {BASE_SECONDS:.0f} s")
-        r3.addWidget(group(QLabel("Velocidad:"), self.speed))
-        self.log_time = QCheckBox("Tiempo logarítmico")
-        self.log_time.setToolTip("Más despacio al principio: para ver a la vez lo rápido (electrones, fotones) y "
-                                 "lo lento (neutrones…)")
-        self.stagger = QCheckBox("Escalonadas")
-        self.stagger.setToolTip("Cada lluvia sale un poco después de la anterior (si no, todas a la vez)")
-        self.trail = QCheckBox("Estela")
-        self.trail.setToolTip("Lo recorrido hace poco, más intenso")
-        self.heads = QCheckBox("En vuelo")
+        self.speed.setToolTip(f"At ×1, the whole animation lasts {BASE_SECONDS:.0f} s")
+        r3.addWidget(group(QLabel("Speed:"), self.speed))
+        self.log_time = QCheckBox("Logarithmic time")
+        self.log_time.setToolTip("Slower at the beginning: to see at once the fast (electrons, photons) and "
+                                 "the slow (neutrons…)")
+        self.stagger = QCheckBox("Staggered")
+        self.stagger.setToolTip("Each shower starts a little after the previous one (otherwise, all at once)")
+        self.trail = QCheckBox("Trail")
+        self.trail.setToolTip("What was travelled recently, brighter")
+        self.heads = QCheckBox("In flight")
         self.heads.setChecked(True)
-        self.heads.setToolTip("Las partículas en vuelo, como puntos")
+        self.heads.setToolTip("The particles in flight, as dots")
         for w in (self.log_time, self.stagger, self.trail, self.heads):
             r3.addWidget(w)
         mp.addLayout(r3)
@@ -699,24 +777,25 @@ class ShowerView(QWidget):
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         r4.addWidget(self.status, 1)
         self.which = QComboBox()
-        self.which.setToolTip("Otra cascada de este caso (de una versión anterior del .in)")
+        self.which.setToolTip("Another shower simulation of this case (from an earlier version of the .in)")
         self.which.setVisible(False)
         r4.addWidget(self.which)
         self.progress = QProgressBar()
         self.progress.setMaximumWidth(200)
         self.progress.setVisible(False)
         r4.addWidget(self.progress)
-        self.cancel_btn = QPushButton("Cancelar")
-        self.cancel_btn.setToolTip("Parar la simulación de la cascada (se puede terminar después)")
+        self.cancel_btn = QPushButton("Cancel")
+        self.cancel_btn.setToolTip("Stop the shower simulation (it can be finished later)")
         self.cancel_btn.setVisible(False)
         r4.addWidget(self.cancel_btn)
-        self.again_btn = QPushButton("Simular…")
-        self.again_btn.setToolTip("Simular la cascada (otra vez, con otro número de lluvias o la del caso de ahora)")
+        self.again_btn = QPushButton("Simulate…")
+        self.again_btn.setToolTip("Simulate the showers (again, with another number of showers, or for the current "
+                                  "case)")
         r4.addWidget(self.again_btn)
-        self.img_btn = QPushButton("Imagen…")
-        self.img_btn.setToolTip("Guardar lo que se ve (PNG)")
-        self.anim_btn = QPushButton("Animación…")
-        self.anim_btn.setToolTip("Guardar la animación (MP4 o GIF), para clase")
+        self.img_btn = QPushButton("Image…")
+        self.img_btn.setToolTip("Save what is shown (PNG)")
+        self.anim_btn = QPushButton("Animation…")
+        self.anim_btn.setToolTip("Save the animation (MP4 or GIF), for teaching")
         r4.addWidget(group(self.img_btn, self.anim_btn))
         lay.addLayout(r4)
         # Conexiones.
@@ -751,6 +830,17 @@ class ShowerView(QWidget):
             v.show_all_button = False
             v.overlay_painters.append(self._paint_overlay)
             v.renderInfo.connect(self._on_render_info)
+            v.hoverMoved.connect(self._on_hover)
+            v.contextRequested.connect(self._on_context)
+            tip = (v.act_help.toolTip() + "\n\nShowers: rest the cursor on a track to see what it is (particle, "
+                   "shower, generation, energy, path, mother and daughters, where it ends); right-click it to show "
+                   "only its shower or to fit it.")
+            v.act_help.setToolTip(tip)
+            try:  # (el botón «?» enseña el mismo texto)
+                v.act_help.triggered.disconnect()
+            except (RuntimeError, TypeError):
+                pass
+            v.act_help.triggered.connect(lambda: QToolTip.showText(QCursor.pos(), tip, v))
             self.view_holder.addWidget(v)
             self.view3d = v
         return self.view3d
@@ -819,7 +909,8 @@ class ShowerView(QWidget):
                                                                    exe=exe))
 
     def _on_render_info(self, text: str) -> None:
-        if text.startswith("Las trayectorias"):
+        # The note of View3D about the particle tracks (drawn without GPU…); before 0.18.0 it was in Spanish.
+        if text.startswith(("Particle tracks", "Las trayectorias")):
             self._render_note = text
             self._update_status()
 
@@ -845,7 +936,7 @@ class ShowerView(QWidget):
             return
         if data is None:
             if err != "sustituido":
-                self.status.setText(f"No se ha podido leer la cascada: {err}")
+                self.status.setText(f"Could not read the showers: {err}")
             return
         same = self.data is not None and data.key == self.data.key
         self.data = data
@@ -881,6 +972,8 @@ class ShowerView(QWidget):
         d = self.data
         L = d.layer
         v = self.view3d
+        self._hover = None  # (la ficha era de una trayectoria de los datos de antes)
+        self._pixels = None
         n = L.n_showers
         prev_total = self.first_n.maximum()
         for w in (self.first_n, self.one_k):
@@ -896,7 +989,7 @@ class ShowerView(QWidget):
             self.first_n.setValue(n)
         for w in (self.first_n, self.one_k):
             w.blockSignals(False)
-        self.first_of.setText(f"de {_fmt_int(n)}")
+        self.first_of.setText(f"of {_fmt_int(n)}")
         self._fill_particle_checks()
         if not keep:
             self.log_time.blockSignals(True)
@@ -921,38 +1014,39 @@ class ShowerView(QWidget):
         if d is None:
             text = ""
         elif d.in_path is None:
-            text = ("<p>No se ha encontrado el .in de la simulación en esta carpeta: la cascada se simula a partir "
-                    "de él.</p>")
+            text = ("<p>The .in of the simulation was not found in this folder; the showers are simulated from "
+                    "it.</p>")
         elif d.case is not None and (d.case.session is None or not d.case.ok):
-            text = (f"<p>No se puede ver la geometría del caso: {d.case.problem or 'tiene errores'}.</p>")
+            text = (f"<p>Cannot show the geometry of the case: {d.case.problem or 'it has errors'}.</p>")
             self.start_btn.setVisible(False)
             self.start_n.setVisible(False)
             self.start_label.setVisible(False)
         elif st is not None and job.running:
-            text = ("<p><b>Simulando la cascada…</b></p><p>Las lluvias aparecerán aquí en cuanto termine la primera "
-                    "ejecución de penhmain (y, si hacen falta, sus cortes).</p>")
+            text = ("<p><b>Simulating showers…</b></p><p>The showers will appear here as soon as the first "
+                    "penhmain run finishes (and, if needed, its cut runs).</p>")
             self.start_btn.setVisible(False)
             self.start_n.setVisible(False)
             self.start_label.setVisible(False)
         elif d.info is not None and d.done == 0:
-            text = (f"<p>La cascada «{d.info.path.name}» no tiene aún lluvias terminadas (0 de "
+            text = (f"<p>The shower simulation “{d.info.path.name}” has no finished showers yet (0 of "
                     f"{_fmt_int(d.total)}).</p>"
-                    + (f"<p>penhmain ha simulado {_fmt_int(d.unverified)}, pero aún no se sabe de qué lluvia es cada "
-                       "trayectoria: falta repetir esas ejecuciones parando antes.</p>" if d.unverified else "")
+                    + (f"<p>penhmain has simulated {_fmt_int(d.unverified)}, but it is not yet known which shower "
+                       "each track belongs to; those runs must be repeated, stopping earlier.</p>"
+                       if d.unverified else "")
                     + (f"<p>{_untracked_text(d.untracked)}</p>" if d.untracked else "")
-                    + f"<p>«Simular la cascada» con {_fmt_int(d.info.showers)} lluvias la termina.</p>")
+                    + f"<p>“Simulate showers” with {_fmt_int(d.info.showers)} showers finishes it.</p>")
         else:
-            text = ("<p><b>Cascada de partículas</b></p>"
-                    "<p>Las trayectorias reales de las primeras lluvias del caso, simuladas con su penhmain "
-                    "(LTRACK), en 3D sobre la geometría y animadas con el tiempo de vuelo de cada partícula.</p>"
-                    "<p>Se simulan aparte, en la carpeta «cascada» junto al .in (el .in, los .mat y la geometría no "
-                    "se tocan) y suelen tardar poco: unos segundos por cada 50 lluvias (con protones, alfas o "
-                    "neutrones, unos minutos más por cada ejecución de penhmain, que prepara antes los datos "
-                    "nucleares).</p>"
-                    "<p>Cada trayectoria va en su lluvia, sin adivinar nada: penhmain no lo escribe, y cuando sus "
-                    "ficheros no bastan para saberlo (sobre todo con una fuente radiactiva puntual) ARGUS repite esa "
-                    "ejecución con las mismas semillas parando tras las lluvias que hace falta. Entonces tarda más: "
-                    "lo que tarda penhmain en arrancar por cada corte.</p>")
+            text = ("<p><b>Showers (3D)</b></p>"
+                    "<p>The real particle tracks of the first showers of the case, simulated with its penhmain "
+                    "(LTRACK), in 3D on the geometry and animated with the flight time of each particle.</p>"
+                    "<p>They are simulated separately, in the folder showers next to the .in (the .in, the .mat "
+                    "files and the geometry are not touched), and usually take little time: a few seconds per 50 "
+                    "showers (with protons, alphas or neutrons, a few more minutes per penhmain run, which first "
+                    "prepares the nuclear data).</p>"
+                    "<p>Each track goes into its own shower, without guessing: penhmain does not write it, and "
+                    "when its files are not enough to know it (above all with a radioactive point source), ARGUS "
+                    "repeats that run with the same seeds, stopping after the showers needed. It then takes longer: "
+                    "the time penhmain needs to start, for each cut run.</p>")
         self.msg.setText(text)
 
     # -- trabajo en segundo plano --------------------------------------------------------------------------------
@@ -1007,7 +1101,7 @@ class ShowerView(QWidget):
         try:
             start_cascade(d.in_path, showers=n, settings=self.settings)
         except (OSError, ValueError) as exc:
-            QMessageBox.warning(self, "ARGUS", f"No se puede simular la cascada: {str(exc).rstrip('.')}.")
+            QMessageBox.warning(self, "ARGUS", f"Cannot simulate the showers: {str(exc).rstrip('.')}.")
             return False
         set_default_showers(n, self.settings)
         self._chosen = None  # se sigue la que se simula
@@ -1025,9 +1119,9 @@ class ShowerView(QWidget):
         if d is None or d.in_path is None:
             return
         n0 = d.info.showers if d.info is not None else self._default_n()
-        n, ok = QInputDialog.getInt(self, "Simular la cascada",
-                                    "Lluvias que se simulan con penhmain (si ya están simuladas con el caso de ahora, "
-                                    "no se repiten):", n0, 1, cs.MAX_SHOWERS, 100)
+        n, ok = QInputDialog.getInt(self, "Simulate showers",
+                                    "Showers to simulate with penhmain (those already simulated with the current case "
+                                    "are not repeated):", n0, 1, cs.MAX_SHOWERS, 100)
         if ok:
             self.start_cascade(n)
 
@@ -1035,7 +1129,7 @@ class ShowerView(QWidget):
         job = self._job()
         if job is not None and job.running:
             job.cancel()
-            self.status.setText("Cancelando la cascada…")
+            self.status.setText("Cancelling the shower simulation…")
 
     def _which_changed(self, i: int) -> None:
         path = self.which.itemData(i)
@@ -1058,8 +1152,8 @@ class ShowerView(QWidget):
         self.which.clear()
         if d is not None and len(d.cascades) > 1:
             for info in d.cascades:
-                when = time.strftime("%d/%m/%Y %H:%M", time.localtime(info.created)) if info.created else ""
-                self.which.addItem(f"{info.path.name} ({plural(info.showers, 'lluvia')}, {when})", str(info.path))
+                when = time.strftime("%Y-%m-%d %H:%M", time.localtime(info.created)) if info.created else ""
+                self.which.addItem(f"{info.path.name} ({plural(info.showers, 'shower')}, {when})", str(info.path))
                 if d.info is not None and os.path.normcase(str(info.path)) == os.path.normcase(str(d.info.path)):
                     self.which.setCurrentIndex(self.which.count() - 1)
         self.which.setVisible(self.which.count() > 1)
@@ -1082,34 +1176,36 @@ class ShowerView(QWidget):
                 text = st.text
                 style = "color: #b8860b;" if st.stage == "cancelada" else "color: #c0392b;"
             elif d is None or d.info is None:
-                text = "" if d is None or d.in_path is None else "Sin cascada simulada para este caso."
+                text = "" if d is None or d.in_path is None else "No showers simulated for this case."
             else:
-                when = time.strftime("%d/%m/%Y %H:%M", time.localtime(d.info.created)) if d.info.created else ""
+                when = time.strftime("%Y-%m-%d %H:%M", time.localtime(d.info.created)) if d.info.created else ""
                 runs = len(d.info.runs)
-                done = "lluvia simulada" if d.total == 1 else "lluvias simuladas"
-                text = (f"Cascada «{d.info.path.name}»: {_fmt_int(d.done)} de {_fmt_int(d.total)} {done} "
-                        f"con {d.info.exe or 'penhmain'} ({runs} {'ejecución' if runs == 1 else 'ejecuciones'}"
+                done = "shower simulated" if d.total == 1 else "showers simulated"
+                text = (f"Shower simulation “{d.info.path.name}”: {_fmt_int(d.done)} of {_fmt_int(d.total)} {done} "
+                        f"with {d.info.exe or 'penhmain'} ({runs} {'run' if runs == 1 else 'runs'}"
                         + (f", {when}" if when else "") + ").")
                 if all(r.groups is not None for r in d.info.runs):  # (en las de 0.17.2, las pedidas eran otras)
                     text += cs.psf_short_note(d.total, d.info.showers)
                 if d.untracked:
-                    text += " " + _untracked_text(d.untracked) + " «Simular…» las repite."
+                    text += " " + _untracked_text(d.untracked) + " “Simulate…” repeats them."
                     style = "color: #b8860b;"
                 if d.unverified:
-                    text += (f" De {plural(d.unverified, 'lluvia')} aún no se sabe de qué lluvia es cada trayectoria "
-                             "(penhmain tiene que repetir esas ejecuciones parando antes): «Simular…» lo termina.")
+                    text += (f" In {plural(d.unverified, 'shower')}, it is not yet known which shower each track "
+                             "belongs to (penhmain has to repeat those runs, stopping earlier); “Simulate…” finishes "
+                             "this.")
                     style = "color: #b8860b;"
                 elif d.done < d.total and not d.untracked:
-                    text += " A medias: «Simular…» la termina."
+                    text += " Unfinished: “Simulate…” completes it."
                     style = "color: #b8860b;"
                 if d.showers is not None and d.showers.orphans:
                     n = d.showers.orphans
-                    text += (f" {plural(n, 'trayectoria')} sin madre reconocida "
-                             + ("(cuenta como primaria)." if n == 1 else "(cuentan como primarias)."))
+                    text += (f" {plural(n, 'track')} without a recognized mother "
+                             + ("(counted as a primary particle)." if n == 1 else "(counted as primary particles)."))
                 bad = d.showers.bad_points if d.showers is not None else 0
                 if bad:
-                    text += (f" {plural(bad, 'punto')} de los .trk no " + ("es válido" if bad == 1 else "son válidos")
-                             + " (NaN, infinito o a más de 10¹⁰ cm: el fichero está dañado): sus tramos no se dibujan.")
+                    text += (f" {plural(bad, 'point')} of the .trk files "
+                             + ("is not valid" if bad == 1 else "are not valid")
+                             + " (NaN, infinite or beyond 10¹⁰ cm: the file is damaged); their segments are not drawn.")
                     style = "color: #b8860b;"
         if d is not None and d.stale and not running:
             text = d.stale + (" " + text if text else "")
@@ -1120,11 +1216,22 @@ class ShowerView(QWidget):
         self.status.setStyleSheet(style)
 
     # -- lluvias, partículas y estilo --------------------------------------------------------------------------
-    def _fill_particle_checks(self) -> None:
+    def _particle_kinds(self) -> list[int]:
+        """Las clases de partícula con casilla: las que hay en las lluvias y, después (0.22.3), las que penhmain dice
+        que crea este caso aunque no haya ninguna en ellas («positrons (0)»: no es que ARGUS no las dibuje)."""
         d = self.data
         L = d.layer if d is not None else None
-        kinds = L.kinds if L is not None else []
-        if sorted(self._checks) != sorted(kinds):
+        if L is None:
+            return []
+        kinds = list(L.kinds)
+        extra = {kp for kp, v in d.expected.items() if v > 0 and kp in PARTICLE_NAMES}
+        if d.primary in PARTICLE_NAMES:
+            extra.add(d.primary)
+        return kinds + sorted(extra - set(kinds))
+
+    def _fill_particle_checks(self) -> None:
+        kinds = self._particle_kinds()
+        if list(self._checks) != kinds:
             while self.checks_box.count():
                 it = self.checks_box.takeAt(0)
                 if it.widget() is not None:
@@ -1152,17 +1259,49 @@ class ShowerView(QWidget):
             return
         lo, hi = self._shower_range()
         sel = (s.shower >= lo) & (s.shower < hi)
+        shown = hi - lo
+        rare = []  # las que cabe esperar, pero tan pocas que no hay ninguna en estas lluvias (0.22.3)
         for kp, cb in self._checks.items():
             n = int(np.count_nonzero(sel & (s.particle == kp)))
             cb.setText(f"{PARTICLE_NAMES.get(kp, f'KPAR {kp}')} ({_fmt_int(n)})")
+            cb.setEnabled(bool(np.any(s.particle == kp)))  # (ninguna en toda la cascada: nada que mostrar u ocultar)
+            cb.setToolTip(self._expected_tip(kp, n, shown))
             cb.setMinimumWidth(cb.sizeHint().width())
+            per = d.expected.get(kp, 0.0)
+            if n == 0 and 0 < per < 0.5 and per * shown < 3:
+                rare.append(f"no {PARTICLE_NAMES.get(kp, f'KPAR {kp}')} here: penhmain makes about one every "
+                            f"{fmt_count(float(f'{1.0 / per:.2g}'))} showers")
         if hi - lo == 1:
             gens = s.generation[sel]
             ng = int(gens.max()) + 1 if len(gens) else 0
-            self.shower_info.setText(f"Lluvia {fmt_int(lo + 1)}: {plural(int(sel.sum()), 'trayectoria')}, "
-                                     f"{plural(ng, 'generación', 'generaciones')}")
+            text = f"Shower {fmt_int(lo + 1)}: {plural(int(sel.sum()), 'track')}, {plural(ng, 'generation')}"
         else:
-            self.shower_info.setText(plural(int(sel.sum()), "trayectoria"))
+            text = plural(int(sel.sum()), "track")
+        self.shower_info.setText(" · ".join([text] + rare))
+
+    def _expected_tip(self, kp: int, n: int, shown: int) -> str:
+        """Cuántas partículas de la clase ``kp`` cabe esperar en ``shown`` lluvias, según penhmain-res.dat (0.22.3)."""
+        d = self.data
+        name = PARTICLE_NAMES.get(kp, f"KPAR {kp}")
+        per = d.expected.get(kp) if d is not None else None
+        if per is None or shown <= 0:
+            return f"Show or hide the tracks of {name}" if n else ""
+        if d.primary == kp:
+            per += 1.0  # (y la primaria de cada lluvia)
+        exp = per * shown
+        src = f"penhmain-res.dat ({d.expected_from})"
+        if per <= 0:
+            return f"{src}: this case makes no {name}."
+        rate = (f"about one every {fmt_count(float(f'{1.0 / per:.2g}'))} showers" if per < 0.5 else
+                f"{fmt_num(per, 3)} per shower")
+        head = f"{name.capitalize()}: {_fmt_int(n)} in {plural(shown, 'shower')}. According to {src}, {rate}"
+        if n:
+            return f"{head} (about {_about(exp)} expected here)."
+        if exp < 3:
+            more = (f" Simulate more showers to see some (up to {fmt_int(cs.MAX_SHOWERS)})."
+                    if shown < cs.MAX_SHOWERS and per * cs.MAX_SHOWERS >= 1 else "")
+            return f"{head}: about {_about(exp)} expected here, so it is normal to see none.{more}"
+        return f"{head}: about {_about(exp)} expected here."
 
     def _particles_changed(self) -> None:
         self._particles_off = {k for k, cb in self._checks.items() if not cb.isChecked()}
@@ -1235,9 +1374,9 @@ class ShowerView(QWidget):
         self.slider.blockSignals(True)
         self.slider.setValue(int(round(1000 * self._u)))
         self.slider.blockSignals(False)
-        self.time_label.setText(f"t = {format_time(st.time)} de {format_time(t_end)}" if st.animate
-                                else f"hasta {format_time(t_end)}")
-        self.play_btn.setText("❚❚ Pausa" if self._playing else "▶ Reproducir")
+        self.time_label.setText(f"t = {format_time(st.time)} of {format_time(t_end)}" if st.animate
+                                else f"up to {format_time(t_end)}")
+        self.play_btn.setText("❚❚ Pause" if self._playing else "▶ Play")
         if self.view3d is not None:
             self.view3d.set_track_style(st)
 
@@ -1292,7 +1431,7 @@ class ShowerView(QWidget):
     def _stop(self) -> None:
         self._playing = False
         self.anim_timer.stop()
-        self.play_btn.setText("▶ Reproducir")
+        self.play_btn.setText("▶ Play")
 
     def show_everything(self) -> None:
         self._stop()
@@ -1323,13 +1462,13 @@ class ShowerView(QWidget):
         case = self.data.case if self.data is not None else None
         if case is None or case.geo is None:
             return
-        for text, how in (("Todo translúcido (los gases, ocultos)", "auto"), ("Todo opaco", OPAQUE),
-                          ("Todo oculto (solo las trayectorias)", HIDDEN)):
+        for text, how in (("All translucent (gases hidden)", "auto"), ("All opaque", OPAQUE),
+                          ("All hidden (only the tracks)", HIDDEN)):
             a = QAction(text, self)
             a.triggered.connect(lambda _c=False, h=how: self._set_all(h))
             m.addAction(a)
         m.addSeparator()
-        names = {OPAQUE: "Opaco", TRANSLUCENT: "Translúcido", HIDDEN: "Oculto"}
+        names = {OPAQUE: "Opaque", TRANSLUCENT: "Translucent", HIDDEN: "Hidden"}
         self._mat_actions = {}
         for mat in case.geo.used_materials():
             sub = m.addMenu(case.material_name(mat) or f"Material {mat}")
@@ -1344,7 +1483,7 @@ class ShowerView(QWidget):
                 acts[how] = a
             self._mat_actions[mat] = acts
         m.addSeparator()
-        self.act_faint = QAction("Ver tenue lo que tapa la geometría opaca", self, checkable=True)
+        self.act_faint = QAction("Show faintly what the opaque geometry hides", self, checkable=True)
         self.act_faint.setChecked(self._faint_hidden)
         self.act_faint.toggled.connect(self._set_faint)
         m.addAction(self.act_faint)
@@ -1384,17 +1523,18 @@ class ShowerView(QWidget):
         st = self.track_style
         n = L.n_showers
         lo, hi = st.shower_lo, min(st.shower_hi, n)
-        title = f"Lluvia {lo + 1} de {_fmt_int(n)}" if hi - lo == 1 else f"Lluvias 1–{_fmt_int(hi)} de {_fmt_int(n)}"
+        title = (f"Shower {_fmt_int(lo + 1)} of {_fmt_int(n)}" if hi - lo == 1
+                 else f"Showers 1–{_fmt_int(hi)} of {_fmt_int(n)}")
         if lo > 0 and hi - lo > 1:
-            title = f"Lluvias {lo + 1}–{hi} de {_fmt_int(n)}"
+            title = f"Showers {_fmt_int(lo + 1)}–{_fmt_int(hi)} of {_fmt_int(n)}"
         if d.source_label:
             title += f" · {d.source_label}"
         lines = [title]
         cpu = getattr(self.view3d, "cpu_showers", None) if self.view3d is not None else None
         if cpu is not None:
             a, b = cpu
-            lines.append(f"Sin GPU solo caben las lluvias {a + 1}–{b}" if b - a > 1 else
-                         f"Sin GPU solo cabe parte de la lluvia {a + 1}")
+            lines.append(f"Without GPU only showers {fmt_int(a + 1)}–{fmt_int(b)} fit" if b - a > 1 else
+                         f"Without GPU only part of shower {fmt_int(a + 1)} fits")
         if st.animate:
             lines.append(f"t = {format_time(st.time)}")
         font = QFont(p.font())
@@ -1406,7 +1546,227 @@ class ShowerView(QWidget):
         _box(p, 10, 10, lines)
         p.setFont(font)
         self._paint_legend(p, w, h)
+        self._paint_hover(p, w, h)
         p.restore()
+
+    # -- la trayectoria bajo el cursor (0.22.0) ------------------------------------------------------------------
+    HOVER_RADIUS = 7.0  # píxeles
+
+    def _segment_pixels(self) -> tuple | None:
+        """Los tramos de la cascada en píxeles, con la cámara de ahora (se guardan mientras no cambie)."""
+        d, v = self.data, self.view3d
+        L = d.layer if d is not None else None
+        if L is None or v is None:
+            return None
+        w, h = max(1, v.canvas.width()), max(1, v.canvas.height())
+        key = (v.camera.state(), w, h, L.uid)
+        if self._pixels is None or self._pixels[0] != key:
+            px, z = v.camera.project(L.points, w, h)
+            self._pixels = (key, segment_pixels(L, px, z))
+        return self._pixels[1]
+
+    def track_at(self, x: float, y: float, radius: float | None = None) -> int | None:
+        """La trayectoria dibujada que pasa bajo el punto (x, y) del lienzo (a menos de ``radius`` píxeles), o None.
+        Lo que tapa la geometría opaca (y no se dibuja) no cuenta."""
+        d, v = self.data, self.view3d
+        if d is None or d.layer is None or d.showers is None or v is None:
+            return None
+        L, s, st = d.layer, d.showers, self.track_style
+        pixels = self._segment_pixels()
+        if pixels is None:
+            return None
+        for seg, _dist, t in pick_segments(L, st, pixels, float(x), float(y),
+                                           self.HOVER_RADIUS if radius is None else radius):
+            a, b = int(L.seg_a[seg]), int(L.seg_b[seg])
+            if st.hidden_alpha <= 0.0 and v.tracer is not None:
+                pa = L.vertices[a, :3].astype(np.float64)
+                q = pa + t * (L.vertices[b, :3].astype(np.float64) - pa) + L.origin
+                try:
+                    if bool(v._occluded(q[None, :])[0]):
+                        continue
+                except Exception:  # noqa: BLE001 - sin saberlo, se toma por visible
+                    pass
+            i = int(np.searchsorted(s.starts, a, side="right")) - 1
+            if 0 <= i < s.count:
+                return i
+        return None
+
+    def track_lines(self, i: int) -> list[str]:
+        """La ficha de la trayectoria ``i``: qué partícula es y de qué lluvia, su energía al nacer y en su último
+        punto, lo que recorre y cuánto tarda, de quién es hija y cuántas hijas tiene, y dónde acaba."""
+        d = self.data
+        info = d.showers.track_summary(i)
+        name = PARTICLE_NAMES.get(info["particle"], f"KPAR {info['particle']}")
+        name = name[:-1] if name.endswith("s") else name
+        gen = info["generation"]
+        who = "primary particle" if gen == 0 else f"generation {gen}"
+        shower = f"shower {fmt_int(info['shower'] + 1)}" if info["shower"] >= 0 else "shower not known yet"
+        lines = [f"{name.capitalize()} · {shower} · {who}"]
+        if info["points"] > 1:
+            lines.append(f"Energy: {fmt_energy(info['e_start'], 4)} → {fmt_energy(info['e_end'], 4)} at its last "
+                         "point")
+            lines.append(f"Path: {fmt_num(info['length'], 3)} cm in "
+                         f"{format_time(max(info['t_end'] - info['t_start'], 0.0))}"
+                         + (f" (from t = {format_time(info['t_start'])})" if info["t_start"] > 0 else ""))
+        else:
+            lines.append(f"Energy: {fmt_energy(info['e_start'], 4)} (absorbed where it was born)")
+        family = []
+        if info["parent"] >= 0:
+            mother = PARTICLE_NAMES.get(info["parent_particle"], f"KPAR {info['parent_particle']}")
+            mother = mother[:-1] if mother.endswith("s") else mother
+            family.append(f"daughter of {'an' if mother[:1] in 'aeiou' else 'a'} {mother}")
+        n = info["daughters"]
+        family.append("no daughters" if n == 0 else plural(n, "daughter"))
+        lines.append((", ".join(family)).capitalize())
+        where = self._where(info["end"])
+        if where:
+            lines.append(f"Last point: {where}")
+        return lines
+
+    def _where(self, point) -> str:
+        """En qué cuerpo (y material) está un punto, como lo sitúa LOCATE; '' si no se sabe."""
+        d = self.data
+        case = d.case if d is not None else None
+        session = getattr(case, "session", None)
+        if session is None or not getattr(session, "ok", False):
+            return ""
+        try:
+            from ...pengeom.extent import locator_for
+            from ..panels import body_title
+
+            geo = session.geo
+            body, mat = locator_for(geo).locate(np.asarray(point, dtype=float)[None, :])
+            kb, m = int(body[0]), int(mat[0])
+            if not 1 <= kb <= geo.nbodys:
+                return "outside the geometry"
+            return f"{body_title(geo, kb)}, " + ("void" if m == 0 else f"material {case.material_name(m)}")
+        except Exception:  # noqa: BLE001 - solo informa
+            return ""
+
+    def _on_hover(self, pos) -> None:
+        """El cursor se ha parado en ``pos`` del lienzo (o se ha ido: None): la ficha de la trayectoria que haya."""
+        track = None
+        if pos is not None and not self._exporting and self.pages.currentWidget() is self.main_page:
+            try:
+                track = self.track_at(*pos)
+            except Exception:  # noqa: BLE001 - la ficha es un añadido: sin ella, el visor sigue igual
+                track = None
+        old = self._hover
+        if track is None:
+            self._hover = None
+        elif old is None or old["track"] != track:
+            self._hover = {"track": track, "pos": tuple(pos), "lines": self.track_lines(track)}
+        else:
+            old["pos"] = tuple(pos)
+        if (old is not None or self._hover is not None) and self.view3d is not None:
+            self.view3d.overlay.update()
+
+    def _paint_hover(self, p: QPainter, w: int, h: int) -> None:
+        hv = self._hover
+        d, v = self.data, self.view3d
+        if hv is None or self._exporting or d is None or d.showers is None or v is None:
+            return
+        s = d.showers
+        i = hv["track"]
+        if not 0 <= i < s.count:
+            return
+        st = self.track_style
+        sl = s.track(i)
+        pts = np.asarray(s.points[sl], dtype=np.float64)
+        if st.animate:  # solo lo ya recorrido, como se dibuja
+            off = max(float(s.shower[i]) - st.shower_lo, 0.0) * st.stagger
+            pts = pts[np.asarray(s.time[sl], dtype=np.float64) + off <= st.time]
+        if len(pts):
+            px, z = v.camera.project(pts, w, h)
+            run: list[QPointF] = []
+            runs = []
+            for (x, y), zz in zip(px, z):
+                if zz > 0 and math.isfinite(x) and math.isfinite(y):
+                    run.append(QPointF(float(x), float(y)))
+                else:
+                    if run:
+                        runs.append(run)
+                    run = []
+            if run:
+                runs.append(run)
+            color = QColor(particle_color(int(s.particle[i])))
+            for pen in (QPen(QColor(255, 255, 255, 235), st.line_width + 4.0), QPen(color, st.line_width + 1.2)):
+                pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+                pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+                p.setPen(pen)
+                for r in runs:
+                    if len(r) > 1:
+                        p.drawPolyline(QPolygonF(r))
+                    else:
+                        p.drawPoint(r[0])
+            if runs:  # dónde nace: un aro
+                p.setPen(QPen(QColor(255, 255, 255, 235), 1.6))
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.drawEllipse(runs[0][0], 5.0, 5.0)
+        lines = hv["lines"]
+        fm = p.fontMetrics()
+        tw = max(fm.horizontalAdvance(t) for t in lines) + 14
+        th = (fm.height() + 2) * len(lines) + 8
+        x, y = hv["pos"]
+        bx = x + 16 if x + 16 + tw <= w - 4 else max(4.0, x - 16 - tw)
+        by = y + 18 if y + 18 + th <= h - 4 else max(4.0, y - 12 - th)
+        _box(p, bx, by, lines)
+
+    def _on_context(self, gpos, _info) -> None:
+        """Botón derecho en el visor: la lluvia de la trayectoria que hay debajo, sola; todas; encuadrar."""
+        v = self.view3d
+        d = self.data
+        if v is None or d is None or d.layer is None or d.showers is None or self._exporting:
+            return
+        pos = v.canvas.mapFromGlobal(gpos)
+        try:
+            track = self.track_at(pos.x(), pos.y(), radius=self.HOVER_RADIUS + 2.0)
+        except Exception:  # noqa: BLE001
+            track = None
+        menu = QMenu(self)
+        if track is not None:
+            k = int(d.showers.shower[track])
+            head = menu.addAction(self.track_lines(track)[0])
+            head.setEnabled(False)
+            if k >= 0 and not (self.mode_one.isChecked() and self.one_k.value() == k + 1):
+                menu.addAction(f"Show only shower {fmt_int(k + 1)}").triggered.connect(
+                    lambda _c=False, k=k: self.show_only_shower(k))
+            menu.addAction("Fit this track").triggered.connect(lambda _c=False, i=track: self.fit_track(i))
+            menu.addSeparator()
+        n = d.layer.n_showers
+        if self.mode_one.isChecked() or self.first_n.value() < n:
+            menu.addAction(f"Show all {fmt_int(n)} showers" if n > 1 else "Show the shower").triggered.connect(
+                self.show_all_showers)
+        menu.addAction("Fit tracks").triggered.connect(self.fit_visible)
+        self._exec_menu(menu, gpos)
+        menu.deleteLater()
+
+    def _exec_menu(self, menu: QMenu, gpos) -> None:
+        """El menú, en pantalla (aparte: las pruebas lo sustituyen, como el de la ventana principal)."""
+        menu.exec(gpos)
+
+    def show_only_shower(self, k: int) -> None:
+        """Solo la lluvia ``k`` (0, 1…)."""
+        self.one_k.setValue(k + 1)
+        if not self.mode_one.isChecked():
+            self.mode_one.setChecked(True)
+
+    def show_all_showers(self) -> None:
+        self.first_n.setValue(self.first_n.maximum())
+        if not self.mode_first.isChecked():
+            self.mode_first.setChecked(True)
+
+    def fit_track(self, i: int) -> None:
+        """Encuadra la trayectoria ``i``."""
+        d = self.data
+        if d is None or d.showers is None or self.view3d is None or not 0 <= i < d.showers.count:
+            return
+        pts = np.asarray(d.showers.points[d.showers.track(i)], dtype=np.float64)
+        if not len(pts):
+            return
+        lo, hi = pts.min(axis=0), pts.max(axis=0)
+        pad = 0.15 * float(np.max(hi - lo)) + 1e-3
+        self.view3d.fit_box(lo - pad, hi + pad)
 
     def _paint_legend(self, p: QPainter, w: int, h: int) -> None:
         d = self.data
@@ -1418,13 +1778,13 @@ class ShowerView(QWidget):
         mode = st.color_mode
         rows: list[tuple[QColor | None, str]] = []
         if mode == "particle":
-            for kp in L.kinds:
-                if kp in st.particles:
-                    rows.append((QColor(particle_color(kp)), PARTICLE_NAMES.get(kp, f"KPAR {kp}")))
+            for kp in visible_kinds(L, st):  # (las que hay en las lluvias que se ven, no todas las de la cascada)
+                rows.append((QColor(particle_color(kp)), PARTICLE_NAMES.get(kp, f"KPAR {kp}")))
         elif mode == "generation":
             gmax = self._visible_generations()
             for g in range(min(gmax, 11) + 1):
-                label = "primarias" if g == 0 else f"{g}.ª generación" + (" o más" if g == 11 and gmax > 11 else "")
+                label = ("primary particles" if g == 0
+                         else f"generation {g}" + (" or more" if g == 11 and gmax > 11 else ""))
                 rows.append((QColor(PALETTE[min(g, len(PALETTE) - 1)]), label))
         elif mode == "shower":
             self._paint_shower_legend(p, w)
@@ -1451,7 +1811,7 @@ class ShowerView(QWidget):
 
     def _paint_shower_legend(self, p: QPainter, w: int) -> None:
         fm = p.fontMetrics()
-        text = f"Un color por lluvia (se repiten cada {len(PALETTE)})"
+        text = f"One color per shower (they repeat every {len(PALETTE)})"
         sw = 12
         tw = max(fm.horizontalAdvance(text), len(PALETTE) * (sw + 3)) + 16
         x0 = w - 10 - tw
@@ -1469,21 +1829,21 @@ class ShowerView(QWidget):
     def _paint_energy_bar(self, p: QPainter, w: int, h: int) -> None:
         L = self.data.layer
         lo, hi = L.log_e
-        unit = self._energy_unit(10 ** hi)
-        f = ENERGY_SCALE[unit]
         fm = p.fontMetrics()
         bar_h = min(160, max(h - 120, 60))
         labels = [(1.0, 10 ** hi), (0.5, 10 ** (0.5 * (lo + hi))), (0.0, 10 ** lo)]
-        texts = [f"{e * f:.3g} {unit}".replace(".", ",") for _u, e in labels]
-        tw = max(fm.horizontalAdvance(t) for t in texts + ["Energía"]) + 36
+        # Cada rótulo, con su unidad («10 MeV», «328 keV», «10.8 keV»: la escala es logarítmica y con la unidad del
+        # máximo los de abajo salían como «0.0108 MeV»).
+        texts = [fmt_energy(e, 3) for _u, e in labels]
+        tw = max(fm.horizontalAdvance(t) for t in texts + ["Energy"]) + 36
         x0 = w - 10 - tw
-        rect = QRectF(x0, 10, tw, bar_h + fm.height() + 22)
+        rect = QRectF(x0, 10, tw, bar_h + 2.0 * fm.height() + 26)
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor(20, 22, 27, 170))
         p.drawRoundedRect(rect, 4, 4)
         p.setPen(QColor("#f2f3f5"))
-        p.drawText(QRectF(x0 + 8, 14, tw - 12, fm.height()), Qt.AlignmentFlag.AlignVCenter, "Energía")
-        top = 18 + fm.height()
+        p.drawText(QRectF(x0 + 8, 14, tw - 12, fm.height()), Qt.AlignmentFlag.AlignVCenter, "Energy")
+        top = 20 + 1.5 * fm.height()  # (el rótulo de arriba va centrado en ``top``: que no pise el título)
         grad = QLinearGradient(0, top + bar_h, 0, top)
         lut = energy_lut()
         for k in range(0, 256, 32):
@@ -1509,10 +1869,11 @@ class ShowerView(QWidget):
 
     def export_image(self) -> None:
         if self.view3d is None or self.data is None or self.data.layer is None:
-            QMessageBox.information(self, "ARGUS", "No hay trayectorias que guardar.")
+            QMessageBox.information(self, "ARGUS", "There are no tracks to save.")
             return
+        self._hover = None  # (la ficha de la trayectoria bajo el cursor no va en la imagen)
         start = str(self.settings.value("resultados/exportar", "") or "")
-        path, _ = QFileDialog.getSaveFileName(self, "Guardar la imagen", str(Path(start) / "cascada.png"),
+        path, _ = QFileDialog.getSaveFileName(self, "Save the image", str(Path(start) / "showers.png"),
                                               "PNG (*.png)")
         if not path:
             return
@@ -1524,15 +1885,15 @@ class ShowerView(QWidget):
         self._wait_idle()
         img = self.view3d.grab_image()
         if not img.save(path):
-            QMessageBox.warning(self, "ARGUS", f"No se ha podido guardar {path}.")
+            QMessageBox.warning(self, "ARGUS", f"Could not save {path}.")
             return
-        self.status.setText(f"Imagen guardada en {path}.")
+        self.status.setText(f"Image saved to {path}.")
 
     def _may_overwrite(self, path: str) -> bool:
         """Al añadir la extensión, el diálogo no ha podido preguntar si se sustituye el fichero que ya existe."""
         if not Path(path).exists():
             return True
-        ans = QMessageBox.question(self, "ARGUS", f"Ya existe {Path(path).name}. ¿Sustituirlo?",
+        ans = QMessageBox.question(self, "ARGUS", f"{Path(path).name} already exists. Replace it?",
                                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                                    QMessageBox.StandardButton.No)
         return ans == QMessageBox.StandardButton.Yes
@@ -1541,6 +1902,7 @@ class ShowerView(QWidget):
         """Las ``n`` imágenes de la animación, de t = 0 al final (con la escala de tiempo elegida)."""
         st = self.track_style
         old = (st.animate, self._u)
+        self._hover = None  # (la ficha de la trayectoria bajo el cursor no va en las imágenes)
         try:
             for i in range(n):
                 self._u = i / max(n - 1, 1)
@@ -1558,7 +1920,7 @@ class ShowerView(QWidget):
 
     def export_animation(self) -> None:
         if self.view3d is None or self.data is None or self.data.layer is None:
-            QMessageBox.information(self, "ARGUS", "No hay trayectorias que animar.")
+            QMessageBox.information(self, "ARGUS", "There are no tracks to animate.")
             return
         self._stop()
         self._wait_idle()
@@ -1574,8 +1936,8 @@ class ShowerView(QWidget):
             dlg.deleteLater()
         start = str(self.settings.value("resultados/exportar", "") or "")
         ext = ".mp4" if fmt == "mp4" else ".gif"
-        flt = "Vídeo MP4 (*.mp4)" if fmt == "mp4" else "GIF animado (*.gif)"
-        path, _ = QFileDialog.getSaveFileName(self, "Guardar la animación", str(Path(start) / f"cascada{ext}"), flt)
+        flt = "MP4 video (*.mp4)" if fmt == "mp4" else "Animated GIF (*.gif)"
+        path, _ = QFileDialog.getSaveFileName(self, "Save the animation", str(Path(start) / f"showers{ext}"), flt)
         if not path:
             return
         if Path(path).suffix.lower() != ext:
@@ -1584,8 +1946,8 @@ class ShowerView(QWidget):
                 return
         self.settings.setValue("resultados/exportar", str(Path(path).parent))
         n = max(int(round(seconds * fps)), 2)
-        prog = QProgressDialog("Preparando las imágenes de la animación…", "Cancelar", 0, n, self)
-        prog.setWindowTitle("Exportar la animación")
+        prog = QProgressDialog("Preparing the frames of the animation…", "Cancel", 0, n, self)
+        prog.setWindowTitle("Export the animation")
         prog.setWindowModality(Qt.WindowModality.WindowModal)
         prog.setMinimumDuration(300)
         cancelled = [False]
@@ -1605,11 +1967,11 @@ class ShowerView(QWidget):
             else:
                 count = write_gif(path, frames(), fps, n)
         except MemoryError:
-            QMessageBox.warning(self, "ARGUS", "No hay memoria para tantas imágenes: pruebe con menos (menos "
-                                               "duración o imágenes por segundo) o más pequeñas, o con el vídeo MP4.")
+            QMessageBox.warning(self, "ARGUS", "Not enough memory for so many frames; try fewer (shorter duration or "
+                                               "fewer frames per second) or smaller ones, or the MP4 video.")
             return
         except (OSError, RuntimeError, ValueError) as exc:
-            QMessageBox.warning(self, "ARGUS", f"No se ha podido guardar la animación: {exc}")
+            QMessageBox.warning(self, "ARGUS", f"Could not save the animation: {exc}")
             return
         finally:
             self._exporting = False
@@ -1619,10 +1981,10 @@ class ShowerView(QWidget):
                 pending, self._reload_after_export = self._reload_after_export, False
                 self.reload(prefer=pending)
         if cancelled[0]:
-            self.status.setText(f"Exportación cancelada ({plural(count, 'imagen', 'imágenes')} en {path}).")
+            self.status.setText(f"Export cancelled ({plural(count, 'frame')} in {path}).")
             return
-        secs = f"{seconds:g}".replace(".", ",")
-        self.status.setText(f"Animación guardada en {path} ({plural(count, 'imagen', 'imágenes')}, {secs} s).")
+        secs = f"{seconds:g}"
+        self.status.setText(f"Animation saved to {path} ({plural(count, 'frame')}, {secs} s).")
 
     # -- para la ventana de resultados -------------------------------------------------------------------------
     def visible_tracks(self, max_points: int | None = None) -> list[Tracks]:
@@ -1651,9 +2013,9 @@ class ShowerView(QWidget):
         if k >= hi - lo:
             return out
         out = TrackList(s.subset(range(lo, lo + k), parts).to_tracks())
-        out.note = (f"las lluvias {fmt_int(lo + 1)}–{fmt_int(lo + k)} de las {fmt_int(hi - lo)} que se ven en la "
-                    "cascada (no caben más)" if k > 1 else
-                    f"la lluvia {fmt_int(lo + 1)} de las {fmt_int(hi - lo)} que se ven en la cascada (no caben más)")
+        out.note = (f"showers {fmt_int(lo + 1)}–{fmt_int(lo + k)} of the {fmt_int(hi - lo)} shown in the shower "
+                    "viewer (no more fit)" if k > 1 else
+                    f"shower {fmt_int(lo + 1)} of the {fmt_int(hi - lo)} shown in the shower viewer (no more fit)")
         return out
 
     def table_rows(self) -> tuple[list[str], list[np.ndarray]]:
@@ -1669,8 +2031,8 @@ class ShowerView(QWidget):
             idx = idx[~np.isin(s.particle[idx], list(self._particles_off))]
         a = s.starts[idx]
         b = s.starts[idx + 1] - 1
-        cols = ["lluvia", "trayectoria", "KPAR", "generación", "madre", "x0 (cm)", "y0 (cm)", "z0 (cm)", "E0 (eV)",
-                "t0 (ns)", "x1 (cm)", "y1 (cm)", "z1 (cm)", "E1 (eV)", "t1 (ns)", "puntos"]
+        cols = ["shower", "track", "KPAR", "generation", "mother", "x0 (cm)", "y0 (cm)", "z0 (cm)", "E0 (eV)",
+                "t0 (ns)", "x1 (cm)", "y1 (cm)", "z1 (cm)", "E1 (eV)", "t1 (ns)", "points"]
         data = [s.shower[idx] + 1.0, idx + 1.0, s.particle[idx].astype(float), s.generation[idx].astype(float),
                 np.where(s.parent[idx] >= 0, s.parent[idx] + 1.0, np.nan),
                 s.points[a, 0], s.points[a, 1], s.points[a, 2], s.energy[a].astype(float), s.time[a].astype(float),

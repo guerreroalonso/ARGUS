@@ -70,7 +70,7 @@ def matter_bounds(session):
 class FollowSection(Section):
     """Cada cuánto escribe penhmain los resultados y el volcado (DUMPP, DUMPTO)."""
 
-    title = "Seguir la simulación"
+    title = "Follow the simulation"
     keywords = {"DUMPTO", "DUMPP "}
 
     def __init__(self, parent=None):
@@ -78,19 +78,20 @@ class FollowSection(Section):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(4, 2, 4, 4)
         self.every = NumberEdit(minimum=0.0, width=80, allow_empty=True,
-                                tooltip="DUMPP: cada cuántos segundos escribe penhmain los resultados y el volcado (de "
-                                        "30 s a un día; 0 o vacío: no seguirla)")
+                                tooltip="DUMPP: dumping period; penhmain writes the results and the dump file "
+                                        "every DUMPP seconds (from 30 s to one day; 0 or empty: do not follow "
+                                        "the simulation)")
         # 0 o vacío: como desmarcar la tarjeta (duodécima revisión: vacío era «no es un número» y 0 dejaba DUMPTO).
-        self.every.valueEdited.connect(lambda v: self.edit("Periodo de volcado", lambda d: sc.set_value(
+        self.every.valueEdited.connect(lambda v: self.edit("Dumping period", lambda d: sc.set_value(
             d, "DUMPP", [v])) if v else self._unfollow())
         self.every.cleared.connect(self._unfollow)
         self.dump = NameEdit("dump.dmp")
-        self.dump.nameEdited.connect(lambda t: self.edit("Fichero del volcado",
+        self.dump.nameEdited.connect(lambda t: self.edit("Dump file",
                                                          lambda d: sc.set_text(d, "DUMPTO", t)))
-        lay.addWidget(row("Cada", self.every, "s, con el volcado en", self.dump))
+        lay.addWidget(row("Every", self.every, "s, dump file", self.dump))
 
     def _unfollow(self) -> None:
-        self.edit("Quitar: Seguir la simulación", gl.unfollow)
+        self.edit("Remove: Follow the simulation while it runs", gl.unfollow)
 
     def refresh(self) -> None:
         doc = self.doc
@@ -115,25 +116,27 @@ class Card:
 
 
 CARDS = [
-    Card("dosis", "Dosis: matriz de vóxeles",
-         "3d-dose-map.dat, depth-dose.dat y los perfiles (caja GRIDX, GRIDY, GRIDZ); 2d-dose-map.dat (cilindro GRIDZ y "
-         "GRIDR) o radial-dose.dat (esfera GRIDR). Se ve en el corte y en 3D: se mueve y se estira con el ratón."),
-    Card("impacto", "Lo que entra en un cuerpo: espectro, fluencia y espacio de fases",
-         "spc-impdet-##.dat (energía de lo que entra), fln-impdet-##.dat (fluencia, IDCUT = 2) y psf-impdet.dat "
-         "(espacio de fases, IPSF = 1, en un solo detector): detectores de impacto IMPDET con sus cuerpos.",
+    Card("dosis", "Absorbed dose: voxel grid",
+         "3d-dose-map.dat, depth-dose.dat and the profiles (box GRIDX, GRIDY, GRIDZ); 2d-dose-map.dat "
+         "(cylinder GRIDZ and GRIDR) or radial-dose.dat (sphere GRIDR). Shown in the slice and in 3D, where it "
+         "can be moved and stretched with the mouse."),
+    Card("impacto", "What enters a body: spectrum, fluence and phase-space file",
+         "spc-impdet-##.dat (energy of what enters), fln-impdet-##.dat (fluence, IDCUT = 2) and psf-impdet.dat "
+         "(phase-space file, IPSF = 1, in only one detector): impact detectors IMPDET with their bodies.",
          body=True),
-    Card("deposito", "Energía depositada en un cuerpo (altura de pulsos)",
-         "spc-enddet-##.dat: la energía que deja cada lluvia en el cuerpo, como un detector real (ENDETC, EDBODY).",
+    Card("deposito", "Energy deposited in a body (pulse height)",
+         "spc-enddet-##.dat: the energy that each shower deposits in the body, like a real detector (ENDETC, EDBODY).",
          body=True),
-    Card("angular", "Lo que sale en una dirección (detectores angulares)",
-         "spc-angdet-##.dat: espectro de lo que sale de la geometría dentro de una ventana (θ, φ) (ANGDET, ADENER)."),
-    Card("salen", "Lo que sale de la geometría: energía y ángulos",
-         "energy-up.dat, energy-down.dat y polar-angle-*.dat (NBE, NBANGL): penhmain los escribe siempre; angle.dat "
-         "(θ y φ), solo con más de un intervalo de φ.",
+    Card("angular", "What leaves in a direction (angular detectors)",
+         "spc-angdet-##.dat: spectrum of what leaves the geometry within a (θ, φ) window (ANGDET, ADENER)."),
+    Card("salen", "What leaves the geometry: energies and angles",
+         "energy-up.dat, energy-down.dat and polar-angle-*.dat (NBE, NBANGL): penhmain always writes them; angle.dat "
+         "(θ and φ), only with more than one φ bin.",
          always=True),
-    Card("seguir", "Seguir la simulación mientras corre",
-         "Todos los resultados y un volcado cada DUMPP segundos: ARGUS los va enseñando y, si se interrumpe, la "
-         "simulación se puede reanudar (RESUME; no con un detector de impacto que escribe espacio de fases, IPSF 1)."),
+    Card("seguir", "Follow the simulation while it runs",
+         "All the results and a dump file every DUMPP seconds: ARGUS shows them as they are written and, if the "
+         "simulation is interrupted, it can be resumed (RESUME; not with an impact detector that writes a phase-space "
+         "file, IPSF 1)."),
 ]  # (las lluvias para verlas en 3D se eligen al ejecutar: «Lluvias», de 1 a 1000)
 CARDS_BY_KEY = {c.key: c for c in CARDS}
 
@@ -148,17 +151,17 @@ def resume_note(doc, folder) -> str:
     if out is None or not out.follows:
         return ""  # penhmain empieza de cero (o se detiene: lo dice el panel de mensajes)
     name = html.escape(out.shown)
-    lead = (f"Se reanuda la simulación de {name} (RESUME)" if out.action == rs.CONTINUE else
-            f"La simulación de {name} ya está terminada (RESUME): penhmain no simulará más y")
-    text = (f"{lead}: penhmain sigue con los resultados que pidió entonces, con sus rejillas, sus intervalos y sus "
-            "detectores, y no con los de aquí. Para que cuenten los cambios de los resultados (los de «Seguir la "
-            "simulación» sí cuentan), quite RESUME (panel «Simulación», sección «Trabajo») y empiece de cero."
+    lead = (f"Resuming the simulation of {name} (RESUME)" if out.action == rs.CONTINUE else
+            f"The simulation of {name} is already finished (RESUME): penhmain will not simulate any further and")
+    text = (f"{lead}: penhmain continues with the outputs requested then, with their grids, bins and detectors, "
+            "not with the ones here. For changes to the outputs to count (those of “Follow the simulation while "
+            "it runs” do count), remove RESUME (“Simulation” panel, “Job properties” section) and start from scratch."
             if out.action == rs.CONTINUE else
-            f"{lead} vuelve a escribir los resultados que pidió entonces, con sus rejillas, sus intervalos y sus "
-            "detectores; lo que se elija aquí no cuenta. Para que cuente, quite RESUME (panel «Simulación», sección "
-            "«Trabajo») y empiece de cero.")
+            f"{lead} will rewrite the outputs requested then, with their grids, bins and detectors; "
+            "what you choose here does not count. For it to count, remove RESUME (“Simulation” panel, “Job properties” "
+            "section) and start from scratch.")
     if out.tallies:
-        text += " Ahora no coinciden: " + html.escape("; ".join(out.tallies)) + "."
+        text += " Differences: " + html.escape("; ".join(out.tallies)) + "."
     return f"<span style='color:{WARN_COLOR}'>{text}</span>"
 
 
@@ -169,23 +172,23 @@ def present(doc, key: str) -> str:
         if g.kind == "none":
             return ""
         if g.kind == "invalid":
-            return "líneas GRID que penhmain no acepta"
+            return "GRID lines that penhmain does not accept"
         n = sc.dose_grid_cells(g)
         if g.kind == "cylinder":  # anillos × capas en z: celdas, no anillos
-            return f"cilindro, {fmt_int(g.r[1])} × {fmt_int(g.z[2])} = {fmt_int(n)} celdas"
-        what, cells = {"box": ("caja", "vóxeles"), "sphere": ("esfera", "capas")}[g.kind]
-        return f"{what}, {fmt_int(n)} {cells}"
+            return f"cylinder, {fmt_int(g.r[1])} × {fmt_int(g.z[2])} = {plural(n, 'cell')}"
+        what, cell = {"box": ("box", "voxel"), "sphere": ("sphere", "shell")}[g.kind]
+        return f"{what}, {plural(n, cell)}"
     if key == "impacto":
         dets = sc.impact_detectors(doc)
-        return plural(len(dets), "detector", "detectores") if dets else ""
+        return plural(len(dets), "detector") if dets else ""
     if key == "deposito":
         dets = sc.energy_detectors(doc)
-        return plural(len(dets), "detector", "detectores") if dets else ""
+        return plural(len(dets), "detector") if dets else ""
     if key == "angular":
         dets = sc.angular_detectors(doc)
-        return plural(len(dets), "detector", "detectores") if dets else ""
+        return plural(len(dets), "detector") if dets else ""
     if key == "salen":
-        return "siempre"
+        return "always"
     if key == "seguir":
         return gl.status(doc, "seguir")
     raise KeyError(key)
@@ -203,7 +206,7 @@ def add(doc, key: str, *, geo=None, bounds=None, kb: int | None = None) -> str:
         dets = sc.angular_detectors(doc)
         dets.append(sc.AngularDetector(0.0, 90.0, 0.0, 360.0))
         sc.set_angular_detectors(doc, dets)
-        return f"detector angular {len(dets)} (θ de 0 a 90°: lo que sale hacia delante)"
+        return f"angular detector {len(dets)} (θ from 0 to 90°: the upbound particles)"
     if key == "seguir":
         return gl.apply(doc, key)
     raise KeyError(key)
@@ -262,9 +265,9 @@ class _CardWidget(QFrame):
             for kb, text in bodies:
                 self.body.addItem(text, kb)
             if not bodies:
-                self.body.addItem("(no hay cuerpos con material)", None)
+                self.body.addItem("(no bodies with material)", None)
             self.body.setEnabled(bool(bodies))
-            self.body_row = row("Con el cuerpo:", self.body, "(al marcarlo se añade un detector con él)")
+            self.body_row = row("With the body:", self.body, "(checking it adds a detector with this body)")
             lay.addWidget(self.body_row)
         self.editor: Section = EDITORS[card.key]()
         lay.addWidget(self.editor)
@@ -295,7 +298,7 @@ class OutputsDialog(QDialog):
         defecto, el de ``parent``), que deshace a la vez el .geo y el .in que lo sigue y conserva «Rehacer»."""
         super().__init__(parent)
         self.undo_action = undo_action if undo_action is not None else getattr(parent, "act_undo", None)
-        self.setWindowTitle("ARGUS · Resultados que pedir a penhmain")
+        self.setWindowTitle("ARGUS · Outputs to request from penhmain")
         self.ctrl = None
         self.session = None
         self.geo = None
@@ -306,9 +309,9 @@ class OutputsDialog(QDialog):
         self._refresh_timer.setInterval(0)
         self._refresh_timer.timeout.connect(self.refresh)
         lay = QVBoxLayout(self)
-        intro = QLabel("Marque lo que quiere que calcule penhmain: se pide en el .in con valores razonables y debajo "
-                       "aparece su editor para ajustarlo (la matriz de vóxeles y su tamaño, las ventanas de energía y "
-                       "los intervalos, los cuerpos…). Desmarcarlo lo quita del .in. Cada cambio se puede deshacer.")
+        intro = QLabel("Check what you want penhmain to calculate: it is requested in the .in with reasonable values, "
+                       "and its editor appears below to adjust it (the voxel grid and its size, the energy windows, "
+                       "the bins, the bodies…). Unchecking it removes it from the .in. Every change can be undone.")
         intro.setWordWrap(True)
         lay.addWidget(intro)
         self.area = QScrollArea()
@@ -322,10 +325,10 @@ class OutputsDialog(QDialog):
         lay.addWidget(self.area, 1)
         self.cards: dict[str, _CardWidget] = {}
         bb = QDialogButtonBox()
-        self.btn_undo = bb.addButton("Deshacer", QDialogButtonBox.ButtonRole.ResetRole)
-        self.btn_undo.setToolTip("Deshace el último cambio, como Ctrl+Z en la ventana principal")
+        self.btn_undo = bb.addButton("Undo", QDialogButtonBox.ButtonRole.ResetRole)
+        self.btn_undo.setToolTip("Undoes the last change, like Ctrl+Z in the main window")
         self.btn_undo.clicked.connect(self._undo)
-        close = bb.addButton("Cerrar", QDialogButtonBox.ButtonRole.RejectRole)
+        close = bb.addButton("Close", QDialogButtonBox.ButtonRole.RejectRole)
         close.clicked.connect(self.reject)
         for b in (self.btn_undo, close):
             b.setAutoDefault(False)  # Intro en un campo confirma el campo; no pulsa «Deshacer»
@@ -398,8 +401,8 @@ class OutputsDialog(QDialog):
         folder = ctrl.folder
         self.error_note.setVisible(not ok)
         if not ok:
-            self.error_note.setText(f"<span style='color:{BAD_COLOR}'>El .in tiene errores de lectura (los dice el "
-                                    "panel de mensajes): corríjalos para elegir aquí los resultados.</span>")
+            self.error_note.setText(f"<span style='color:{BAD_COLOR}'>The .in has reading errors (listed in the "
+                                    "“Messages” panel): correct them to choose the outputs here.</span>")
         note = resume_note(doc, folder) if ok else ""
         self.resume_note.setText(note)
         self.resume_note.setVisible(bool(note))
@@ -411,7 +414,7 @@ class OutputsDialog(QDialog):
             w.check.setEnabled(ok and not card.always)
             w.check.blockSignals(False)
             if key == "dosis" and not st and self.bounds is None:
-                w.state.setText("<span style='color:#666'>hace falta la geometría</span>")
+                w.state.setText("<span style='color:#666'>the geometry is needed</span>")
                 w.check.setEnabled(False)
             else:
                 w.state.setText(f"<span style='color:{OK_COLOR}'>{html.escape(st)}</span>" if st and not card.always
@@ -466,13 +469,13 @@ class OutputsDialog(QDialog):
                 w.check.blockSignals(True)
                 w.check.setChecked(False)
                 w.check.blockSignals(False)
-                w.show_message("No hay cuerpos con material que puedan ser detectores.", ok=False)
+                w.show_message("There are no bodies with material that can be detectors.", ok=False)
                 return
             done: list[str] = []
-            self._deferred.defer(lambda: self._edit(f"Pedir: {card.title}", lambda doc: done.append(add(
+            self._deferred.defer(lambda: self._edit(f"Request: {card.title}", lambda doc: done.append(add(
                 doc, key, geo=self.geo, bounds=self.bounds, kb=kb)), key) and w.show_message(done[0] if done else ""))
         else:
-            self._deferred.defer(lambda: self._edit(f"Quitar: {card.title}", lambda doc: remove(doc, key), key)
+            self._deferred.defer(lambda: self._edit(f"Remove: {card.title}", lambda doc: remove(doc, key), key)
                                  and w.show_message(""))
 
     def flush_pending(self) -> None:

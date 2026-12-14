@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ...core.numfmt import plural
 from ...pengeom import blocks as bk
 from ...pengeom.model import ANGLE_PARAMS, COEF_NAMES, REDUCED_PARAMS, TRANSFORM_PARAMS
 
@@ -35,26 +36,25 @@ EMPTY_BG = "#dcc8c8"  # PenGeomJar: los campos vacíos, rosados (220, 200, 200)
 BUTTONS = ("delete", "modify", "new", "add", "cancel")
 BUTTON_TEXT = {"delete": "Delete", "modify": "Modify", "new": "New", "add": "Add", "cancel": "Cancel"}
 BUTTON_TIPS = {
-    "delete": "Borra el bloque elegido (y los comentarios que lo preceden). No se borra lo que otro bloque usa.",
-    "modify": "Reescribe el bloque elegido con lo que hay en la pestaña.",
-    "new": "Vacía la pestaña para escribir un bloque nuevo (las otras pestañas quedan bloqueadas hasta «Add» o "
-           "«Cancel»).",
-    "add": "Añade lo que hay en la pestaña como un bloque nuevo, detrás del bloque elegido.",
-    "cancel": "Descarta lo escrito y vuelve a enseñar el bloque elegido.",
+    "delete": "Deletes the selected block (and the comments before it). What another block uses is not deleted.",
+    "modify": "Rewrites the selected block with what is in the tab.",
+    "new": "Empties the tab to write a new block (the other tabs are locked until “Add” or “Cancel”).",
+    "add": "Adds what is in the tab as a new block, after the selected block.",
+    "cancel": "Discards what was typed and shows the selected block again.",
 }
 KEYWORD_TIPS = {
-    "SURFACE": "Pulse para cambiar entre SURFACE y SURFACE* (una superficie fija: no la mueven las "
-               "transformaciones de los módulos ni de los clones).",
-    "INCLUDE": "Pulse para cambiar entre INCLUDE e INCLUDE* (el fichero incluido comparte las etiquetas con este).",
+    "SURFACE": "Click to switch between SURFACE and SURFACE* (a fixed surface: the transformations of modules "
+               "and clones do not move it).",
+    "INCLUDE": "Click to switch between INCLUDE and INCLUDE* (the included file shares the labels with this one).",
 }
 PARAM_TIPS = {
-    "X-SCALE": "Escala en x (cm), > 0", "Y-SCALE": "Escala en y (cm), > 0", "Z-SCALE": "Escala en z (cm), > 0",
-    "OMEGA": "Ángulo de Euler ω (giro alrededor de z)", "THETA": "Ángulo de Euler θ (giro alrededor de y)",
-    "PHI": "Ángulo de Euler φ (giro alrededor de z)", "X-SHIFT": "Desplazamiento en x (cm)",
-    "Y-SHIFT": "Desplazamiento en y (cm)", "Z-SHIFT": "Desplazamiento en z (cm)",
+    "X-SCALE": "Scale in x (cm), > 0", "Y-SCALE": "Scale in y (cm), > 0", "Z-SCALE": "Scale in z (cm), > 0",
+    "OMEGA": "Euler angle ω (rotation about z)", "THETA": "Euler angle θ (rotation about y)",
+    "PHI": "Euler angle φ (rotation about z)", "X-SHIFT": "Translation in x (cm)",
+    "Y-SHIFT": "Translation in y (cm)", "Z-SHIFT": "Translation in z (cm)",
 }
-INDEX_TIP = ("Índice PARINP: con un número n > 0, penhmain sustituye el valor por PARINP(n) del .in "
-             "(vacío o 0: se usa el valor escrito).")
+INDEX_TIP = ("PARINP index: with a number n > 0, penhmain replaces the value with PARINP(n) of the .in (empty or 0: "
+             "the written value is used).")
 
 
 class Field(QLineEdit):
@@ -138,7 +138,7 @@ class ParamRow:
         self.label = QLabel(f"{name}:")
         self.label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.value = Field(value_width, pink=True)
-        self.value.setToolTip(PARAM_TIPS.get(name, f"Coeficiente {name} de la forma implícita"))
+        self.value.setToolTip(PARAM_TIPS.get(name, f"Coefficient {name} of the implicit form"))
         self.unit: QComboBox | None = None
         self.index = Field(57, pink=True)
         self.index.setToolTip(INDEX_TIP)
@@ -147,7 +147,7 @@ class ParamRow:
         if name in ANGLE_PARAMS:
             self.unit = QComboBox()
             self.unit.addItems(["DEG", "RAD"])
-            self.unit.setToolTip("Unidad del ángulo: grados (DEG, la de PENGEOM por defecto) o radianes (RAD)")
+            self.unit.setToolTip("Unit of the angle: degrees (DEG, the PENGEOM default) or radians (RAD)")
             self.unit.currentIndexChanged.connect(changed)
             grid.addWidget(self.unit, row, 2)
         grid.addWidget(self.index, row, 3)
@@ -215,15 +215,16 @@ class RefTable(QWidget):
         self.table.cellClicked.connect(self._read_row)
         self.table.cellDoubleClicked.connect(self._toggle_side)
         if sides:
-            self.table.setToolTip("Pulse una fila para pasarla al campo; doble clic en el lado lo cambia (-1 ↔ 1).")
+            self.table.setToolTip("Click a row to copy it to the field; a double-click on the side "
+                                  "pointer changes it (-1 ↔ 1).")
         self.field = Field(64)
         self.field.returnPressed.connect(self.add)
         self.side = ChoiceList(("-1", "1")) if sides else None
         self.btn_add = QPushButton("Add")
-        self.btn_add.setToolTip(f"Añade a la tabla {entry.lower()} del campo")
+        self.btn_add.setToolTip(f"Adds the {entry.lower()} in the field to the table")
         self.btn_add.clicked.connect(self.add)
         self.btn_del = QPushButton("Delete")
-        self.btn_del.setToolTip("Quita de la tabla la fila elegida")
+        self.btn_del.setToolTip("Removes the selected row from the table")
         self.btn_del.clicked.connect(self.delete)
         lay = QGridLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -292,13 +293,12 @@ class RefTable(QWidget):
             return
         if self.known and lab not in self.known:
             # PenGeomJar: «This surface number doesn't exits!»
-            self.problem.emit(f"No hay {'ninguna superficie' if self.sides else 'ningún elemento'} con la "
-                              f"etiqueta «{lab}» ({'definida' if self.sides else 'definido'} antes de este bloque o "
-                              "en un INCLUDE*).")
+            self.problem.emit(f"There is no {'surface' if self.sides else 'element'} with the label “{lab}” (defined "
+                              "before this block or in an INCLUDE*).")
             return
         labels = [(row[0] if self.sides else row).strip() for row in self.rows()]
         if lab in labels:
-            self.problem.emit(f"«{lab}» ya está en la tabla.")
+            self.problem.emit(f"“{lab}” is already in the table.")
             return
         side = 1
         if self.side is not None and self.side.value() is not None:
@@ -393,9 +393,9 @@ class BlockTab(QWidget):
         self.keyword = KeywordLabel(keyword, toggles)
         self.keyword.toggled.connect(self._changed)
         self.label = Field(50)
-        self.label.setToolTip("Etiqueta (hasta 4 caracteres)")
+        self.label.setToolTip("Label (up to 4 characters)")
         self.desc = Field(desc_width)
-        self.desc.setToolTip(f"Descripción (texto libre, hasta {bk.MAX_BLOCK_DESCRIPTION} caracteres)")
+        self.desc.setToolTip(f"Description (free text, up to {bk.MAX_BLOCK_DESCRIPTION} characters)")
         self.label.textEdited.connect(self._changed)
         self.desc.textEdited.connect(self._changed)
         self.grid.addWidget(self.keyword, row, 0)
@@ -477,15 +477,15 @@ class SurfaceTab(BlockTab):
         h.setSpacing(14)
         self.indices = [ChoiceList(("-1", "0", "1")) for _ in range(5)]
         for k, lst in enumerate(self.indices):
-            lst.setToolTip(f"I{k + 1}: la superficie reducida es I1·x² + I2·y² + I3·z² + I4·z + I5 = 0 "
-                           "(x, y, z divididos por las escalas)")
+            lst.setToolTip(f"I{k + 1}: the reduced surface is I1·x² + I2·y² + I3·z² + I4·z + I5 = 0 (x, y, z "
+                           "divided by the scale factors)")
             lst.picked.connect(self._on_index)
             h.addWidget(lst)
         h.addStretch(1)
         self.grid.addLayout(h, 1, 1, 1, 3)
         self.quadric = QComboBox()
         self.quadric.addItems([name for name, _ in bk.QUADRICS] + [bk.USER_INDICES])
-        self.quadric.setToolTip("Tipo de cuádrica: pone sus índices (como en PenGeomJar)")
+        self.quadric.setToolTip("Type of quadric surface: sets its indices (as in PenGeomJar)")
         self.quadric.currentIndexChanged.connect(self._on_quadric)
         self.grid.addWidget(self.quadric, 2, 1, 1, 3, Qt.AlignmentFlag.AlignHCenter)
         self.rows = {name: ParamRow(name, self.grid, 3 + i, self._changed) for i, name in enumerate(REDUCED_PARAMS)}
@@ -523,7 +523,7 @@ class SurfaceTab(BlockTab):
         vals = [lst.value() for lst in self.indices]
         if None in vals:
             k = vals.index(None)
-            raise bk.BlockError(f"Elija el índice I{k + 1} (-1, 0 o 1).", "indices")
+            raise bk.BlockError(f"Choose the index I{k + 1} (-1, 0 or 1).", "indices")
         params = {n: p for n, r in self.rows.items() if (p := r.get()) is not None}
         return bk.SurfaceForm(self.label.text(), self.desc.text(), self.keyword.starred, False, tuple(vals), params)
 
@@ -544,7 +544,7 @@ class ImplicitTab(BlockTab):
         self.rows = {name: ParamRow(name, self.grid, 1 + i, self._changed) for i, name in enumerate(COEF_NAMES)}
         self.transform = _transform_rows(self, 1 + len(COEF_NAMES))
         for row in self.transform.values():
-            row.label.setToolTip("Tras la línea de unos (1111…): giro y desplazamiento de la cuádrica")
+            row.label.setToolTip("After the line of ones (1111…): rotation and translation of the quadric surface")
         self.grid.setColumnStretch(4, 1)
         self.outer.addStretch(1)
 
@@ -581,7 +581,7 @@ class _BodyLike(BlockTab):
         lab = QLabel("MATERIAL:")
         lab.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.material = Field(50)
-        self.material.setToolTip("Número de material (0: vacío; el n-ésimo MFNAME del .in)")
+        self.material.setToolTip("Material number (0: void; the n-th MFNAME of the .in)")
         self.material.textEdited.connect(self._changed)
         self.material.textChanged.connect(self._show_material)
         self.material_name = QLabel("")
@@ -619,10 +619,10 @@ class _BodyLike(BlockTab):
             # penhmain se detendría (3054): el .in no declara tantos materiales (sus líneas MFNAME).
             self.material_name.setStyleSheet("color: #b3261e;")
             n = len(self._names)
-            self.material_name.setText(f"no está en el .in (declara {n} material{'es' if n != 1 else ''})")
+            self.material_name.setText(f"not in the .in (it declares {plural(n, 'material')})")
             return
         self.material_name.setStyleSheet("color: #5b6270;")
-        self.material_name.setText("vacío" if m == 0 else "" if m < 0 else self._names.get(m, ""))
+        self.material_name.setText("void" if m == 0 else "" if m < 0 else self._names.get(m, ""))
 
     def set_context(self, doc, material_names: dict[int, str]) -> None:
         self._names = dict(material_names)
@@ -678,9 +678,9 @@ class CloneTab(BlockTab):
         lab = QLabel("ORIG. MODULE:")
         lab.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.module = Field(50)
-        self.module.setToolTip("Etiqueta del módulo que se copia (definido antes)")
+        self.module.setToolTip("Label of the module that is copied (defined before)")
         self.note = Field(268)
-        self.note.setToolTip("Texto libre detrás de la etiqueta del módulo (PENGEOM no lo lee)")
+        self.note.setToolTip("Free text after the label of the module (PENGEOM does not read it)")
         self.module.textEdited.connect(self._changed)
         self.note.textEdited.connect(self._changed)
         h = QHBoxLayout()
@@ -727,11 +727,11 @@ class IncludeTab(BlockTab):
         self.keyword = KeywordLabel("INCLUDE", toggles=True)
         self.keyword.toggled.connect(self._changed)
         self.file = Field(330)
-        self.file.setToolTip("Fichero .geo incluido, en la carpeta del .in (como mucho 12 caracteres)")
+        self.file.setToolTip("Included .geo file, in the folder of the .in (12 characters at most)")
         self.file.textEdited.connect(self._changed)
         self.btn_browse = QPushButton("…")
         self.btn_browse.setFixedWidth(30)
-        self.btn_browse.setToolTip("Elegir el fichero (en la carpeta de trabajo)")
+        self.btn_browse.setToolTip("Choose the file (in the working folder)")
         self.btn_browse.clicked.connect(self.browse.emit)
         h = QHBoxLayout()
         h.addWidget(self.file)
@@ -764,7 +764,7 @@ class CtTab(BlockTab):
         lab = QLabel("CT File Name:")
         lab.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.file = Field(264)
-        self.file.setToolTip("Fichero .ct (en la carpeta del .in; como mucho 12 caracteres)")
+        self.file.setToolTip(".ct file (in the folder of the .in; 12 characters at most)")
         self.file.textEdited.connect(self._changed)
         h = QHBoxLayout()
         h.addWidget(self.file)

@@ -144,11 +144,11 @@ def test_a_ct_case_is_the_geometry_that_penhmain_simulated(tmp_path):
     # Un material que sí cabe en tres cifras donde ahora está el TAC (o al revés): la geometría ha cambiado.
     d2 = _ct_case(tmp_path / "otro", REAL_TREE.replace("MAT =***", "MAT =  1"))
     case2 = load_case_geometry(d2 / "tac.in")
-    assert case2.mismatch is not None and "n.º 1" in case2.mismatch
+    assert case2.mismatch is not None and "module 1" in case2.mismatch
     d3 = _ct_case(tmp_path / "otro2", REAL_TREE.replace("BODY   =    2,  KMOTH =    4,  MAT =  1",
                                                          "BODY   =    2,  KMOTH =    4,  MAT =***"))
     case3 = load_case_geometry(d3 / "tac.in")
-    assert case3.mismatch is not None and "n.º 2" in case3.mismatch and "***" in case3.mismatch
+    assert case3.mismatch is not None and "body 2" in case3.mismatch and "***" in case3.mismatch
 
 
 # -- 2. estado de la simulación: la inicialización no cuenta para TIME --------------------------------------------
@@ -213,7 +213,7 @@ def test_the_end_by_time_is_still_detected(tmp_path):
     _set_summary(d / "penhmain-res.dat", 40000.0, 480.0, 121.0)
     _age_all(d, 600)
     st = ResultsFolder(d).state()
-    assert st.status == "terminada" and "se acabó el tiempo de TIME" in st.text, st.text
+    assert st.status == "terminada" and "the allotted time, TIME, ran out" in st.text, st.text
     # Un tiempo total que no llega a DUMPP: no puede ser un volcado parcial (TIME de 10 s).
     d2 = _protons_running(tmp_path / "b", "10")
     _set_summary(d2 / "penhmain-res.dat", 3000.0, 14.0, 9.0)
@@ -246,11 +246,11 @@ def test_radioactive_source_counts_decays(tmp_path):
     d = tmp_path / "esfera"
     shutil.copytree(RES / "esfera", d)  # SKPAR 0 con SRNUCL Co-60.nuc
     st = ResultsFolder(d).state()
-    assert "3000 desintegraciones de 3000" in st.text and "partícula" not in st.text, st.text
+    assert "3,000 decays of 3,000" in st.text and "particle" not in st.text, st.text
     assert st.status == "terminada" and st.decays
     html = summary_html(read_summary(d / "penhmain-res.dat"), st)
-    assert "desintegraciones simuladas" in html and "desintegraciones/s" in html
-    assert "partículas simuladas" not in html and "por primaria" not in html
+    assert "simulated decays" in html and "decays/s" in html
+    assert "simulated particles" not in html and "per primary particle" not in html
     # Varias ejecuciones (en paralelo) de la misma fuente: también en el estado de todas juntas.
     par = tmp_path / "par"
     for k in (1, 2):
@@ -262,10 +262,10 @@ def test_radioactive_source_counts_decays(tmp_path):
         lines.insert(-1, next(seeds))
         p.write_text("\n".join(lines) + "\n", encoding="latin-1")
     agg = aggregate_state(ResultsFolder(par))
-    assert "6000 desintegraciones" in agg.text, agg.text
+    assert "6,000 decays" in agg.text, agg.text
     # Una fuente de partículas sigue contando partículas.
     st2 = ResultsFolder(RES / "caja").state()
-    assert "20\u202f000 partículas" in st2.text and not st2.decays, st2.text
+    assert "20,000 primary particles" in st2.text and not st2.decays, st2.text
 
 
 # -- 4. volver a simular con menos intervalos en la misma carpeta ------------------------------------------------------
@@ -328,7 +328,7 @@ def _measured_gy():
     from argus.results.data import Curves, Series
 
     return Curves("measured", "medidas", np.array([0.5, 1.5, 2.5]), "z (cm)", "cm", "Dosis (Gy)", "",
-                  [Series("medida", np.array([2.0, 1.9, 1.8]), np.array([0.02, 0.02, 0.02]))], histogram=False)
+                  [Series("measured", np.array([2.0, 1.9, 1.8]), np.array([0.02, 0.02, 0.02]))], histogram=False)
 
 
 def test_measured_data_are_not_multiplied_by_the_number_of_particles():
@@ -481,7 +481,7 @@ def test_exact_energy_of_the_source_is_a_line_with_its_probability(tmp_path):
 
     c = read_output(_psource(tmp_path))
     assert c.edges[-1] == c.edges[-2]  # se lee como lo escribe penhmain (es lo que se importa como espectro)
-    sc = show_curves(c, DisplayOptions(), {"definido"})
+    sc = show_curves(c, DisplayOptions(), {"defined"})
     s = sc.series[0]
     assert sc.x_unit == "MeV" and "1/MeV" in sc.y_label  # antes, «1/eV» con el eje en MeV
     assert float(np.nanmax(s.y)) == pytest.approx(0.2070101)  # sin el pico de 2,7e14
@@ -491,9 +491,9 @@ def test_exact_energy_of_the_source_is_a_line_with_its_probability(tmp_path):
     assert ms["emean"] == pytest.approx(_true_mean_mev(), abs=1e-3)  # antes, 96,89 MeV (sin el 27 % a 100 MeV)
     assert ms["area"] == pytest.approx(1.0, abs=1e-5) and ms["exact"] == pytest.approx(26.86, abs=0.01)
     # Normalizado: «% del máximo», el máximo del espectro continuo; «área 1», con la línea dentro del área.
-    s = show_curves(c, DisplayOptions(norm=Normalization("max")), {"definido"}).series[0]
+    s = show_curves(c, DisplayOptions(norm=Normalization("max")), {"defined"}).series[0]
     assert float(np.nanmax(s.y)) == pytest.approx(100.0)
-    s = show_curves(c, DisplayOptions(norm=Normalization("area")), {"definido"}).series[0]
+    s = show_curves(c, DisplayOptions(norm=Normalization("area")), {"defined"}).series[0]
     assert s.scale == pytest.approx(1.0, abs=1e-5) and float(np.nanmax(s.y)) == pytest.approx(0.2070101, rel=1e-4)
 
 
@@ -502,7 +502,7 @@ def test_exact_energy_in_the_spectroscopy_panel(tmp_path):
     from argus.results.readers import read_output
 
     c = read_output(_psource(tmp_path))
-    s = c.get("definido")
+    s = c.get("defined")
     cv = sp.convolve(c.edges, s.y, None, sp.DETECTORS["nai"][1])
     assert np.isfinite(cv.y).all() and len(cv.y) < 1000  # antes, 10 000 canales de anchura cero (NaN)
     assert float(np.sum(cv.y * np.diff(cv.edges))) == pytest.approx(1.0, abs=1e-5)
@@ -539,7 +539,7 @@ def test_point_normalisation_outside_the_curve_or_at_zero_says_so():
     raw = show_curves(c, DisplayOptions())
     xs = raw.series[0].x
     zero_at = float(xs[np.nonzero(c.series[0].y == 0)[0][0]])
-    for pt, why in ((1e9, "fuera de la curva"), (-5.0, "fuera de la curva"), (zero_at, "vale 0")):
+    for pt, why in ((1e9, "outside the curve"), (-5.0, "outside the curve"), (zero_at, "is 0 at")):
         sc = show_curves(c, DisplayOptions(norm=Normalization("point", point=pt)))
         assert "%" not in sc.y_label and sc.y_label == raw.y_label, sc.y_label
         assert why in sc.note

@@ -119,8 +119,9 @@ def test_time_scale_text():
     steps = np.diff(ticks)
     assert np.allclose(steps, steps[0]) and steps[0] in (0.05, 0.1)
     assert time_ticks(0.0) == [0.0]
-    assert format_time(0.35) == "0,35 ns" and format_time(12) == "12 ns" and format_time(250) == "250 ns"
-    assert format_time(4100) == "4,1 µs" and format_time(2.5e6) == "2,5 ms"
+    assert format_time(0.35) == "0.35 ns" and format_time(12) == "12 ns" and format_time(250) == "250 ns"
+    assert format_time(4100) == "4.1 µs" and format_time(2.5e6) == "2.5 ms"
+    assert format_time(4.1e9) == "4.1 s" and format_time(999e6) == "999 ms"  # (not «4100 ms»)
 
 
 # -- dibujo sobre la geometría ----------------------------------------------------------------------------------------
@@ -275,7 +276,7 @@ def test_if_the_gpu_rejects_the_track_program_they_are_drawn_without_it(qtbot, t
     from argus.ui.gpu_tracer import GpuError
 
     def broken(*_a, **_k):
-        raise GpuError("programa de mentira que no compila")
+        raise GpuError("fake program that does not compile")
 
     monkeypatch.setattr(gpu_tracks.GpuTrackLayer, "draw", broken)
     v = _view(qtbot, tmp_path, "gpu")
@@ -284,5 +285,6 @@ def test_if_the_gpu_rejects_the_track_program_they_are_drawn_without_it(qtbot, t
     v.renderInfo.connect(said.append)
     _check_drawing(qtbot, v)
     assert v.canvas.track_error
-    qtbot.waitUntil(lambda: any(t.startswith("Las trayectorias se dibujan sin GPU") for t in said), timeout=5000)
+    qtbot.waitUntil(lambda: any(t.startswith("Particle tracks are drawn without the GPU") for t in said),
+                    timeout=5000)
     v.shutdown()

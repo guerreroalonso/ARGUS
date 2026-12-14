@@ -119,30 +119,30 @@ class Normalization:
         x = np.asarray(x, dtype=np.float64)
         ok = np.isfinite(x)
         if self.point is None or not ok.any():
-            return "no hay ningún punto elegido"
+            return "no point chosen"
         ref = self.point_value(x, y, edges)
         if ref is None:
             lo, hi = float(np.min(x[ok])), float(np.max(x[ok]))
             if edges is not None and len(edges) == len(x) + 1 and np.isfinite(edges).all():
                 lo, hi = min(lo, float(np.min(edges))), max(hi, float(np.max(edges)))
-            return f"x = {self.point:.4g} está fuera de la curva (de {lo:.4g} a {hi:.4g})"
+            return f"x = {self.point:.4g} is outside the curve ({lo:.4g} to {hi:.4g})"
         if ref == 0 or not math.isfinite(ref):
-            return f"la curva vale 0 en x = {self.point:.4g}"
+            return f"the curve is 0 at x = {self.point:.4g}"
         return None
 
     def label(self, per_decay: bool = False) -> str:
         """Lo que se añade a la unidad: «por partícula», «(1e9 protones)», «%»…"""
         if self.mode == "raw":
-            return "por desintegración" if per_decay else "por partícula"
+            return "per decay" if per_decay else "per primary particle"
         if self.mode == "count":
-            return f"para {self.count:.3g} " + ("desintegraciones" if per_decay else "partículas")
+            return f"for {self.count:.3g} " + ("decays" if per_decay else "particles")
         if self.mode == "activity":
-            return f"para {self.activity:.3g} Bq durante {self.duration:.3g} s"
+            return f"for {self.activity:.3g} Bq over {self.duration:.3g} s"
         if self.mode == "max":
-            return "% del máximo"
+            return "% of the maximum"
         if self.mode == "point":
-            return f"% del valor en {self.point:.4g}" if self.point is not None else "% de un punto"
-        return "área 1"
+            return f"% of the value at {self.point:.4g}" if self.point is not None else "% of the value at a point"
+        return "unit area"
 
 
 def normalize(x: np.ndarray, y: np.ndarray, err: np.ndarray | None, norm: Normalization,

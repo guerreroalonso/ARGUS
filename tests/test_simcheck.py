@@ -62,7 +62,7 @@ def test_user_case_has_no_errors(case):
     d = validate_case(doc, geo, folder)
     assert not d.has_errors, messages(d.errors)
     # El espectro repite 100 MeV: penhmain emite ~27 % exactamente a 100 MeV.
-    assert any("misma energía (100 MeV)" in x.message and x.severity == Severity.WARNING for x in d)
+    assert any("same energy (100 MeV)" in x.message and x.severity == Severity.WARNING for x in d)
 
 
 def test_body_list_codes(case):
@@ -121,13 +121,13 @@ def test_impact_detector_codes(case):
     sc.set_impact_detectors(doc, [sc.ImpactDetector(0.0, 0.0, 100, 1, 2, psf="a.psf", flnc="f.dat",
                                                     bodies=[sc.BodyRef(None, 1)])])
     d = validate_case(doc, geo, folder)
-    assert any("IDFLNC" in x.message for x in d) and any("mismo fichero" in x.message for x in d.errors)
+    assert any("IDFLNC" in x.message for x in d) and any("same file" in x.message for x in d.errors)
 
 
 def test_dose_grid_codes(case):
     doc, geo, folder = case
     sc.set_value(doc, "GRIDR", None)
-    assert any("GRIDZ sin GRIDR" in x.message for x in validate_case(doc, geo, folder).errors)
+    assert any("GRIDZ without GRIDR" in x.message for x in validate_case(doc, geo, folder).errors)
     sc.set_value(doc, "GRIDX", [-1.0, 1.0, 10])
     d = validate_case(doc, geo, folder)
     assert 3105 in codes(d)
@@ -143,7 +143,7 @@ def test_job_values_penhmain_changes(case):
     sc.set_seeds(doc, [(-5000, 1)])
     d = validate_case(doc, geo, folder)
     text = messages(x for x in d if x.severity == Severity.WARNING)
-    assert "100 s" in text and "2e9" in text and "1001" in text
+    assert "100 s" in text and "2e9" in text and "1,001" in text
 
 
 def test_effective_material_clamps():
@@ -206,9 +206,9 @@ def test_dump_source_differences():
                         "MFNAME water.mat\nGEOMFN a.geo\n")
     assert source_differences(parse_dump_text(dump_text()), doc) == []
     other = parse_dump_text(dump_text(energies=(1e7, 2.5e7, 3e7)))
-    assert source_differences(other, doc) and "espectro" in source_differences(other, doc)[0]
+    assert source_differences(other, doc) and "spectrum" in source_differences(other, doc)[0]
     sc.set_spectrum(doc, [(1e7, 1.0), (3e7, -1.0)])
-    assert "el .in, 1 intervalo" in source_differences(parse_dump_text(dump_text()), doc)[0]
+    assert "the .in, 1 bin" in source_differences(parse_dump_text(dump_text()), doc)[0]
 
 
 def test_resume_states(case):
@@ -217,32 +217,37 @@ def test_resume_states(case):
     assert sc.text(doc, "RESUME") == "dump1.dmp"
 
     def resume_messages():
+        # (0.22.1) What read_dump keeps is dropped: it knows a file by its size and date, and on Windows two writes in
+        # the same tick of the clock have the same date (this test failed there now and then, with the dump before).
+        from argus.penhan import dumpfile
+
+        dumpfile._CACHE.clear()
         d = validate_case(doc, geo, folder)
         return [x for x in d if x.message.startswith("RESUME")]
 
     (folder / "dump1.dmp").unlink(missing_ok=True)
-    assert "no existe" in resume_messages()[0].message
+    assert "does not exist" in resume_messages()[0].message
     (folder / "dump1.dmp").write_text("   Empty.\n")
     m = resume_messages()[0]
-    assert m.severity == Severity.INFO and "desde cero" in m.message
+    assert m.severity == Severity.INFO and "from scratch" in m.message
     (folder / "dump1.dmp").write_text(dump_text(title="Otra simulación"))
     assert resume_messages()[0].code == 3112
     (folder / "dump1.dmp").write_text(dump_text(title=title, complete=False))
     m = resume_messages()[0]
-    assert m.severity == Severity.ERROR and "incompleto" in m.message
+    assert m.severity == Severity.ERROR and "incomplete" in m.message
     (folder / "dump1.dmp").write_text(dump_text(title=title).replace("   1234567", "   abc"))
     assert resume_messages()[0].code == 3113
     # Volcado válido de esta simulación pero con otro espectro: penhmain no lo comprueba.
     (folder / "dump1.dmp").write_text(dump_text(title=title, showers=1000.0))
     m = resume_messages()[0]
-    assert m.severity == Severity.WARNING and "continuará" in m.message and "espectro" in m.message
+    assert m.severity == Severity.WARNING and "will continue" in m.message and "spectrum" in m.message
     assert read_dump(folder / "dump1.dmp").usable
     # Ya con las lluvias de NSIMSH: no simula más (y no mezcla nada) y reescribe con el tiempo a 0 (duodécima
     # revisión: decía «solo volverá a escribir los mismos resultados» y, a la vez, que mezclaría las simulaciones).
     (folder / "dump1.dmp").write_text(dump_text(title=title))
     m = resume_messages()[0]
-    assert m.severity == Severity.WARNING and "no simulará ninguna más" in m.message
-    assert "tiempo de cálculo a 0" in m.message and "mezclaría" not in m.message
+    assert m.severity == Severity.WARNING and "will not simulate any more showers" in m.message
+    assert "simulation time at 0" in m.message and "would mix" not in m.message
 
 
 # ---------------------------------------------------------------------------

@@ -64,15 +64,15 @@ class LibraryMaterialDialog(QDialog):
         lay.addLayout(form)
         self.name = QLineEdit(name)
         self.name.setMaxLength(MAX_NAME)
-        self.name.setPlaceholderText("p. ej. Latón 70/30, acero inoxidable 316L…")
-        form.addRow("Nombre:", self.name)
+        self.name.setPlaceholderText("e.g. brass 70/30, stainless steel 316L…")
+        form.addRow("Name:", self.name)
         self.editor = CompositionEditor()
         lay.addWidget(self.editor)
         form2 = QFormLayout()
         lay.addLayout(form2)
         self.btn_color = QPushButton()
         self.btn_color.setAutoDefault(False)
-        self.btn_color.setToolTip("El color que tendrá en las vistas al elegirlo para un material")
+        self.btn_color.setToolTip("The color it will have in the views when chosen for a material")
         self.btn_color.clicked.connect(self._pick_color)
         form2.addRow("Color:", self.btn_color)
         self.status = QLabel()
@@ -80,8 +80,8 @@ class LibraryMaterialDialog(QDialog):
         self.status.setTextFormat(Qt.TextFormat.RichText)
         lay.addWidget(self.status)
         self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        self.buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Guardar")
-        self.buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancelar")
+        self.buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Save")
+        self.buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancel")
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
         lay.addWidget(self.buttons)
@@ -93,7 +93,7 @@ class LibraryMaterialDialog(QDialog):
         fit_to_screen(self, 640, self.sizeHint().height())
 
     def _pick_color(self) -> None:
-        c = QColorDialog.getColor(self._color, self, "Color del material")
+        c = QColorDialog.getColor(self._color, self, "Color of the material")
         if c.isValid():
             self._color = c
             self._paint_color()
@@ -105,12 +105,12 @@ class LibraryMaterialDialog(QDialog):
     def problem(self) -> str | None:
         name = " ".join(self.name.text().split())
         if not name:
-            return "Escriba el nombre del material."
+            return "Enter the name of the material."
         other = self.library.find(name)
         if other is not None and (self.replace is None or other.name.casefold() != self.replace.casefold()):
-            return f"Ya hay un material personalizado «{other.name}»: elija otro nombre."
+            return f"There is already a custom material “{other.name}”: choose another name."
         err = self.editor.error()
-        return f"Composición: {err}." if err else None
+        return f"Composition: {err}." if err else None
 
     def _update(self) -> None:
         p = self.problem()
@@ -125,7 +125,7 @@ class LibraryMaterialDialog(QDialog):
         try:
             self.saved = self.library.put(m, replace=self.replace)
         except (OSError, ValueError) as exc:
-            QMessageBox.warning(self, "Materiales personalizados", f"No se ha podido guardar: {exc}")
+            QMessageBox.warning(self, "Custom materials", f"The material could not be saved: {exc}")
             return
         super().accept()
 
@@ -137,15 +137,15 @@ class LibraryDialog(QDialog):
     def __init__(self, parent, library: Library | None = None, *, current: cp.Composition | None = None,
                  current_name: str = "", current_color: str | None = None):
         super().__init__(parent)
-        self.setWindowTitle("Materiales personalizados")
+        self.setWindowTitle("Custom materials")
         self.library = library if library is not None else Library()
         self.current = current
         self.current_name = current_name
         self.current_color = current_color
         lay = QVBoxLayout(self)
-        intro = QLabel("Sus materiales de composición propia, para elegirlos en cualquier caso (en el campo del "
-                       "material aparecen con «★», junto a los de la lista de PENELOPE) sin escribirlos otra vez. Para "
-                       "variar un poco una composición (otra proporción de una aleación), «Duplicar y editar…».")
+        intro = QLabel("Your materials with a custom composition, to choose them in any case (in the material field "
+                       "they appear with “★”, next to those of the PENELOPE list) without typing them again. To vary "
+                       "a composition a little (another proportion of an alloy), use “Duplicate and edit…”.")
         intro.setWordWrap(True)
         lay.addWidget(intro)
         self.where = QLabel()
@@ -154,7 +154,7 @@ class LibraryDialog(QDialog):
         self.where.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         lay.addWidget(self.where)
         self.table = QTableWidget(0, 4)
-        self.table.setHorizontalHeaderLabels(["Nombre", "Composición", "Densidad (g/cm³)", "I (eV)"])
+        self.table.setHorizontalHeaderLabels(["Name", "Composition", "Density (g/cm³)", "I (eV)"])
         self.table.verticalHeader().setVisible(False)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -168,14 +168,14 @@ class LibraryDialog(QDialog):
         self.table.itemSelectionChanged.connect(self._update_buttons)
         lay.addWidget(self.table, 1)
         row = QHBoxLayout()
-        self.btn_new = QPushButton("Nuevo…")
-        self.btn_edit = QPushButton("Editar…")
-        self.btn_dup = QPushButton("Duplicar y editar…")
-        self.btn_dup.setToolTip("Una copia para cambiarla (p. ej. otra proporción de la aleación); el original no se "
-                                "toca")
-        self.btn_del = QPushButton("Borrar")
-        self.btn_current = QPushButton("Guardar el que estoy escribiendo…")
-        self.btn_current.setToolTip("La composición propia del material que está añadiendo o cambiando")
+        self.btn_new = QPushButton("New…")
+        self.btn_edit = QPushButton("Edit…")
+        self.btn_dup = QPushButton("Duplicate and edit…")
+        self.btn_dup.setToolTip("A copy to change (e.g. another proportion of the alloy); the original is left "
+                                "untouched")
+        self.btn_del = QPushButton("Delete")
+        self.btn_current = QPushButton("Save the one I am editing…")
+        self.btn_current.setToolTip("The custom composition of the material you are adding or changing")
         for b in (self.btn_new, self.btn_edit, self.btn_dup, self.btn_del, self.btn_current):
             b.setAutoDefault(False)
             row.addWidget(b)
@@ -188,11 +188,11 @@ class LibraryDialog(QDialog):
         self.btn_current.clicked.connect(self.save_current)
         self.btn_current.setVisible(current is not None)
         self.buttons = QDialogButtonBox()
-        self.btn_export = self.buttons.addButton("Exportar…", QDialogButtonBox.ButtonRole.ActionRole)
-        self.btn_import = self.buttons.addButton("Importar…", QDialogButtonBox.ButtonRole.ActionRole)
-        self.btn_export.setToolTip("Guardarlos en un fichero (para otro ordenador o para un compañero)")
-        self.btn_import.setToolTip("Añadir los de un fichero exportado (los que ya tiene no se tocan)")
-        close = self.buttons.addButton("Cerrar", QDialogButtonBox.ButtonRole.RejectRole)
+        self.btn_export = self.buttons.addButton("Export…", QDialogButtonBox.ButtonRole.ActionRole)
+        self.btn_import = self.buttons.addButton("Import…", QDialogButtonBox.ButtonRole.ActionRole)
+        self.btn_export.setToolTip("Save them to a file (for another computer or a colleague)")
+        self.btn_import.setToolTip("Add those of an exported file (the ones you already have are left untouched)")
+        close = self.buttons.addButton("Close", QDialogButtonBox.ButtonRole.RejectRole)
         close.clicked.connect(self.reject)
         self.btn_export.clicked.connect(self.export)
         self.btn_import.clicked.connect(self.import_)
@@ -203,13 +203,13 @@ class LibraryDialog(QDialog):
     # -- lista -------------------------------------------------------------------------------------------------------
     def refresh(self, select: str | None = None) -> None:
         lib = self.library
-        text = f"Se guardan en <tt>{html.escape(str(lib.path))}</tt> (son suyos: valen para todos sus casos)."
+        text = f"Saved in <tt>{html.escape(str(lib.path))}</tt> (they are yours: valid for all your cases)."
         if lib.unreadable:
             why = html.escape(lib.unreadable)
-            text += (f"<br><span style='color:{BAD_COLOR}'>✖ El fichero no se puede leer ({why}): al guardar algo se "
-                     "aparta (no se borra) y se empieza uno nuevo.</span>")
+            text += (f"<br><span style='color:{BAD_COLOR}'>✖ The file cannot be read ({why}): on the next save it "
+                     "is set aside (not deleted) and a new one is started.</span>")
         if lib.problems:
-            text += (f"<br><span style='color:{BAD_COLOR}'>✖ No se han podido leer: "
+            text += (f"<br><span style='color:{BAD_COLOR}'>✖ Could not be read: "
                      f"{html.escape('; '.join(lib.problems[:3]))}</span>")
         self.where.setText(text)
         t = self.table
@@ -261,7 +261,7 @@ class LibraryDialog(QDialog):
             dlg.deleteLater()
 
     def new(self) -> None:
-        m = self._edit_dialog(title="Material personalizado nuevo")
+        m = self._edit_dialog(title="New custom material")
         if m is not None:
             self.refresh(select=m.name)
 
@@ -269,7 +269,7 @@ class LibraryDialog(QDialog):
         m = self.selected()
         if m is None:
             return
-        saved = self._edit_dialog(title=f"Editar «{m.name}»", name=m.name, composition=m.composition, color=m.color,
+        saved = self._edit_dialog(title=f"Edit “{m.name}”", name=m.name, composition=m.composition, color=m.color,
                                   replace=m.name)
         if saved is not None:
             self.refresh(select=saved.name)
@@ -278,8 +278,8 @@ class LibraryDialog(QDialog):
         m = self.selected()
         if m is None:
             return
-        name = self.library.free_name(f"{m.name} (copia)")
-        saved = self._edit_dialog(title=f"Copia de «{m.name}»", name=name, composition=m.composition, color=m.color)
+        name = self.library.free_name(f"{m.name} (copy)")
+        saved = self._edit_dialog(title=f"Copy of “{m.name}”", name=name, composition=m.composition, color=m.color)
         if saved is not None:
             self.refresh(select=saved.name)
 
@@ -287,9 +287,9 @@ class LibraryDialog(QDialog):
         m = self.selected()
         if m is None:
             return
-        r = QMessageBox.question(self, "Materiales personalizados",
-                                 f"¿Borrar «{m.name}» de sus materiales personalizados?\n\nLos .in que ya lo usan no "
-                                 "cambian (llevan su composición).",
+        r = QMessageBox.question(self, "Custom materials",
+                                 f"Delete “{m.name}” from your custom materials?\n\nThe .in files that already use it "
+                                 "do not change (they contain its composition).",
                                  QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                                  QMessageBox.StandardButton.No)
         if r != QMessageBox.StandardButton.Yes:
@@ -297,53 +297,53 @@ class LibraryDialog(QDialog):
         try:
             self.library.remove(m.name)
         except OSError as exc:
-            QMessageBox.warning(self, "Materiales personalizados", f"No se ha podido borrar: {exc}")
+            QMessageBox.warning(self, "Custom materials", f"The material could not be deleted: {exc}")
         self.refresh()
 
     def save_current(self) -> None:
         if self.current is None:
             return
         name = self.library.free_name(self.current_name or "Material")
-        saved = self._edit_dialog(title="Guardar en materiales personalizados", name=name,
+        saved = self._edit_dialog(title="Save in custom materials", name=name,
                                   composition=self.current, color=self.current_color)
         if saved is not None:
             self.refresh(select=saved.name)
 
     def export(self) -> None:
-        start = str(Path.home() / "materiales_personalizados.json")
-        path, _ = QFileDialog.getSaveFileName(self, "Exportar los materiales personalizados", start,
-                                              "Materiales de ARGUS (*.json)")
+        start = str(Path.home() / "custom_materials.json")
+        path, _ = QFileDialog.getSaveFileName(self, "Export the custom materials", start,
+                                              "ARGUS custom materials (*.json)")
         if not path:
             return
         try:
             write_file(path, self.library.items)
         except OSError as exc:
-            QMessageBox.warning(self, "Materiales personalizados", f"No se ha podido exportar: {exc}")
+            QMessageBox.warning(self, "Custom materials", f"The materials could not be exported: {exc}")
             return
-        QMessageBox.information(self, "Materiales personalizados",
-                                f"Exportados {plural(len(self.library.items), 'material', 'materiales')} a {path}.")
+        QMessageBox.information(self, "Custom materials",
+                                f"Exported {plural(len(self.library.items), 'material')} to {path}.")
 
     def import_(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "Importar materiales personalizados", str(Path.home()),
-                                              "Materiales de ARGUS (*.json);;Todos los ficheros (*)")
+        path, _ = QFileDialog.getOpenFileName(self, "Import custom materials", str(Path.home()),
+                                              "ARGUS custom materials (*.json);;All files (*)")
         if not path:
             return
         try:
             items, problems = read_file(path)
             added, same, renamed = self.library.merge([m for m in items if m.problem is None])
         except (OSError, ValueError) as exc:
-            QMessageBox.warning(self, "Materiales personalizados", f"No se ha podido importar {Path(path).name}: {exc}")
+            QMessageBox.warning(self, "Custom materials", f"{Path(path).name} could not be imported: {exc}")
             return
         bad = len([m for m in items if m.problem is not None]) + len(problems)
-        parts = [f"Añadidos: {added}."]
+        parts = [f"Added: {added}."]
         if renamed:
-            parts.append(f"Con otro nombre (ya tenía uno distinto con el suyo): {renamed}.")
+            parts.append(f"With another name (you already had a different one with that name): {renamed}.")
         if same:
-            parts.append(f"Ya los tenía: {same}.")
+            parts.append(f"Already present: {same}.")
         if bad:
-            parts.append(f"No se han podido leer: {bad}.")
+            parts.append(f"Could not be read: {bad}.")
         self.refresh()
-        QMessageBox.information(self, "Materiales personalizados", " ".join(parts))
+        QMessageBox.information(self, "Custom materials", " ".join(parts))
 
 
 __all__ = ["LibraryDialog", "LibraryMaterialDialog"]

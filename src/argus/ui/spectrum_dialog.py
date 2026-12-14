@@ -37,7 +37,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..core.numfmt import plural
+from ..core.numfmt import comma_number, fmt_int, plural
 from ..penhan.inputfile import fmt_real
 from ..penhan.sections import MAX_SPECTRUM, analyze_spectrum, parse_spectrum_text, sort2
 from ..penhan.spectrum_file import decode_text, format_spectrum  # noqa: F401 - decode_text se usaba desde aquí
@@ -72,19 +72,19 @@ def row_roles(rows: list[tuple[float, float]], lines: bool) -> list[tuple[str, s
         j = pos[i]
         if lines:
             pr = info.bins[j][2] if j < len(info.bins) else 0.0
-            out.append(("neg" if p < 0 else "ok", f"{100 * pr:.4g} % a {e / f:.6g} {unit}" if p >= 0
-                        else "P < 0: no se emite"))
+            out.append(("neg" if p < 0 else "ok", f"{100 * pr:.4g}% at {e / f:.6g} {unit}" if p >= 0
+                        else "P < 0: not emitted"))
             continue
         if j == n - 1:
-            out.append(("max", "energía máxima (su P no se usa)" if p >= 0 else "energía máxima"))
+            out.append(("max", "upper end (its P is not used)" if p >= 0 else "upper end"))
             continue
         a, b, pr = info.bins[j]
         if p < 0:
-            out.append(("neg", f"P < 0: el intervalo hasta {b / f:.6g} {unit} no se muestrea"))
+            out.append(("neg", f"P < 0: the bin up to {b / f:.6g} {unit} is not sampled"))
         elif b == a:
-            out.append(("zero", f"anchura cero: {100 * pr:.3g} % exactamente a {a / f:.6g} {unit}"))
+            out.append(("zero", f"zero width: {100 * pr:.3g}% at exactly {a / f:.6g} {unit}"))
         else:
-            out.append(("ok", f"{100 * pr:.4g} % uniforme hasta {b / f:.6g} {unit}"))
+            out.append(("ok", f"{100 * pr:.4g}% uniform up to {b / f:.6g} {unit}"))
     return out
 
 
@@ -92,7 +92,7 @@ class SpectrumDialog(QDialog):
     def __init__(self, parent, rows: list[tuple[float, float]], lines: bool = False, particle: str = "",
                  kparp: int | None = None, settings=None):
         super().__init__(parent)
-        self.setWindowTitle("Espectro de la fuente")
+        self.setWindowTitle("Source spectrum")
         self.kparp = kparp  # partícula de la fuente (para elegir la serie de un espectro de penhmain)
         self.settings = settings
         fit_to_screen(self, 980, 600)
@@ -100,9 +100,9 @@ class SpectrumDialog(QDialog):
         self._error: str | None = None
         lay = QVBoxLayout(self)
         # Tipo de espectro.
-        self.rb_cont = QRadioButton("Espectro continuo (SPECTR): en cada intervalo, energía uniforme entre su "
-                                    "E y la E de la fila siguiente")
-        self.rb_lines = QRadioButton("Líneas (SLINES): energías exactas, cada una con su probabilidad")
+        self.rb_cont = QRadioButton("Continuous spectrum (SPECTR): in each bin, the energy is uniform between its E "
+                                    "and the E of the next row")
+        self.rb_lines = QRadioButton("Discrete lines (SLINES): exact energies, each with its probability")
         self.kind = QButtonGroup(self)
         self.kind.addButton(self.rb_cont, 0)
         self.kind.addButton(self.rb_lines, 1)
@@ -117,7 +117,7 @@ class SpectrumDialog(QDialog):
         ll = QVBoxLayout(left)
         ll.setContentsMargins(0, 0, 0, 0)
         top = QHBoxLayout()
-        top.addWidget(QLabel("Energías en:"))
+        top.addWidget(QLabel("Energies in:"))
         self.unit = QComboBox()
         for name, _ in UNITS:
             self.unit.addItem(name)
@@ -129,7 +129,7 @@ class SpectrumDialog(QDialog):
         top.addStretch(1)
         ll.addLayout(top)
         self.table = QTableWidget(0, 3)
-        self.table.setHorizontalHeaderLabels(["Energía", "Probabilidad", "Cómo lo usa penhmain"])
+        self.table.setHorizontalHeaderLabels(["Energy", "Probability", "How penhmain uses it"])
         self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         self.table.setColumnWidth(0, 120)
         self.table.setColumnWidth(1, 110)
@@ -138,18 +138,16 @@ class SpectrumDialog(QDialog):
         ll.addWidget(self.table, 1)
         btns = QHBoxLayout()
         for text, slot, tip in (
-                ("Añadir fila", self._add, "Añade una fila al final"),
-                ("Quitar", self._remove, "Quita las filas seleccionadas"),
-                ("Ordenar", self._sort, "Ordena por energía (penhmain también lo hace al leer)"),
-                ("Normalizar", self._normalize, "Escala las probabilidades para que sumen 1 (penhmain normaliza "
-                                                "de todos modos)"),
-                ("Pegar", self._paste, "Sustituye la tabla por dos columnas copiadas (hoja de cálculo, texto o "
-                                       "líneas SPECTR de otro .in)"),
-                ("Importar…", self._import, "Lee un fichero de espectro (formato de ARGUS, tabla de dos o tres "
-                                            "columnas, líneas SPECTR/SLINES o un espectro de penhmain), con vista "
-                                            "previa"),
-                ("Guardar…", self._save, "Guarda el espectro en un fichero (formato de ARGUS) para usarlo en "
-                                         "otros casos")):
+                ("Add row", self._add, "Adds a row at the end"),
+                ("Remove", self._remove, "Removes the selected rows"),
+                ("Sort", self._sort, "Sorts by energy (penhmain also sorts when reading)"),
+                ("Normalize", self._normalize, "Scales the probabilities so that they add up to 1 (penhmain "
+                                                "normalizes them anyway)"),
+                ("Paste", self._paste, "Replaces the table with two copied columns (spreadsheet, text or SPECTR lines "
+                                       "of another .in)"),
+                ("Import…", self._import, "Reads a spectrum file (ARGUS format, table of two or three columns, "
+                                            "SPECTR/SLINES lines or a penhmain spectrum), with a preview"),
+                ("Save…", self._save, "Saves the spectrum to a file (ARGUS format) to use it in other cases")):
             b = QPushButton(text)
             b.setToolTip(tip)
             b.clicked.connect(slot)
@@ -162,10 +160,10 @@ class SpectrumDialog(QDialog):
         rl = QVBoxLayout(right)
         rl.setContentsMargins(0, 0, 0, 0)
         mode = QHBoxLayout()
-        mode.addWidget(QLabel("Ver:"))
+        mode.addWidget(QLabel("Show:"))
         self.view_mode = QComboBox()
-        self.view_mode.addItem("probabilidad de cada intervalo", "prob")
-        self.view_mode.addItem("densidad (por unidad de energía)", "density")
+        self.view_mode.addItem("probability of each bin", "prob")
+        self.view_mode.addItem("density (per unit energy)", "density")
         self.view_mode.currentIndexChanged.connect(lambda _i: self.plot.set_mode(self.view_mode.currentData()))
         mode.addWidget(self.view_mode)
         mode.addStretch(1)
@@ -176,21 +174,21 @@ class SpectrumDialog(QDialog):
         self.info.setWordWrap(True)
         self.info.setTextFormat(Qt.TextFormat.RichText)
         rl.addWidget(self.info)
-        self.btn_to_lines = QPushButton("Convertir en líneas (SLINES)…")
-        self.btn_to_lines.setToolTip("Cada fila con P ≥ 0 pasa a ser una energía exacta con su probabilidad")
+        self.btn_to_lines = QPushButton("Convert to discrete lines (SLINES)…")
+        self.btn_to_lines.setToolTip("Each row with P ≥ 0 becomes an exact energy with its probability")
         self.btn_to_lines.clicked.connect(self._to_lines)
         rl.addWidget(self.btn_to_lines, 0, Qt.AlignmentFlag.AlignLeft)
         split.addWidget(right)
         split.setStretchFactor(0, 1)
         split.setStretchFactor(1, 1)
-        note = QLabel(f"{html.escape(particle)} Hasta {MAX_SPECTRUM} filas. Las energías se escriben en eV en el "
-                      ".in; en la tabla se admiten unidades («91,2 MeV», «15 keV»).")
+        note = QLabel(f"{html.escape(particle)} Up to {MAX_SPECTRUM} rows. The energies are written in eV in the .in; "
+                      "the table accepts units (“91.2 MeV”, “15 keV”).")
         note.setWordWrap(True)
         note.setStyleSheet("color: #666;")
         lay.addWidget(note)
         self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        self.buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Aplicar al .in")
-        self.buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancelar")
+        self.buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Apply to the .in")
+        self.buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancel")
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
         lay.addWidget(self.buttons)
@@ -281,7 +279,7 @@ class SpectrumDialog(QDialog):
                 try:
                     has_unit = any(c.isalpha() and c not in "eEdD" for c in text)
                     v = parse_energy(text) if has_unit else float(
-                        Decimal(text.replace(",", ".").replace("d", "e").replace("D", "e"))
+                        Decimal(comma_number(text).replace("d", "e").replace("D", "e"))
                         * Decimal(repr(self.factor())))
                     if not math.isfinite(v):  # «1e400», «inf», «nan»: no es una energía
                         raise ValueError(text)
@@ -326,7 +324,7 @@ class SpectrumDialog(QDialog):
                 ok = (self.table.item(r, 0).data(Qt.ItemDataRole.UserRole) is not None
                       and self.table.item(r, 1).data(Qt.ItemDataRole.UserRole) is not None)
                 if not ok:
-                    it.setText("valor no válido")
+                    it.setText("invalid value")
                     it.setForeground(QColor(ROLE_COLOR["neg"]))
                     continue
                 kind, text = roles[k]
@@ -339,13 +337,13 @@ class SpectrumDialog(QDialog):
         parts = []
         self._error = None
         if bad:
-            self._error = f"Hay {plural(bad, 'fila')} con valores no válidos."
+            self._error = f"{plural(bad, 'row')} with invalid values."
         if info is not None:
             f, unit = energy_unit(max(abs(info.emax), 1.0))
             n = len(info.bins)
-            what = ("línea" if n == 1 else "líneas") if lines else ("intervalo" if n == 1 else "intervalos")
-            parts.append(f"<b>{n} {what}</b> entre {info.emin / f:.6g} y {info.emax / f:.6g} {unit} · energía "
-                         f"media {info.mean / f:.5g} {unit}")
+            what = plural(n, "line") if lines else plural(n, "bin")
+            parts.append(f"<b>{what}</b> between {info.emin / f:.6g} and {info.emax / f:.6g} {unit} · mean energy "
+                         f"{info.mean / f:.5g} {unit}")
             if info.errors and self._error is None:
                 self._error = info.errors[0]
             for e in info.errors:
@@ -354,7 +352,7 @@ class SpectrumDialog(QDialog):
                 parts.append(f"<span style='color:#9a6700'>⚠ {html.escape(pr)}</span>")
             self.btn_to_lines.setVisible(not lines and any(b[0] == b[1] for b in info.bins))
         else:
-            self._error = self._error or "El espectro está vacío."
+            self._error = self._error or "The spectrum is empty."
             self.btn_to_lines.setVisible(False)
         if self._error and (info is None or self._error not in (info.errors or [])):
             parts.append(f"<span style='color:#b42318'>✖ {html.escape(self._error)}</span>")
@@ -369,8 +367,8 @@ class SpectrumDialog(QDialog):
                 self.table.item(r, 2).setText("")
         finally:
             self._updating = False
-        self._error = (f"Hay {n} filas y penhmain admite como máximo {MAX_SPECTRUM} (MISPEC/MLINE): agrupe "
-                       "intervalos o quite filas.")
+        self._error = (f"There are {fmt_int(n)} rows and penhmain accepts at most {fmt_int(MAX_SPECTRUM)} "
+                       "(MISPEC/MLINE): merge bins or remove rows.")
         self.btn_to_lines.setVisible(False)
         self.info.setText(f"<span style='color:#b42318'>✖ {html.escape(self._error)}</span>")
         self.buttons.button(QDialogButtonBox.StandardButton.Ok).setEnabled(False)
@@ -378,8 +376,8 @@ class SpectrumDialog(QDialog):
     def _report_skipped(self, title: str, skipped: list[str]) -> None:
         if skipped:
             shown = "\n".join(f"  {t}" for t in skipped[:8]) + ("\n  …" if len(skipped) > 8 else "")
-            QMessageBox.information(self, title, f"Se {'ha' if len(skipped) == 1 else 'han'} saltado "
-                                    f"{plural(len(skipped), 'fila')} cuya probabilidad no se puede leer:\n{shown}")
+            QMessageBox.information(self, title, f"Skipped {plural(len(skipped), 'row')} whose probability cannot "
+                                    f"be read:\n{shown}")
 
     # -- acciones ------------------------------------------------------------------------
     def _add(self) -> None:
@@ -409,8 +407,8 @@ class SpectrumDialog(QDialog):
     def _normalize(self) -> None:
         bad = self._invalid_rows()
         if bad:  # la suma no tendría en cuenta esas filas
-            QMessageBox.information(self, "Normalizar", f"{'Hay una fila' if bad == 1 else f'Hay {bad} filas'} con "
-                                    "valores no válidos (en rojo): corríjalas o quítelas antes de normalizar.")
+            QMessageBox.information(self, "Normalize", f"{plural(bad, 'row')} with invalid values (in red): "
+                                    f"correct or remove {'it' if bad == 1 else 'them'} before normalizing.")
             return
         rows = self.rows()
         if not rows:
@@ -449,11 +447,10 @@ class SpectrumDialog(QDialog):
             self.unit.setCurrentText(old_unit)
             self.unit.blockSignals(False)
         if not rows:
-            QMessageBox.information(self, "Pegar", "El portapapeles no tiene filas de dos números (energía y "
-                                    "probabilidad).")
+            QMessageBox.information(self, "Paste", "The clipboard has no rows of two numbers (energy and probability).")
             return
         self._fill(rows)
-        self._report_skipped("Pegar", skipped)
+        self._report_skipped("Paste", skipped)
 
     def _import(self) -> None:
         from .spectrum_import import ask_spectrum_file
@@ -477,11 +474,11 @@ class SpectrumDialog(QDialog):
         self._refresh()
         rows = self.rows()
         if not rows or self._error:
-            QMessageBox.information(self, "Guardar", self._error or "El espectro está vacío.")
+            QMessageBox.information(self, "Save", self._error or "The spectrum is empty.")
             return
         start = str(self.settings.value(SETTINGS_KEY, "") or "") if self.settings is not None else ""
-        path, _ = QFileDialog.getSaveFileName(self, "Guardar el espectro", str(Path(start) / "espectro.txt"),
-                                              "Texto (*.txt);;Todos los ficheros (*)")
+        path, _ = QFileDialog.getSaveFileName(self, "Save the spectrum", str(Path(start) / "spectrum.txt"),
+                                              "Text files (*.txt);;All files (*)")
         if not path:
             return
         if self.settings is not None:
@@ -489,7 +486,7 @@ class SpectrumDialog(QDialog):
         try:
             write_bytes_atomic(path, format_spectrum(rows, self.is_lines(), self.unit.currentText()).encode("utf-8"))
         except OSError as exc:
-            QMessageBox.warning(self, "Guardar", f"No se ha podido guardar: {exc}")
+            QMessageBox.warning(self, "Save", f"Could not save the spectrum: {exc}")
 
     def _to_lines(self) -> None:
         rows = [(e, p) for e, p in self.rows() if p >= 0]

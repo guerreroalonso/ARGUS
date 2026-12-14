@@ -63,11 +63,11 @@ def test_different_cases_are_not_combined(tmp_path):
     _copy(RES / "cilindro", parent / "cilindro")
     f = ResultsFolder(parent)
     assert f.is_group and not f.combines and not f.is_parallel
-    assert "no simulan el mismo caso" in f.not_replicas
+    assert "do not simulate the same case" in f.not_replicas
     with pytest.raises(ValueError):
         ResultsStore().get(f, "res")  # la carpeta de arriba no tiene resultados propios ni combinados
     text = aggregate_state(f).text
-    assert text.startswith("2 casos") and "No se combinan" in text
+    assert text.startswith("2 cases") and "Not combined" in text
 
 
 def test_same_case_with_different_spectra_is_not_combined(tmp_path):
@@ -83,7 +83,7 @@ def test_same_case_with_different_spectra_is_not_combined(tmp_path):
     (b / "run-02.in").write_text(txt.replace("SLINES 6.617E5 0.851", "SLINES 6.617E5 0.951"), encoding="latin-1")
     _age_all(parent)
     f = ResultsFolder(parent)
-    assert f.is_group and "no simulan el mismo caso" in f.not_replicas
+    assert f.is_group and "do not simulate the same case" in f.not_replicas
 
 
 def test_copies_with_the_same_seeds_are_not_independent(tmp_path):
@@ -92,7 +92,7 @@ def test_copies_with_the_same_seeds_are_not_independent(tmp_path):
     _copy(RES / "caja", parent / "caja")
     _copy(RES / "caja", parent / "caja - copia")
     f = ResultsFolder(parent)
-    assert f.is_group and "mismas semillas" in f.not_replicas
+    assert f.is_group and "same seeds" in f.not_replicas
 
 
 def test_combine_refuses_different_cases():
@@ -314,10 +314,10 @@ def test_geometry_edited_after_simulating_is_detected(tmp_path):
     doc = load_geometry(d / "caja.geo")
     geo = compile_geometry(doc, base_dir=d)
     add_primitive(doc, geo, Primitive("sphere", center=(0.0, 0.0, 2.5), radius=0.5), 2, geo.find_body("SLAB").index)
-    (d / "caja.geo").write_text(write_geo_text(doc), encoding="latin-1")
+    (d / "caja.geo").write_text(write_geo_text(doc), encoding="latin-1", newline="")
     assert not is_current(before)
     after = load_case_geometry(d / "caja.in")
-    assert after.ok and after.mismatch and "después de simular" in after.mismatch
+    assert after.ok and after.mismatch and "after the simulation" in after.mismatch
     # Si penhmain vuelve a simular (escribe su geometry.rep), es la misma otra vez.
     (d / "geometry.rep").unlink()
     assert not is_current(after)
@@ -347,9 +347,9 @@ def test_results_window_does_not_use_a_changed_geometry(qtbot, tmp_path, monkeyp
     w.select(Ref(ds.key, "res"))
     qtbot.waitUntil(lambda: w.loaded_token >= w._token, timeout=30000)
     html = w.summary_view.browser.toHtml()
-    assert "después de simular" in html
+    assert "after the simulation" in html
     assert w.body_dose_table(ds, w.current_data, w.current) is None
     w.select(Ref(ds.key, "dvh-bodies"))
     qtbot.waitUntil(lambda: w.loaded_token >= w._token, timeout=30000)
-    assert "después de simular" in w.last_error
+    assert "after the simulation" in w.last_error
     w.close()

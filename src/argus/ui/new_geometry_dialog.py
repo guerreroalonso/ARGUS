@@ -27,39 +27,39 @@ from ..pengeom.newgeo import DEFAULT_TITLE
 from ..penhan.quickscan import looks_like_input
 from .primitive_form import PrimitiveForm
 
-GEO_FILTER = "Geometrías PENGEOM (*.geo);;Todos los ficheros (*)"
+GEO_FILTER = "PENGEOM geometry files (*.geo);;All files (*)"
 MAX_GEOMFN = 20
 
 
 class NewGeometryDialog(QDialog):
     def __init__(self, parent, path: Path, start: str = "body"):
         super().__init__(parent)
-        self.setWindowTitle("Nueva geometría")
+        self.setWindowTitle("New geometry")
         lay = QVBoxLayout(self)
         form = QFormLayout()
         lay.addLayout(form)
         self.title_edit = QLineEdit(DEFAULT_TITLE)
-        self.title_edit.setToolTip("Primera línea del .geo (PENGEOM no la lee; es para usted)")
-        form.addRow("Título:", self.title_edit)
+        self.title_edit.setToolTip("First line of the .geo (PENGEOM does not read it; it is for you)")
+        form.addRow("Title:", self.title_edit)
         row = QHBoxLayout()
         self._base = Path(path).parent  # carpeta de los nombres relativos
         self.path_edit = QLineEdit(str(path))
         self.path_edit.textChanged.connect(lambda _t: self._check())
-        browse = QPushButton("Examinar…")
+        browse = QPushButton("Browse…")
         browse.clicked.connect(self._browse)
         row.addWidget(self.path_edit, 1)
         row.addWidget(browse)
         w = QWidget()
         row.setContentsMargins(0, 0, 0, 0)
         w.setLayout(row)
-        form.addRow("Fichero:", w)
+        form.addRow("File:", w)
         self.start = QComboBox()
-        self.start.addItem("Un cuerpo", "body")
-        self.start.addItem("Un módulo (para poner cuerpos dentro)", "module")
-        self.start.addItem("Nada (geometría vacía)", "empty")
+        self.start.addItem("A body", "body")
+        self.start.addItem("A module (to put bodies inside)", "module")
+        self.start.addItem("Nothing (empty geometry)", "empty")
         self.start.setCurrentIndex(max(0, self.start.findData(start)))
         self.start.currentIndexChanged.connect(lambda _i: self._on_start())
-        form.addRow("Empezar con:", self.start)
+        form.addRow("Start with:", self.start)
         self.shape = PrimitiveForm()
         self.shape.set_primitive(Primitive("box", center=(0.0, 0.0, 15.0), sides=(30.0, 30.0, 30.0), radius=15.0,
                                            height=30.0))
@@ -68,17 +68,17 @@ class NewGeometryDialog(QDialog):
         self.material = QSpinBox()
         self.material.setRange(0, 9998)  # 9999 es la marca de la caja CT
         self.material.setValue(1)
-        self.material.setToolTip("Número de material (0 = vacío); el fichero .mat de cada número se elige en el .in")
+        self.material.setToolTip("Material number (0 = void); the material file of each number is chosen in the .in")
         form.addRow("Material:", self.material)
         self.name = QLineEdit()
-        self.name.setPlaceholderText("opcional (p. ej. maniquí de agua)")
-        form.addRow("Nombre:", self.name)
-        self.make_in = QCheckBox("Crear también un .in para esta geometría (fuente, materiales...)")
+        self.name.setPlaceholderText("optional (e.g. water phantom)")
+        form.addRow("Name:", self.name)
+        self.make_in = QCheckBox("Also create a .in for this geometry (source, materials…)")
         self.make_in.setChecked(True)
         self.make_in.toggled.connect(lambda _on: self._check())
         lay.addWidget(self.make_in)
-        note = QLabel("PENGEOM trabaja en centímetros. La geometría se guarda al crearla; después se le añaden "
-                      "cuerpos y módulos con clic derecho en el corte o en la vista 3D.")
+        note = QLabel("PENGEOM works in centimeters. The geometry is saved when it is created; then bodies and modules "
+                      "are added with a right-click in the slice or in the 3D view.")
         note.setWordWrap(True)
         note.setStyleSheet("color: #555;")
         lay.addWidget(note)
@@ -87,15 +87,15 @@ class NewGeometryDialog(QDialog):
         self.status.setTextFormat(Qt.TextFormat.RichText)
         lay.addWidget(self.status)
         self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        self.buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Crear")
-        self.buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancelar")
+        self.buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Create")
+        self.buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancel")
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
         lay.addWidget(self.buttons)
         self._on_start()
 
     def _browse(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(self, "Nueva geometría", self.path_edit.text(), GEO_FILTER)
+        path, _ = QFileDialog.getSaveFileName(self, "New geometry", self.path_edit.text(), GEO_FILTER)
         if path:
             if not Path(path).suffix:
                 path += ".geo"
@@ -140,28 +140,29 @@ class NewGeometryDialog(QDialog):
         text = self.path_edit.text().strip()
         if not text:
             ok = False
-            msgs.append("✖ Elija dónde guardar la geometría.")
+            msgs.append("✖ Choose where to save the geometry.")
         else:
             p = self.path()
             if not p.parent.is_dir():
                 ok = False
-                msgs.append(f"✖ No existe la carpeta {html.escape(str(p.parent))}.")
+                msgs.append(f"✖ The folder {html.escape(str(p.parent))} does not exist.")
             from ..penhan.simfolder import in_name_problem
 
             why = in_name_problem(p.name, MAX_GEOMFN)  # GEOMFN es A20 y el .in va en Latin-1
             if why and self.make_in.isChecked():
                 ok = False  # el .in nuevo no la encontraría
-                msgs.append(f"✖ {html.escape(why[:1].upper() + why[1:])}: el .in (GEOMFN) no la encontraría. Use "
-                            f"un nombre de {MAX_GEOMFN} caracteres o menos sin tildes ni eñes (o no cree el .in).")
+                # ``why`` starts with "penhmain" or a quoted name: no capital letter (program names keep their case).
+                msgs.append(f"✖ {html.escape(why)}. The .in (GEOMFN) would not find it: use a name of {MAX_GEOMFN} "
+                            "characters or fewer, without accented letters (or do not create the .in).")
             elif why:
-                msgs.append(f"⚠ {html.escape(why[:1].upper() + why[1:])}: use otro nombre si va a simularla (sin "
-                            f"tildes ni eñes y de {MAX_GEOMFN} caracteres o menos).")
+                msgs.append(f"⚠ {html.escape(why)}. Use another name if you are going to simulate it (without "
+                            f"accented letters and with {MAX_GEOMFN} characters or fewer).")
             if p.suffix.lower() == ".in" or looks_like_input(p):
                 ok = False
-                msgs.append("✖ Ese fichero es (o se llama como) un fichero de entrada de penhmain (.in): la "
-                            "geometría va en un .geo.")
+                msgs.append("✖ That file is (or is named like) a penhmain input file (.in): the "
+                            "geometry goes in a .geo.")
             elif p.exists():
-                msgs.append("⚠ Ya existe: se sustituirá (la versión anterior queda en .bak).")
+                msgs.append("⚠ It already exists: it will be replaced (the previous version is kept in .bak).")
         if self.start.currentData() != "empty":
             try:
                 self.shape.primitive()

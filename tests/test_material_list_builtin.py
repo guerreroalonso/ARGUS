@@ -23,8 +23,10 @@ def test_the_builtin_list_has_the_280_materials_of_penelope():
     assert [n for n, _ in ml] == list(range(1, 281))
     assert dict(ml)[278] == NAMES[278][0] == "Water, liquid"
     texts = {e.number: e.text for e in penelope_entries(ml)}
-    assert texts[278] == "Agua líquida (PENELOPE 278)" and texts[82] == "Plomo (PENELOPE 82)"
-    assert mt.match_material("Agua líquida (PENELOPE 278)", ml) == (278, "Water, liquid")
+    assert texts[278] == "Water, liquid (PENELOPE 278)" and texts[82] == "Lead (PENELOPE 82)"
+    # The English label of 0.18.0 and the Spanish one written by 0.16-0.17.
+    for label in ("Water, liquid (PENELOPE 278)", "Agua líquida (PENELOPE 278)"):
+        assert mt.match_material(label, ml) == (278, "Water, liquid")
 
 
 def test_the_users_list_comes_first(tmp_path):
@@ -74,7 +76,7 @@ def test_the_dropdown_works_without_the_penhan_folder(qtbot, tmp_path, monkeypat
         panel = w.materials
         assert getattr(panel._mlist, "builtin", False) and len(panel._mlist) == 280
         texts = [e.text for e in panel.delegate.entries]
-        assert "Agua líquida (PENELOPE 278)" in texts and len([e for e in panel.delegate.entries if e.number]) == 280
+        assert "Water, liquid (PENELOPE 278)" in texts and len([e for e in panel.delegate.entries if e.number]) == 280
         picker = MaterialPicker()
         qtbot.addWidget(picker)
         picker.set_entries(panel.delegate.entries)

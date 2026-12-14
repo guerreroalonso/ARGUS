@@ -28,15 +28,15 @@ from pathlib import Path
 
 from . import __version__
 
-REPORT_NAME = "argus_comprobacion.txt"
+REPORT_NAME = "argus_check.txt"
 TIMEOUT_S = 900.0  # la primera compilación de Numba en un ordenador lento (o emulado) tarda minutos
-OK, FAIL, INFO = "OK", "FALLO", "INFO"
+OK, FAIL, INFO = "OK", "FAIL", "INFO"
 
 
 @dataclass
 class Result:
     name: str
-    status: str  # OK, FALLO o INFO
+    status: str  # OK, FAIL or INFO
     detail: str = ""
     seconds: float = 0.0
 
@@ -56,27 +56,28 @@ class Report:
         return next((r.status for r in self.results if r.name == name), None)
 
     def text(self) -> str:
-        lines = [f"ARGUS {__version__}: comprobación de la instalación", *self.header, ""]
+        lines = [f"ARGUS {__version__}: installation check", *self.header, ""]
         for r in self.results:
             took = f" ({_secs(r.seconds)})" if r.seconds >= 0.05 else ""
             lines.append(f"[{r.status:^5}] {r.name}{took}")
             lines += [f"        {ln}" for ln in r.detail.splitlines() if ln.strip()]
         for d in self.dialogs:
-            lines.append(f"[AVISO] Apareció un aviso: {d}")
+            lines.append(f"[WARN ] A dialog appeared: {d}")
         if self.aborted:
-            lines.append(f"[FALLO] {self.aborted}")
-        lines += ["", "Resultado: " + ("todo correcto." if self.ok else "hay problemas (véanse los FALLO y AVISO).")]
+            lines.append(f"[FAIL ] {self.aborted}")
+        lines += ["", "Result: " + ("all checks passed." if self.ok
+                                    else "there are problems (see the FAIL and WARN lines).")]
         return "\n".join(lines) + "\n"
 
 
 def _secs(s: float) -> str:
-    return f"{s:.1f} s".replace(".", ",")
+    return f"{s:.1f} s"
 
 
 def _error_text(exc: BaseException) -> str:
     """«ValueError: mensaje» y dónde saltó (el último marco), sin la traza entera."""
     frames = traceback.extract_tb(exc.__traceback__)
-    where = f" (en {Path(frames[-1].filename).name}:{frames[-1].lineno})" if frames else ""
+    where = f" (at {Path(frames[-1].filename).name}:{frames[-1].lineno})" if frames else ""
     return f"{type(exc).__name__}: {exc}{where}"
 
 
@@ -89,19 +90,21 @@ def sample_geometry_text() -> str:
     from .pengeom.newgeo import new_geometry
     from .pengeom.writer import write_geo_text
 
-    doc = new_geometry("Comprobacion de ARGUS", Primitive("box", sides=(4.0, 4.0, 4.0)), material=1, name="caja")
-    add_primitive(doc, compile_checked(doc), Primitive("sphere", radius=1.0), 2, container=1, name="esfera")
+    doc = new_geometry("ARGUS check", Primitive("box", sides=(4.0, 4.0, 4.0)), material=1, name="box")
+    add_primitive(doc, compile_checked(doc), Primitive("sphere", radius=1.0), 2, container=1, name="sphere")
     return write_geo_text(doc)
 
 
-def check_translations(app) -> tuple[str, str]:
-    from PySide6.QtCore import QCoreApplication, QLibraryInfo
+def check_numbers() -> tuple[str, str]:
+    """Numbers in Qt widgets with a decimal point: ``argus.app`` sets Qt's C locale whatever the language of the
+    system (0.18.0)."""
+    from PySide6.QtCore import QLocale
 
-    folder = QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)
-    cancel = QCoreApplication.translate("QPlatformTheme", "Cancel")
-    if getattr(app, "_argus_translator", None) is None or cancel == "Cancel":
-        return FAIL, f"No se cargan las traducciones de Qt (carpeta: {folder})."
-    return OK, f"«Cancel» se lee «{cancel}»."
+    locale = QLocale()
+    shown = locale.toString(12.5)
+    if locale.decimalPoint() != ".":
+        return FAIL, f"Qt writes 12.5 as “{shown}” (locale {locale.name()}): spin boxes would not use a decimal point."
+    return OK, f"Qt writes 12.5 as “{shown}” (locale {locale.name()})."
 
 
 def check_numba() -> tuple[str, str]:
@@ -113,8 +116,8 @@ def check_numba() -> tuple[str, str]:
     from .render import raytrace
 
     if not locate_fast.HAVE_NUMBA:
-        return INFO, ("Numba no está en esta instalación: ARGUS usa NumPy (el corte 2D y la vista 3D sin tarjeta "
-                      "gráfica van más despacio).")
+        return INFO, ("Numba is not part of this installation: ARGUS uses NumPy (the 2D slices and the 3D view "
+                      "without a graphics card are slower).")
     import numba
 
     t0 = time.perf_counter()
@@ -129,17 +132,18 @@ def check_numba() -> tuple[str, str]:
     by_material = {b.material: b.index for b in geo.bodies}
     want = [by_material.get(2), by_material.get(1), geo.nbodys]  # la esfera, la caja y la envolvente
     if got != want:
-        return FAIL, f"LOCATE compilado da los cuerpos {got} donde tocan {want}."
-    cache = numba.config.CACHE_DIR or "junto al código de ARGUS"
-    return OK, (f"Numba {numba.__version__}: LOCATE {_secs(t1 - t0)}, trazador de rayos {_secs(t2 - t1)} "
-                f"(la primera vez se compilan; después salen de la caché).\n"
-                f"Hilos: «{numba.threading_layer()}», {numba.get_num_threads()} a la vez. Caché: {cache}")
+        return FAIL, f"Compiled LOCATE gives bodies {got} where {want} are expected."
+    cache = numba.config.CACHE_DIR or "next to the ARGUS code"
+    return OK, (f"Numba {numba.__version__}: LOCATE {_secs(t1 - t0)}, ray tracer {_secs(t2 - t1)} "
+                f"(compiled the first time, then loaded from the cache).\n"
+                f"Threading layer “{numba.threading_layer()}”, {numba.get_num_threads()} threads. Cache: {cache}")
 
 
 def check_window(app, folder: Path, pump: Callable[[float], None]) -> tuple[str, str]:
+    from .core.numfmt import plural
     from .ui.main_window import MainWindow
 
-    path = folder / "comprobacion.geo"
+    path = folder / "check.geo"
     path.write_bytes(sample_geometry_text().encode("latin-1", errors="replace"))
     win = MainWindow()
     try:
@@ -149,10 +153,10 @@ def check_window(app, folder: Path, pump: Callable[[float], None]) -> tuple[str,
         pump(1.5)
         geo = win.geo_ctrl.geo
         if win.geo_ctrl.doc is None or geo is None or not geo.ok:
-            return FAIL, "La ventana no abrió la geometría de prueba."
+            return FAIL, "The window did not open the test geometry."
         canvas = getattr(win.view3d, "canvas", None)
         backend = canvas.backend_name() if canvas is not None else "?"
-        return OK, f"Geometría de prueba abierta: {geo.nbodys} cuerpos (con la envolvente). Vista 3D: {backend}."
+        return OK, f"Test geometry opened: {plural(geo.nbodys, 'body')} (enclosure included). 3D view: {backend}."
     finally:
         win.close()
         pump(0.3)
@@ -168,7 +172,7 @@ def check_dicom(folder: Path) -> tuple[str, str]:
 
     from .ct.dicom import read_series, scan_folder
 
-    out = folder / "tac"
+    out = folder / "ct"
     out.mkdir(exist_ok=True)
     study, series = generate_uid(), generate_uid()
     want = np.arange(2 * 6 * 5, dtype=np.int16).reshape(2, 6, 5) * 10 - 200  # HU
@@ -181,7 +185,7 @@ def check_dicom(folder: Path) -> tuple[str, str]:
         ds.file_meta = meta
         ds.SOPClassUID, ds.SOPInstanceUID = meta.MediaStorageSOPClassUID, meta.MediaStorageSOPInstanceUID
         ds.Modality, ds.StudyInstanceUID, ds.SeriesInstanceUID = "CT", study, series
-        ds.SeriesDescription = "Comprobacion de ARGUS"
+        ds.SeriesDescription = "ARGUS check"
         ds.Rows, ds.Columns = want.shape[1], want.shape[2]
         ds.SamplesPerPixel, ds.PhotometricInterpretation = 1, "MONOCHROME2"
         ds.BitsAllocated, ds.BitsStored, ds.HighBit, ds.PixelRepresentation = 16, 16, 15, 1
@@ -193,11 +197,11 @@ def check_dicom(folder: Path) -> tuple[str, str]:
         ds.save_as(str(out / f"IM{k:04d}"), enforce_file_format=True)
     found = scan_folder(out)
     if len(found) != 1:
-        return FAIL, f"Se esperaba una serie de TAC y se encontraron {len(found)}."
+        return FAIL, f"Expected one CT series and found {len(found)}."
     values = np.asarray(read_series(found[0]).hu)  # (cortes, filas, columnas)
     if values.shape != want.shape or not np.array_equal(values.astype(np.int64), want.astype(np.int64)):
-        return FAIL, f"Los HU leídos no son los escritos (forma {values.shape}, se esperaba {want.shape})."
-    return OK, f"pydicom {pydicom.__version__}: dos cortes escritos y leídos como un TAC de {want.size} vóxeles."
+        return FAIL, f"The HU values read are not the ones written (shape {values.shape}, expected {want.shape})."
+    return OK, f"pydicom {pydicom.__version__}: two slices written and read back as a CT of {want.size} voxels."
 
 
 def check_plots() -> tuple[str, str]:
@@ -208,7 +212,7 @@ def check_plots() -> tuple[str, str]:
     fig = Figure(figsize=(3, 2))
     FigureCanvasQTAgg(fig)
     ax = fig.add_subplot()
-    ax.plot([0.0, 1.0, 2.0], [0.0, 1.0, 0.5], label="dosis")
+    ax.plot([0.0, 1.0, 2.0], [0.0, 1.0, 0.5], label="dose")
     ax.set_xlabel("z (cm)")
     ax.legend(framealpha=1.0)  # opaca: el formato EPS no admite transparencias (avisaría)
     sizes = []
@@ -216,7 +220,7 @@ def check_plots() -> tuple[str, str]:
         buf = io.BytesIO()
         fig.savefig(buf, format=fmt)
         sizes.append(f"{fmt.upper()} {buf.tell() // 1024 + 1} kB")
-    return OK, f"Matplotlib {matplotlib.__version__}: una gráfica exportada a " + ", ".join(sizes) + "."
+    return OK, f"Matplotlib {matplotlib.__version__}: a plot exported to " + ", ".join(sizes) + "."
 
 
 def check_gif() -> tuple[str, str]:
@@ -233,23 +237,23 @@ def check_gif() -> tuple[str, str]:
     with Image.open(buf) as im:
         n = getattr(im, "n_frames", 1)
     if n != 3:
-        return FAIL, f"El GIF de prueba tiene {n} imágenes en vez de 3."
-    return OK, f"Pillow {PIL.__version__}: un GIF animado de 3 imágenes escrito y leído."
+        return FAIL, f"The test GIF has {n} frames instead of 3."
+    return OK, f"Pillow {PIL.__version__}: an animated GIF of 3 frames written and read back."
 
 
 def check_video() -> tuple[str, str]:
     try:
         from PySide6.QtMultimedia import QMediaFormat
     except ImportError as exc:  # falta en el paquete: es un fallo de la instalación
-        return FAIL, f"Falta Qt Multimedia ({exc}): no se podrán grabar vídeos de las cascadas."
+        return FAIL, f"Qt Multimedia is missing ({exc}): videos of the showers cannot be recorded."
     from .ui.results.shower_view import mp4_problem
 
     problem = mp4_problem()
     if problem:
-        return INFO, f"{problem}. Los vídeos de las cascadas se pueden guardar como GIF."
+        return INFO, f"{problem}. Videos of the showers can be saved as GIF."
     fmt = QMediaFormat(QMediaFormat.FileFormat.MPEG4)
     codecs = ", ".join(c.name for c in fmt.supportedVideoCodecs(QMediaFormat.ConversionMode.Encode))
-    return OK, f"Se pueden grabar vídeos MP4 (codificadores: {codecs})."
+    return OK, f"MP4 videos can be recorded (encoders: {codecs})."
 
 
 def check_opengl() -> tuple[str, str]:
@@ -257,8 +261,47 @@ def check_opengl() -> tuple[str, str]:
 
     ok, desc = probe_gl()
     if ok:
-        return INFO, f"OpenGL 4.1: sí ({desc}). La vista 3D usa la tarjeta gráfica."
-    return INFO, f"OpenGL 4.1: no ({desc}). La vista 3D traza los rayos en la CPU (más despacio)."
+        return INFO, f"OpenGL 4.1: yes ({desc}). The 3D view uses the graphics card."
+    return INFO, f"OpenGL 4.1: no ({desc}). The 3D view traces the rays on the CPU (slower)."
+
+
+def check_penhan() -> tuple[str, str]:
+    """0.23.0 (ADR-036): PENHAN of ARGUS, if the package carries it: its programs and database are there and its
+    penhmain runs on this computer."""
+    import subprocess
+
+    from .penhan import bundle as bd
+    from .penhan.programs import NO_WINDOW, decode_output
+
+    b = bd.find_bundle(refresh=True)
+    if b is None:
+        return INFO, "PENHAN of ARGUS is not included: simulations use your own penhmain."
+    probs = b.problems()
+    if probs:
+        return FAIL, f"{b.label} is incomplete: " + "; ".join(probs) + "."
+    env = {**os.environ, **b.env()}
+    r = subprocess.run([str(b.penhmain), "--version"], capture_output=True, timeout=60, env=env,
+                       stdin=subprocess.DEVNULL, creationflags=NO_WINDOW)
+    said = " ".join(decode_output(r.stdout + r.stderr).split())[:120]
+    if r.returncode != 0 or not said:
+        return FAIL, f"{b.penhmain.name} --version ended with code {r.returncode}: {said or 'nothing'}."
+    gpu = "yes" if not b.gpu_problem(bd.GPU_FAST) and not b.gpu_problem(bd.GPU_EXACT) else "no"
+    return OK, f"{b.label} in {b.root}: “{said}”. GPU programs: {gpu}."
+
+
+def check_nvidia() -> tuple[str, str]:
+    """0.23.0: the NVIDIA card that PENHAN of ARGUS would use (depends on the computer: INFO)."""
+    from .penhan import bundle as bd
+
+    if bd.find_bundle() is None:
+        return INFO, "Not needed (PENHAN of ARGUS is not included)."
+    st = bd.gpu_status(refresh=True)
+    # 0.23.1 (ADR-037): which cards its GPU programs have code for, read from them
+    code = bd.bundle_gpu_code(bd.find_bundle())
+    made = f" Its GPU programs have {code.text()}." if code is not None else ""
+    if st.ok:
+        return INFO, f"PENHAN can simulate on {st.text()}.{made}"
+    return INFO, f"PENHAN cannot use a graphics card here ({st.text()}): it simulates on the processors.{made}"
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -271,14 +314,14 @@ def _header(app) -> list[str]:
 
     frozen = getattr(sys, "frozen", False)
     return [
-        f"Fecha: {time.strftime('%Y-%m-%d %H:%M:%S')}",
-        f"Sistema: {platform.platform()} ({platform.machine() or '?'})",
-        f"Python {platform.python_version()}; ARGUS {'ejecutable (PyInstaller)' if frozen else 'desde su código'}: "
-        f"{sys.executable}",
-        f"Qt {qVersion()} (PySide6 {PySide6.__version__}), plataforma «{app.platformName()}»",
-        f"Datos del usuario: {user_data_dir()}",
-        f"Cachés: {user_cache_dir()}",
-        f"Registro de errores: {log_path()}",
+        f"Date: {time.strftime('%Y-%m-%d %H:%M:%S')}",
+        f"System: {platform.platform()} ({platform.machine() or '?'})",
+        f"Python {platform.python_version()}; "
+        f"ARGUS {'executable (PyInstaller)' if frozen else 'from its source code'}: {sys.executable}",
+        f"Qt {qVersion()} (PySide6 {PySide6.__version__}), platform “{app.platformName()}”",
+        f"User data: {user_data_dir()}",
+        f"Caches: {user_cache_dir()}",
+        f"Error log: {log_path()}",
     ]
 
 
@@ -362,9 +405,9 @@ def run_checks(app, report_path: str | os.PathLike | None = None, timeout_s: flo
     def give_up() -> None:
         if done.is_set():
             return
-        report.aborted = f"La comprobación no terminó en {int(timeout_s)} s."
+        report.aborted = f"The check did not finish in {int(timeout_s)} s."
         written = write_report(report, path)
-        print(f"ARGUS: comprobación sin terminar; informe en {written}", file=sys.__stdout__ or sys.stdout)
+        print(f"ARGUS: check not finished; report in {written}", file=sys.__stdout__ or sys.stdout)
         if hard_exit:
             os._exit(3)
 
@@ -393,19 +436,21 @@ def run_checks(app, report_path: str | os.PathLike | None = None, timeout_s: flo
 
     old_settings = os.environ.get("ARGUS_SETTINGS")
     try:
-        with tempfile.TemporaryDirectory(prefix="argus-comprobacion-") as tmp:
+        with tempfile.TemporaryDirectory(prefix="argus-check-") as tmp:
             folder = Path(tmp)
             # Unos ajustes aparte: la geometría de prueba no queda en los ficheros recientes del usuario, ni el
             # tamaño de esta ventana en el de la suya.
-            os.environ["ARGUS_SETTINGS"] = str(folder / "ajustes.ini")
-            run("Traducciones de Qt al español", lambda: check_translations(app))
-            run("Numba (LOCATE y trazador de rayos compilados)", check_numba)
-            run("Ventana de ARGUS con una geometría", lambda: check_window(app, folder, pump))
-            run("Lectura de un TAC (DICOM)", lambda: check_dicom(folder))
-            run("Gráficas (Matplotlib)", check_plots)
-            run("Animaciones GIF (Pillow)", check_gif)
-            run("Vídeos (Qt Multimedia)", check_video)
-            run("Tarjeta gráfica (OpenGL)", check_opengl)
+            os.environ["ARGUS_SETTINGS"] = str(folder / "settings.ini")
+            run("Numbers in Qt (decimal point)", check_numbers)
+            run("Numba (compiled LOCATE and ray tracer)", check_numba)
+            run("ARGUS window with a geometry", lambda: check_window(app, folder, pump))
+            run("Reading a CT (DICOM)", lambda: check_dicom(folder))
+            run("Plots (Matplotlib)", check_plots)
+            run("GIF animations (Pillow)", check_gif)
+            run("Videos (Qt Multimedia)", check_video)
+            run("Graphics card (OpenGL)", check_opengl)
+            run("PENHAN of ARGUS (penhmain)", check_penhan)  # 0.23.0
+            run("NVIDIA card for PENHAN", check_nvidia)
     finally:
         done.set()
         watchdog.cancel()
@@ -415,7 +460,7 @@ def run_checks(app, report_path: str | os.PathLike | None = None, timeout_s: flo
         else:
             os.environ["ARGUS_SETTINGS"] = old_settings
     written = write_report(report, path)
-    print(f"ARGUS: comprobación {'correcta' if report.ok else 'con problemas'}; informe en {written}",
+    print(f"ARGUS: check {'passed' if report.ok else 'found problems'}; report in {written}",
           file=sys.__stdout__ or sys.stdout)
     return 0 if report.ok else 1
 

@@ -29,6 +29,12 @@ if not os.environ.get("ARGUS_DATA_DIR"):
 
     os.environ["ARGUS_DATA_DIR"] = tempfile.mkdtemp(prefix="argus-tests-datos-")
 
+# 0.23.0 (ADR-036): PENHAN of ARGUS only where a test puts it (ARGUS_PENHAN_HOME would change what the Run dialog
+# chooses by default in the other tests). A real PENHAN 2026.5 folder for the tests that run it: ARGUS_TEST_PENHAN_HOME
+# (ARGUS_PENHAN_HOME, if it was set, is moved there).
+if os.environ.get("ARGUS_PENHAN_HOME"):
+    os.environ.setdefault("ARGUS_TEST_PENHAN_HOME", os.environ["ARGUS_PENHAN_HOME"])
+    del os.environ["ARGUS_PENHAN_HOME"]
 # Interfaz sin pantalla, salvo que se pida probar la GPU (ARGUS_TEST_GPU=1 con una pantalla de verdad). La pantalla
 # de mentira, de 1920 × 1080 (la de «offscreen» es de 800 × 800 y las ventanas se ajustan a la pantalla).
 if not os.environ.get("ARGUS_TEST_GPU"):
@@ -41,6 +47,14 @@ if os.environ.get("QT_QPA_PLATFORM") == "offscreen":
                                                 "logicalDpi": 96, "logicalBaseDpi": 96, "dpr": 1}]}))
     if ":" not in str(_screen):  # en Windows («C:\…»), los «:» separarían los argumentos de la plataforma
         os.environ["QT_QPA_PLATFORM"] = f"offscreen:configfile={_screen}"
+# On Windows, Qt's «offscreen» platform finds no fonts (Qt no longer ships any) and falls back to one much wider than
+# any real one: with it the main window with a case open measured 1225 px wide (959 with Segoe UI, as on Linux), more
+# than the small screen of test_small_screen, and two tests that put the focus in a field of the window timed out.
+# With the fonts of Windows they pass (0.22.1, ADR-032).
+if os.name == "nt" and not os.environ.get("QT_QPA_FONTDIR"):
+    _fonts = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts"
+    if _fonts.is_dir():
+        os.environ["QT_QPA_FONTDIR"] = str(_fonts)
 try:  # el formato OpenGL de la vista 3D se fija antes de crear la aplicación, como en app.py
     from PySide6.QtGui import QSurfaceFormat
 
@@ -123,6 +137,27 @@ def need_sim_probe():
 
     if find_sim_probe() is None:
         pytest.skip("Sonda de PMRDR no compilada (python tools/build_probe.py --penhmain ...)")
+
+
+# So that the tests also pass on Windows (0.22.1, ADR-032): a geometry that was read from a file is written back with
+# ``newline=""`` (or with ``write_geo_file``), because ``write_geo_text`` keeps the line ends of the file and
+# ``Path.write_text`` would turn the «\r\n» of a file written there into «\r\r\n».
+
+
+@pytest.fixture
+def no_penhan_nearby(monkeypatch):
+    """penhan is not found by itself (0.22.1). ARGUS looks for its database around the case and around its own
+    folder (``materials.find_material_list``): on a computer with penhan next to ARGUS (…/ProgramasBase/penhan, as
+    on its author's) the tests that need the ENDF files to be missing found them there and failed."""
+    from argus.penhan import materials, matgen
+
+    for module in (materials, matgen):
+        monkeypatch.setattr(module, "find_material_list", lambda *start: None)
+    try:
+        from argus.ui import materials_panel
+    except ImportError:  # pragma: no cover
+        return
+    monkeypatch.setattr(materials_panel, "find_material_list", lambda *start: None)
 
 
 @pytest.fixture(autouse=True)

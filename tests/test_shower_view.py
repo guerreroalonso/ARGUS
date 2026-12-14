@@ -96,7 +96,7 @@ def test_log_time_by_default_only_when_almost_everything_happens_at_the_start():
 def test_source_materials_and_visibility(tmp_path):
     in_path = _case(tmp_path, {"water.mat": 1.0, "hueso.mat": 1.2e-3})
     k, label = source_description(parse_in_file(in_path))
-    assert k == 2 and label == "fotones de 32 y 662 keV"
+    assert k == 2 and label == "32 and 662 keV photons"
     from argus.render.scene3d import HIDDEN, TRANSLUCENT
     from argus.results.case import load_case_geometry
 
@@ -189,14 +189,14 @@ def test_the_cascade_view_simulates_follows_and_exports(qtbot, results, tmp_path
     w.show()
     qtbot.waitExposed(w)
     item = _cascade_item(w)
-    assert item is not None and item.text(0).startswith("Cascada")
+    assert item is not None and item.text(0).startswith("Showers")
     assert item.parent().indexOfChild(item) == 0  # sin resultados: el primero
     w.tree.setCurrentItem(item)
     qtbot.waitUntil(lambda: isinstance(w.views.currentWidget(), ShowerView), timeout=30000)
     v = w.views.currentWidget()
     assert not w.side.isVisible()
     assert v.pages.currentWidget() is v.msg_page and v.start_btn.isVisible()
-    assert v.data.layer is None and v.data.source_label == "fotones de 32 y 662 keV"
+    assert v.data.layer is None and v.data.source_label == "32 and 662 keV photons"
     # Simular 120 lluvias: penhmain (de mentira) guarda 50 por ejecución.
     v.start_n.setValue(120)
     v.start_btn.click()
@@ -206,13 +206,13 @@ def test_the_cascade_view_simulates_follows_and_exports(qtbot, results, tmp_path
     assert int(w.settings.value("cascada/lluvias")) == 120
     assert v.first_n.maximum() == 120 and v.first_n.value() == 120
     assert sorted(v._checks) == [1, 2] and "(120)" in v._checks[1].text()
-    assert "120 de 120" in v.status.text()
+    assert "120 of 120" in v.status.text()
     info = cs.find_cascades(in_path.parent, "caja.in")[0]
     assert [r.showers for r in info.runs] == [50, 50, 20]
     # Una sola lluvia y sus colores.
     v.next_btn.click()
     assert v.mode_one.isChecked() and v.track_style.shower_lo == 1 and v.track_style.shower_hi == 2
-    assert "Lluvia 2" in v.shower_info.text()
+    assert "Shower 2" in v.shower_info.text()
     for i in range(v.color.count()):
         v.color.setCurrentIndex(i)
         v.view3d.grab_image()
@@ -224,7 +224,7 @@ def test_the_cascade_view_simulates_follows_and_exports(qtbot, results, tmp_path
     tracks = v.visible_tracks()
     assert [t.particle for t in tracks] == [1] and tracks[0].count == 10
     cols, data = v.table_rows()
-    assert cols[0] == "lluvia" and len(data[0]) == 10 and set(data[2].tolist()) == {1.0}
+    assert cols[0] == "shower" and len(data[0]) == 10 and set(data[2].tolist()) == {1.0}
     v._checks[2].setChecked(True)
     # Animación.
     v.toggle_play()
@@ -273,16 +273,16 @@ def test_the_cascade_view_simulates_follows_and_exports(qtbot, results, tmp_path
     in_path.write_text(text)
     v.reload()
     qtbot.waitUntil(lambda: not v._loading, timeout=30000)
-    assert v.data.stale and "ha cambiado" in v.status.text()
+    assert v.data.stale and "has changed" in v.status.text()
     # Con el caso nuevo: otra carpeta, y se puede elegir la anterior.
     assert v.start_cascade(30)
     qtbot.waitUntil(lambda: v.data.layer is not None and v.data.layer.n_showers == 30
                     and not v.job_timer.isActive(), timeout=90000)
-    assert v.data.info.path.name == "cascada-2" and not v.data.stale
+    assert v.data.info.path.name == "showers-2" and not v.data.stale
     assert v.which.isVisible() and v.which.count() == 2
     v.which.setCurrentIndex(1)
     v.which.activated.emit(1)
-    qtbot.waitUntil(lambda: v.data.info.path.name == "cascada" and not v._loading, timeout=30000)
+    qtbot.waitUntil(lambda: v.data.info.path.name == "showers" and not v._loading, timeout=30000)
     assert v.data.layer.n_showers == 120 and v.data.stale
 
 
@@ -305,19 +305,19 @@ def test_cancelling_from_the_view(qtbot, results, tmp_path, monkeypatch):
     v = w.views.currentWidget()
     assert v.start_cascade(100)
     qtbot.waitUntil(lambda: v.cancel_btn.isVisible() and v.progress.isVisible(), timeout=30000)
-    assert "Simulando" in v.msg.text()
+    assert "Simulating" in v.msg.text()
     v.cancel_btn.click()
     qtbot.waitUntil(lambda: not v.job_timer.isActive() and not v._loading, timeout=30000)
-    assert "cancelada" in v.status.text().lower()
+    assert "cancelled" in v.status.text().lower()
     data = load_cascade_data(in_path.parent, in_path)
     assert data.info is not None and data.done == 0 and data.layer is None
-    assert v.pages.currentWidget() is v.msg_page and "no tiene aún lluvias" in v.msg.text()
+    assert v.pages.currentWidget() is v.msg_page and "has no finished showers yet" in v.msg.text()
     # Se termina después en la misma carpeta (completando lo que faltase).
     monkeypatch.setenv("SLEEP", "")
     assert v.start_cascade(100)
     qtbot.waitUntil(lambda: v.data.layer is not None and v.data.done == 100 and not v.job_timer.isActive(),
                     timeout=90000)
-    assert v.data.info.path.name == "cascada" and len(cs.find_cascades(in_path.parent)) == 1
+    assert v.data.info.path.name == "showers" and len(cs.find_cascades(in_path.parent)) == 1
 
 
 def test_spans_of_a_layer():

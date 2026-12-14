@@ -13,7 +13,7 @@ from .model import GeoDocument
 from .parser import parse_geo_text
 from .writer import END_LINE, SEPARATOR_LINE, write_geo_text
 
-DEFAULT_TITLE = "Geometría creada con ARGUS"
+DEFAULT_TITLE = "Geometry created with ARGUS"
 
 
 def empty_text(title: str = DEFAULT_TITLE, lines: list[str] | None = None) -> str:

@@ -16,7 +16,7 @@ RES = CORPUS / "resultados"
 
 def _box(values: np.ndarray, lo=(-2.0, -2.0, 0.0), hi=(2.0, 2.0, 4.0)) -> Grid:
     edges = tuple(np.linspace(a, b, n + 1) for a, b, n in zip(lo, hi, values.shape))
-    return Grid("3d-dose-map", "prueba", "box", ("x", "y", "z"), edges, values, 0.01 * values, "Dosis", "eV/g")
+    return Grid("3d-dose-map", "prueba", "box", ("x", "y", "z"), edges, values, 0.01 * values, "Dose", "eV/g")
 
 
 def test_box_overlay_colors_and_isolines():
@@ -49,13 +49,13 @@ def test_cylinder_and_sphere_are_placed_around_z_and_the_origin():
     r = np.linspace(0, 2, 5)
     z = np.linspace(0, 4, 5)
     val = np.arange(16, dtype=float).reshape(4, 4) + 1
-    g = Grid("2d-dose-map", "c", "cylinder", ("r", "z"), (r, z), val, 0.1 * val, "Dosis", "eV/g")
+    g = Grid("2d-dose-map", "c", "cylinder", ("r", "z"), (r, z), val, 0.1 * val, "Dose", "eV/g")
     ov = DoseOverlay(g)
     ang = 0.7
     p = np.array([[1.2 * np.cos(ang), 1.2 * np.sin(ang), 2.6]])
     assert ov.sample(p)[0] == val[2, 2]
     s = Grid("radial-dose", "s", "sphere", ("r",), (np.linspace(0, 3, 4),), np.array([3.0, 2.0, 1.0]),
-             np.array([0.1, 0.1, 0.1]), "Dosis", "eV/g")
+             np.array([0.1, 0.1, 0.1]), "Dose", "eV/g")
     ov = DoseOverlay(s)
     assert ov.sample(np.array([[0.0, 1.5, 0.9]]))[0] == 2.0
     assert np.isnan(ov.sample(np.array([[0.0, 3.5, 0.0]]))[0])
@@ -79,8 +79,8 @@ def test_ct_dose_is_placed_with_the_ct_frame():
     assert ov.sample(world)[0] == pytest.approx(v[ix, iy, iz])
     # Un TAC de otro tamaño no se acepta.
     other = Grid("ct-3d-dose", "t", "ct", ("x", "y", "z"), tuple(np.arange(n + 1.0) for n in (3, 3, 3)),
-                 np.ones((3, 3, 3)), np.zeros((3, 3, 3)), "Dosis", "eV/g")
-    assert "no es el de" in DoseOverlay(other, frame=ov.frame).check_ct(geo.ct)
+                 np.ones((3, 3, 3)), np.zeros((3, 3, 3)), "Dose", "eV/g")
+    assert "is not the one of" in DoseOverlay(other, frame=ov.frame).check_ct(geo.ct)
 
 
 def test_segment_profile_matches_the_voxels():
@@ -122,7 +122,7 @@ def test_results_window_shows_the_dose_on_the_main_window(qtbot, monkeypatch):
     rw.act_geo.setChecked(True)
     ov = w.view.results_overlay
     assert ov is not None and ov.frame is not None
-    assert "por partícula" in ov.label
+    assert "per primary particle" in ov.label
     w.view.set_plane("XY")
     w.view.set_depth(6.0)
     qtbot.waitUntil(w.view.is_idle, timeout=20000)
@@ -131,7 +131,7 @@ def test_results_window_shows_the_dose_on_the_main_window(qtbot, monkeypatch):
     v = ov.grid.value
     ix, iy, iz = np.unravel_index(int(np.argmax(v)), v.shape)
     world = ov.frame.to_lab(np.array([[ov.grid.centers(0)[ix], ov.grid.centers(1)[iy], ov.grid.centers(2)[iz]]]))[0]
-    assert "Dosis" in w._overlay_text(world)
+    assert "Dose" in w._overlay_text(world)
     # Perfil por ese punto: en la ventana de resultados, con medidas.
     w.results_profile(world, w.view.plane.u, "x")
     assert rw.views.currentWidget() is rw.curves_view

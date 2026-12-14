@@ -71,7 +71,7 @@ def test_add_sphere_inside_the_cube():
     new_lines = text.splitlines()
     assert new_lines[:3] == raw.splitlines()[:3]
     assert "BODY    (   3)   Tumor" in new_lines
-    assert "SURFACE (   6)   esfera r=50" in new_lines
+    assert "SURFACE (   6)   sphere r=50" in new_lines
     i_body3 = new_lines.index("BODY    (   3)   Tumor")
     i_body1 = next(i for i, ln in enumerate(new_lines) if ln.startswith("BODY    (   1)"))
     assert i_body3 < i_body1  # el cuerpo limitante se define antes
@@ -82,7 +82,7 @@ def test_overlap_is_rejected_before_adding():
     prim = Primitive("sphere", center=(0.0, 0.0, 480.0), radius=50.0)  # asoma por la cara z = 500
     chk = check_placement(geo, Locator(geo), prim, 1)
     assert not chk.ok and 0.0 < chk.outside_fraction < 0.5 and 2 in chk.offenders
-    assert "Cuerpo «2»" in chk.message
+    assert "Body “2”" in chk.message
 
 
 def test_add_in_void_body_and_in_the_enclosure():
@@ -184,7 +184,7 @@ def test_delete_restores_the_geometry():
     lab = add_primitive(doc, geo, Primitive("sphere", center=(0.0, 0.0, 250.0), radius=50.0), 2, container=1)
     _, doc2, g2 = _roundtrip(doc)
     notes = delete_body(doc2, g2, _kb(g2, lab))
-    assert any("ocupa ahora" in n for n in notes) and any("borrada" in n for n in notes)
+    assert any("now occupies" in n for n in notes) and any("deleted" in n for n in notes)
     g3 = compile_checked(doc2)
     assert np.array_equal(g3.coefficients(), geo.coefficients())
     assert [b.limiting for b in g3.bodies] == [b.limiting for b in geo.bodies]
@@ -253,13 +253,13 @@ def test_module_transform_and_labels():
 
 def test_editing_elements_from_includes_and_clones_is_refused():
     enclosure_doc, enclosure_geo = _load()
-    with pytest.raises(EditError, match="envolvente"):
+    with pytest.raises(EditError, match="enclosure"):
         editable_body(enclosure_geo, enclosure_geo.nbodys)
     path = CORPUS / "pengeomjar/example2"
     doc, geo = _load(path)
     for b in geo.bodies:
         if b.origin == "clone":
-            with pytest.raises(EditError, match="clon"):
+            with pytest.raises(EditError, match="is a clone"):
                 editable_body(geo, b.index)
             break
 

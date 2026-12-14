@@ -170,7 +170,7 @@ def test_a_drag_does_not_survive_opening_another_file(qtbot, window, case_dir, t
     qtbot.waitUntil(lambda: w.geo_ctrl.in_live, timeout=5000)
     w._on_module_dragged(cube, ("move", np.array([100.0, 0.0, 0.0])), True)
     assert not w.geo_ctrl.in_live and w.geo_ctrl.dirty
-    assert w.act_undo.text().endswith("Mover Módulo «1»")
+    assert w.act_undo.text().endswith("Move Module “1”")
 
 
 # -- valores tecleados sin confirmar ------------------------------------------------------------
@@ -287,25 +287,30 @@ def _fill_new(target):
     return fill
 
 
-def test_new_geometry_asks_once_about_unsaved_changes(qtbot, window, case_dir, tmp_path, monkeypatch):
+def test_new_geometry_goes_in_a_new_tab_without_asking(qtbot, window, case_dir, tmp_path, monkeypatch):
+    """Until 0.19 the new geometry replaced the case (asking once about the geometry and once about the .in). Since
+    0.20.0 (ADR-029) it goes in a tab of its own: nothing is asked, and the case stays in its tab as it was."""
     w = window
     _dirty_case(w, case_dir)
     target = tmp_path / "nueva.geo"
     dialogs(w, monkeypatch, _fill_new(target))
     w._msgs.clear()
     w.new_geometry()
-    assert sum(1 for k, _ in w._msgs if k == "question") == 2  # geometría y .in, una vez cada uno
+    assert sum(1 for k, _ in w._msgs if k == "question") == 0
     assert w.session.path == target and w.input is not None and w.input.doc.model.geomfn == "nueva.geo"
+    assert w.case_bar.count() == 2 and w.case_index == 1
+    old = w.cases[0]
+    assert old.session.path.name == "cubo-esfera.geo" and old.input.path.name == "maniqui.in"
+    assert old.input.dirty and old.geo_ctrl.dirty
 
 
 def test_new_geometry_cancelled_keeps_the_old_case(qtbot, window, case_dir, tmp_path, monkeypatch):
     w = window
     _dirty_case(w, case_dir)
-    dialogs(w, monkeypatch, _fill_new(tmp_path / "nueva.geo"))
-    w._answers["questions"] = [SB.Cancel]
+    dialogs(w, monkeypatch, lambda dlg: False)  # «Cancel» in the dialog of the new geometry
     w.new_geometry()
     assert w.session.path.name == "cubo-esfera.geo" and w.input.path.name == "maniqui.in"
-    assert w.input.dirty and w.geo_ctrl.dirty
+    assert w.input.dirty and w.geo_ctrl.dirty and w.case_bar.count() == 1
 
 
 def test_undo_after_new_input_does_not_desync_the_closed_in(qtbot, window, stack_dir, monkeypatch):
@@ -334,7 +339,7 @@ def test_selecting_a_body_the_geometry_does_not_have(qtbot, window, stack_dir):
     w.open_file(stack_dir / "stack.in")
     w.select_body(9)  # p. ej. una línea DSMAX 9 escrita para otra versión de la geometría
     assert w.view.selected is None and w.geo_panel.kb is None
-    assert "no tiene el cuerpo" in w.statusBar().currentMessage()
+    assert "has no body" in w.statusBar().currentMessage()
 
 
 # -- guardar ------------------------------------------------------------------------------------

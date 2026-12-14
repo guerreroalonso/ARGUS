@@ -17,7 +17,7 @@ def test_a_tiny_voxel_keeps_the_box_and_says_so(size):
     intervalos»: los extremos se quedan, 101 intervalos, y se dice."""
     lo, hi, n, note = sc.bins_for_voxel(10.0, 20.0, size, 101, odd=True)
     assert (lo, hi, n) == (10.0, 20.0, 101)
-    assert note and "Como mucho 101 intervalos" in note
+    assert note and "At most 101 bins" in note
 
 
 def test_the_usual_voxels_are_as_before():
@@ -86,4 +86,4 @@ def test_the_dose_card_counts_the_cells_of_a_cylinder():
     doc = _caja_doc()
     sc.set_dose_grid(doc, sc.DoseGrid(None, None, (0.0, 8.0, 80), (4.0, 40)))
     text = present(doc, "dosis")
-    assert "3200 celdas" in text.replace(".", "") and "anillos" not in text
+    assert "3,200 cells" in text and "rings" not in text

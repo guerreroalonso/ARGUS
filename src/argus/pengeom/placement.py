@@ -116,19 +116,19 @@ def translation(delta) -> Frame:
 def placeable(geo: CompiledGeometry, kb: int) -> Element:
     """El MODULE o el CLONE del fichero principal que coloca a ``kb``; si no, EditError."""
     if not 1 <= kb <= geo.nbodys:
-        raise EditError("No hay ningún elemento seleccionado.")
+        raise EditError("No element is selected.")
     b = geo.body(kb)
     if b.origin == "clone" and isinstance(b.element, CloneElement) and b.element is b.clone_element:
         if b.document is not geo.document:
-            raise EditError("Está definido en un fichero INCLUDE: ábralo para editarlo.")
+            raise EditError("It is defined in an included file (INCLUDE); open that file to edit it.")
         return b.element
     el = editable_body(geo, kb)
     if not isinstance(el, ModuleElement):
-        raise EditError("Solo se pueden mover y girar módulos y clones (un cuerpo se puede convertir antes en "
-                        "módulo).")
+        raise EditError("Only modules and clones can be moved and rotated (a body can be converted into a module "
+                        "first).")
     if contains_ct(geo, kb):
-        raise EditError("Contiene la caja CT: no se puede mover, girar ni clonar (PENGEOM movería las caras de la "
-                        "caja pero no los vóxeles, y solo admite un CT).")
+        raise EditError("It contains the CT box; it cannot be moved, rotated or cloned (PENGEOM would move the faces "
+                        "of the box but not the voxels, and it accepts only one CT).")
     return el
 
 
@@ -139,7 +139,7 @@ def element_transform(el: Element, parinp=None) -> Frame:
     if isinstance(el, CloneElement):
         tmp = ModuleElement(el.kind, has_ones_line=el.has_ones_line, transform=el.transform)
         return module_transform(tmp, parinp)
-    raise EditError("Solo los módulos y los clones tienen giro y desplazamiento.")
+    raise EditError("Only modules and clones have a rotation and a translation.")
 
 
 def mother_frame(geo: CompiledGeometry, kb: int, parinp=None) -> Frame:
@@ -163,7 +163,7 @@ def starred_surfaces(geo: CompiledGeometry, kb: int) -> list[int]:
 def set_transform(el: Element, values: dict[str, float]) -> None:
     """Giro (grados) y desplazamiento de un módulo o de un clon; los que valen 0 se quitan."""
     if not isinstance(el, ModuleElement | CloneElement):
-        raise EditError("Solo los módulos y los clones tienen giro y desplazamiento.")
+        raise EditError("Only modules and clones have a rotation and a translation.")
     params = _set_params(el.transform, values, TRANSFORM_ORDER)
     el.transform = [p for p in params if p.value != 0.0 or p.ipar]
     el.has_ones_line = bool(el.transform) or (isinstance(el, ModuleElement) and el.has_ones_line
@@ -256,9 +256,9 @@ def shared_surfaces(geo: CompiledGeometry, kb: int) -> dict[int, list[int]]:
 
 def _shared_text(geo: CompiledGeometry, shared: dict[int, list[int]]) -> tuple[str, str]:
     """(«1», «5»; Módulo «3», ...) para los mensajes."""
-    labels = ", ".join(f"«{geo.surface(ks).alias[:4].strip()}»" for ks in sorted(shared)[:5])
+    labels = ", ".join(f"“{geo.surface(ks).alias[:4].strip()}”" for ks in sorted(shared)[:5])
     others = sorted({k for users in shared.values() for k in users})
-    names = ", ".join(body_title(geo, k) for k in others[:3]) + (" y otros" if len(others) > 3 else "")
+    names = ", ".join(body_title(geo, k) for k in others[:3]) + (" and others" if len(others) > 3 else "")
     return labels, names
 
 
@@ -290,7 +290,7 @@ def separate_surfaces(doc: GeoDocument, geo: CompiledGeometry, kb: int) -> list[
     la geometría (tablas y LOCATE) no cambia. Devuelve avisos para el usuario.
     """
     if geo.document is not doc:
-        raise ValueError("La geometría compilada no es la de este documento.")
+        raise ValueError("The compiled geometry does not belong to this document.")
     shared = shared_surfaces(geo, kb)
     if not shared:
         return []
@@ -299,9 +299,9 @@ def separate_surfaces(doc: GeoDocument, geo: CompiledGeometry, kb: int) -> list[
     for k in sorted(desc):
         for lb in geo.body(k).limiting:
             if lb not in desc:
-                raise EditError(f"{body_title(geo, k)} está limitado por {body_title(geo, lb)}, que no está dentro de "
-                                f"{name}: al moverlo, PENGEOM también movería a {body_title(geo, lb)}. Declárelo hija "
-                                "del mismo módulo (o edite el fichero).")
+                raise EditError(f"{body_title(geo, k)} is limited by {body_title(geo, lb)}, which is not inside "
+                                f"{name}; when moving it, PENGEOM would also move {body_title(geo, lb)}. Declare it a "
+                                "daughter of the same module (or edit the file).")
     inside = [geo.body(k).element for k in sorted(desc) if geo.body(k).origin == "user"
               and isinstance(geo.body(k).element, BodyElement | ModuleElement)]
     taken: set[str] = set()
@@ -314,23 +314,23 @@ def separate_surfaces(doc: GeoDocument, geo: CompiledGeometry, kb: int) -> list[
         key = label_key(el.label if el is not None else s.alias[:4])  # (con sus cuatro columnas, como PENGEOM)
         users = [e for e in inside if any(r.is_surface and label_key(r.label) == key for r in e.items)]
         if pos is None or any(_index_of(doc, e) is None for e in users):
-            raise EditError(f"{name} comparte la superficie «{label}» con otros cuerpos y está en un fichero INCLUDE: "
-                            "no se puede mover sin cambiarlos a ellos (edite el fichero).")
+            raise EditError(f"{name} shares surface “{label}” with other bodies, and it is in an included file "
+                            "(INCLUDE); it cannot be moved without changing them (edit the file).")
         new = new_label(doc, "surface", geo, taken)
         taken.add(new.strip())
         copy = copy_surface(el, new)
         text = " ".join(el.description.split())
-        set_description(copy, f"copia de «{label}»" + (f": {text}" if text else ""))
+        set_description(copy, f'copy of "{label}"' + (f": {text}" if text else ""))
         doc.elements.insert(pos + 1, copy)
         for e in users:
             for r in e.items:
                 if r.is_surface and label_key(r.label) == key:
                     r.label = new
             e.modified = True
-        done.append(f"«{new.strip()}» (copia de «{label}»)")
+        done.append(f"“{new.strip()}” (copy of “{label}”)")
     _labels, names = _shared_text(geo, shared)
-    verb = "sigue" if len({k for users in shared.values() for k in users}) == 1 else "siguen"
-    return [f"{name} tiene ahora superficies propias: {', '.join(done)}; {names} {verb} con las de antes."]
+    verb = "keeps" if len({k for users in shared.values() for k in users}) == 1 else "keep"
+    return [f"{name} now has its own surfaces: {', '.join(done)}; {names} {verb} the old ones."]
 
 
 def _read_position(doc: GeoDocument, el) -> int | None:
@@ -449,7 +449,7 @@ def move_element(doc: GeoDocument, geo: CompiledGeometry, kb: int, motion: Frame
     ``EditError``); ``bounds`` es la caja de la escena (si no, se estima).
     """
     if geo.document is not doc:
-        raise ValueError("La geometría compilada no es la de este documento.")
+        raise ValueError("The compiled geometry does not belong to this document.")
     el = placeable(geo, kb)
     changed = _transform_change(geo, kb, motion, parinp)
     if changed:
@@ -465,7 +465,7 @@ def set_placement(doc: GeoDocument, geo: CompiledGeometry, kb: int, values: dict
     Devuelve los avisos de ``separate_surfaces``.
     """
     if geo.document is not doc:
-        raise ValueError("La geometría compilada no es la de este documento.")
+        raise ValueError("The compiled geometry does not belong to this document.")
     el = placeable(geo, kb)
     notes = separate_surfaces(doc, geo, kb)
     set_transform(el, values)
@@ -485,9 +485,9 @@ def moved_values(geo: CompiledGeometry, kb: int, motion: Frame, parinp=None, sep
     shared = {} if separate else shared_surfaces(geo, kb)
     if shared:
         labels, names = _shared_text(geo, shared)
-        raise EditError(f"{body_title(geo, kb)} comparte superficies ({labels}) con {names}: al moverlo, PENGEOM las "
-                        "movería también para ellos. Arrastrándolo no se puede; «Girar» y «Pegar a…» le dan antes "
-                        "superficies propias.")
+        raise EditError(f"{body_title(geo, kb)} shares surfaces ({labels}) with {names}; when moving it, PENGEOM would "
+                        "move them for those as well. This cannot be done by dragging it; “Rotate” and “Attach to "
+                        "another…” first give it surfaces of its own.")
     return _transform_change(geo, kb, motion, parinp)
 
 
@@ -495,11 +495,11 @@ def _transform_change(geo: CompiledGeometry, kb: int, motion: Frame, parinp=None
     el = placeable(geo, kb)
     stars = starred_surfaces(geo, kb)
     if stars:
-        raise EditError(f"Usa superficies SURFACE* (n.º {', '.join(map(str, stars[:5]))}), que PENGEOM no mueve "
-                        "con los módulos: no se puede mover ni girar como un todo.")
+        raise EditError(f"It uses SURFACE* surfaces (no. {', '.join(map(str, stars[:5]))}), which PENGEOM does not "
+                        "move with the modules; it cannot be moved or rotated as a whole.")
     rot, shift = (np.asarray(v, dtype=float) for v in motion)
     if not (np.all(np.isfinite(rot)) and np.all(np.isfinite(shift))):
-        raise EditError("Movimiento no válido.")
+        raise EditError("Invalid motion.")
     f = mother_frame(geo, kb, parinp)
     t = element_transform(el, parinp)
     new = compose(inverse(f), compose((rot, shift), compose(f, t)))
@@ -516,7 +516,7 @@ def _transform_change(geo: CompiledGeometry, kb: int, motion: Frame, parinp=None
     bound = {p.name: p.ipar for p in el.transform if p.ipar > 0} if el.has_ones_line else {}
     for name in changed:
         if name in bound:
-            raise EditError(f"{name} lo fija el .in (PARINP {bound[name]}): cámbielo allí.")
+            raise EditError(f"{name} is set by the .in (PARINP {bound[name]}); change it there.")
     return changed
 
 
@@ -561,10 +561,10 @@ def check_motion(geo: CompiledGeometry, locator, kb: int, motion: Frame, extent,
 
     rot, shift = (np.asarray(v, dtype=float) for v in motion)
     if not (np.all(np.isfinite(rot)) and np.all(np.isfinite(shift))):
-        return PlacementCheck(False, "Movimiento no válido.", 1.0)
+        return PlacementCheck(False, "Invalid motion.", 1.0)
     lo, hi = (np.asarray(v, dtype=float) for v in extent)
     if not (np.all(np.isfinite(lo)) and np.all(np.isfinite(hi))) or np.any(hi < lo):
-        return PlacementCheck(False, "No se ha podido muestrear el volumen del elemento.", 1.0)
+        return PlacementCheck(False, "Could not sample the volume of the element.", 1.0)
     rng = np.random.default_rng(seed)
     groups = [(kb, (rot, shift), (lo, hi), None)]
     for top, h in moving_copies(geo, kb):
@@ -577,7 +577,7 @@ def check_motion(geo: CompiledGeometry, locator, kb: int, motion: Frame, extent,
         mine = np.isin(ib, list(solid))
         if not mine.any():
             if clone is None:
-                return PlacementCheck(False, "No se ha podido muestrear el volumen del elemento.", 1.0)
+                return PlacementCheck(False, "Could not sample the volume of the element.", 1.0)
             continue
         moved = pts[mine] @ r.T + d
         ib2, _ = locator.locate(moved)
@@ -591,11 +591,11 @@ def check_motion(geo: CompiledGeometry, locator, kb: int, motion: Frame, extent,
             for b in ib2[bad]:
                 offenders[int(b)] = offenders.get(int(b), 0.0) + 1.0 / len(moved)
             worst = sorted(offenders.items(), key=lambda kv: -kv[1])[:3]
-            names = ", ".join(f"{body_title(geo, b) if b <= geo.nbodys else 'fuera de la geometría'} "
-                              f"({100 * f:.1f} %)" for b, f in worst)
-            who = "Se solaparía" if clone is None else \
-                f"Su clon {body_title(geo, clone)} se movería con él y se solaparía"
-            return PlacementCheck(False, f"{who}: {100 * frac:.1f} % de su volumen caería en {names}.", frac,
+            names = ", ".join(f"{body_title(geo, b) if b <= geo.nbodys else 'the space outside the geometry'} "
+                              f"({100 * f:.1f}%)" for b, f in worst)
+            who = "It would overlap" if clone is None else \
+                f"Its clone {body_title(geo, clone)} would move with it and would overlap"
+            return PlacementCheck(False, f"{who}: {100 * frac:.1f}% of its volume would fall in {names}.", frac,
                                   offenders)
         passed.append((solid, allowed, r, d, box_image((r, d), glo, ghi)))
     # Lo que el muestreo no ve: láminas finas en el sitio nuevo (con rayos).
@@ -609,7 +609,7 @@ def check_motion(geo: CompiledGeometry, locator, kb: int, motion: Frame, extent,
         msg = thin_message(geo, found)
         if msg is not None:
             return msg
-    return PlacementCheck(True, "No se solapa con nada.")
+    return PlacementCheck(True, "It does not overlap anything.")
 
 
 # ---------------------------------------------------------------------------
@@ -675,9 +675,9 @@ def motion_problems(old: CompiledGeometry, new: CompiledGeometry, kb: int, bound
         if not same_shape(old, b.index, new, j):
             changed.append(b.index)
     if changed:
-        names = ", ".join(body_title(old, k) for k in changed[:3]) + (" y otros" if len(changed) > 3 else "")
-        return (f"Al moverlo cambiaría también la forma de {names} (comparten superficies con lo que se mueve): "
-                "PENGEOM las movería con él.")
+        names = ", ".join(body_title(old, k) for k in changed[:3]) + (" and others" if len(changed) > 3 else "")
+        return (f"Moving it would also change the shape of {names} (they share surfaces with what is moved); PENGEOM "
+                "would move them with it.")
     from .overlap import _closure
 
     closure = _closure(old)
@@ -724,8 +724,9 @@ def motion_problems(old: CompiledGeometry, new: CompiledGeometry, kb: int, bound
     if not bad:
         return None
     worst = sorted(bad.items(), key=lambda kv: -kv[1])[:3]
-    names = ", ".join(body_title(old, k) if k <= old.nbodys else "fuera de la geometría" for k, _c in worst)
-    return f"Al moverlo cambiarían también otros cuerpos: {names}."
+    names = ", ".join(body_title(old, k) if k <= old.nbodys else "the space outside the geometry"
+                      for k, _c in worst)
+    return f"Moving it would also change other bodies: {names}."
 
 
 def motion_guard(label: str, bounds=None):
@@ -766,16 +767,16 @@ def delete_clone(doc: GeoDocument, geo: CompiledGeometry, kb: int) -> list[str]:
     """Quita un clon: su volumen vuelve al cuerpo o módulo que lo contenía."""
     el = placeable(geo, kb)
     if not isinstance(el, CloneElement):
-        raise EditError("No es un clon.")
+        raise EditError("It is not a clone.")
     lab = _lab(el.label)
     if clone_users(doc, el.label):  # (las etiquetas, con sus cuatro columnas)
-        raise EditError(f"Otro clon copia a «{lab}»: quítelo antes.")
+        raise EditError(f"Another clone copies “{lab}”; delete it first.")
     notes = []
     key = label_key(el.label)
     for user in body_users(doc, el.label):
         user.items = [r for r in user.items if r.is_surface or label_key(r.label) != key]
         user.modified = True
-        what = "módulo" if isinstance(user, ModuleElement) else "cuerpo"
-        notes.append(f"El {what} «{_lab(user.label)}» ocupa ahora su volumen.")
+        what = "module" if isinstance(user, ModuleElement) else "body"
+        notes.append(f"The {what} “{_lab(user.label)}” now occupies its volume.")
     doc.elements.remove(el)
     return notes

@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..core.numfmt import fmt_count, fmt_int, fmt_num, plural
+from ..core.numfmt import fmt_count, fmt_int, fmt_num, plural, plural_word
 from ..penhan import sections as sc
 from ..penhan.batch import MAX_SEED_PAIR
 from ..penhan.dumpfile import read_dump, source_differences, tally_diffs
@@ -44,9 +44,9 @@ PARTICLES = [(1, "e−"), (2, "γ"), (3, "e+"), (4, "p"), (5, "α"), (6, "n")]
 # Semillas de RANECU (rita.f, FUNCTION RAND): de 1 a sus módulos menos 1. Pares precalculados de RAND0: 1001.
 SEED1_MAX = 2147483562
 SEED2_MAX = 2147483398
-PARTICLE_NAMES = {1: "electrones", 2: "fotones", 3: "positrones", 4: "protones", 5: "alfas", 6: "neutrones"}
-IDCUT_TEXT = {0: "se absorben al entrar (IDCUT 0)", 1: "siguen su camino (IDCUT 1)",
-              2: "siguen y se registra su fluencia (IDCUT 2)"}
+PARTICLE_NAMES = {1: "electrons", 2: "photons", 3: "positrons", 4: "protons", 5: "alphas", 6: "neutrons"}
+IDCUT_TEXT = {0: "absorbed (IDCUT 0)", 1: "continue unaffected (IDCUT 1)",
+              2: "continue; their fluence is scored (IDCUT 2)"}
 
 
 class Section(QWidget):
@@ -100,12 +100,12 @@ def _mark_window(el_edit, eu_edit, el: float, eu: float, lo_min: float, why: str
     Con EU < 50 eV (la energía máxima de la fuente) no se sabe aquí: lo dice la comprobación del .in."""
     lo = max(float(el), float(lo_min))
     bad = float(eu) >= 50.0 and float(eu) < lo + 1.0
-    text = f"La ventana de energía está vacía (EU tiene que pasar de EL): {why}" if bad else None
+    text = f"The energy window is empty (EU must be greater than EL): {why}" if bad else None
     el_edit.set_problem(text)
     eu_edit.set_problem(text)
 
 
-def _window_text(el: float, eu: float, auto_upper: str = "E máx. de la fuente") -> str:
+def _window_text(el: float, eu: float, auto_upper: str = "source E max") -> str:
     lo = format_energy(el) if el > 0 else "0"
     hi = format_energy(eu) if eu >= 50.0 else auto_upper
     return f"{lo} – {hi}"
@@ -118,7 +118,7 @@ def _window_text(el: float, eu: float, auto_upper: str = "E máx. de la fuente")
 class _DetectorSection(Section):
     """Base de las secciones de detectores: selector, añadir y quitar."""
 
-    kind_name = "detector"
+    kind_name = "a detector"
     blank_search = True  # una etiqueta en blanco es la del último cuerpo sin etiqueta (no en IDBODY)
 
     def __init__(self, parent=None):
@@ -131,9 +131,9 @@ class _DetectorSection(Section):
         self.selector = compact_combo(QComboBox(), 12)
         self.selector.currentIndexChanged.connect(self._on_select)
         top.addWidget(self.selector, 1)
-        self.btn_add = QPushButton("Añadir")
+        self.btn_add = QPushButton("Add")
         self.btn_add.clicked.connect(self._add)
-        self.btn_remove = QPushButton("Quitar")
+        self.btn_remove = QPushButton("Remove")
         self.btn_remove.clicked.connect(self._remove)
         top.addWidget(self.btn_add)
         top.addWidget(self.btn_remove)
@@ -182,13 +182,13 @@ class _DetectorSection(Section):
     def _add(self) -> None:
         self.dets.append(self.new_detector())
         self.current = len(self.dets) - 1
-        self._write(f"Añadir un {self.kind_name}")
+        self._write(f"Add {self.kind_name}")
 
     def _remove(self) -> None:
         if 0 <= self.current < len(self.dets):
             del self.dets[self.current]
             self.current = max(self.current - 1, 0)
-            self._write(f"Quitar un {self.kind_name}")
+            self._write(f"Remove {self.kind_name}")
 
     def _det(self):
         return self.dets[self.current] if 0 <= self.current < len(self.dets) else None
@@ -209,8 +209,8 @@ class _DetectorSection(Section):
 
 
 class ImpactSection(_DetectorSection):
-    title = "Detectores de impacto"
-    kind_name = "detector de impacto"
+    title = "Impact detectors"
+    kind_name = "an impact detector"
     keywords = set(sc.IMPACT_KEYWORDS)
     blank_search = False  # IDBODY con la etiqueta en blanco: IRETRN 3082
 
@@ -218,58 +218,58 @@ class ImpactSection(_DetectorSection):
         super().__init__(parent)
         f = QFormLayout(self.form_box)
         f.setContentsMargins(0, 0, 0, 0)
-        self.el = EnergyEdit(minimum=0.0, width=96, tooltip="EL: límite inferior de la ventana de energía")
-        self.eu = EnergyEdit(minimum=0.0, width=96, tooltip="EU: límite superior (0 = la energía máxima de la "
-                                                             "fuente)")
-        self.el.valueEdited.connect(lambda v: self.change("Ventana del detector", el=v))
-        self.eu.valueEdited.connect(lambda v: self.change("Ventana del detector", eu=v))
-        f.addRow("Energía:", row(self.el, "a", self.eu))
+        self.el = EnergyEdit(minimum=0.0, width=96, tooltip="EL: lower limit of the energy window")
+        self.eu = EnergyEdit(minimum=0.0, width=96, tooltip="EU: upper limit of the energy window "
+                                                             "(0 = the maximum energy of the source)")
+        self.el.valueEdited.connect(lambda v: self.change("Detector energy window", el=v))
+        self.eu.valueEdited.connect(lambda v: self.change("Detector energy window", eu=v))
+        f.addRow("Energy:", row(self.el, "to", self.eu))
         self.bins = BinsEdit()
-        self.bins.valueEdited.connect(lambda n: self.change("Intervalos del detector", nbe=n))
-        f.addRow("Intervalos:", self.bins)
+        self.bins.valueEdited.connect(lambda n: self.change("Detector bins", nbe=n))
+        f.addRow("Bins:", self.bins)
         pw = QWidget()
         pl = QHBoxLayout(pw)
         pl.setContentsMargins(0, 0, 0, 0)
         self.kpar = {}
         for k, name in PARTICLES:
             cb = QCheckBox(name)
-            cb.setToolTip(f"IDKPAR {k}: detectar {PARTICLE_NAMES[k]}")
+            cb.setToolTip(f"IDKPAR {k}: detect {PARTICLE_NAMES[k]}")
             cb.toggled.connect(self._on_kpar)
             pl.addWidget(cb)
             self.kpar[k] = cb
         pl.addStretch(1)
-        f.addRow("Partículas:", pw)
-        self.kpar_hint = hint("Sin marcar ninguna, se detectan todas.")
+        f.addRow("Particles:", pw)
+        self.kpar_hint = hint("With none checked, all particles are detected.")
         f.addRow(self.kpar_hint)
         self.idcut = compact_combo(QComboBox(), 12)
         for k, t in IDCUT_TEXT.items():
             self.idcut.addItem(t, k)
-        self.idcut.activated.connect(lambda _i: self.change("Qué pasa al entrar en el detector",
+        self.idcut.activated.connect(lambda _i: self.change("What happens on entering the detector",
                                                             idcut=int(self.idcut.currentData())))
-        f.addRow("Al entrar:", self.idcut)
-        self.ipsf = QCheckBox("Guardar las partículas que entran en un espacio de fases (IPSF 1)")
-        self.ipsf.toggled.connect(lambda on: self.change("Espacio de fases del detector", ipsf=1 if on else 0))
+        f.addRow("On entering:", self.idcut)
+        self.ipsf = QCheckBox("Write the entering particles to a phase-space file (IPSF 1)")
+        self.ipsf.toggled.connect(lambda on: self.change("Detector phase-space file", ipsf=1 if on else 0))
         f.addRow(self.ipsf)
         self.psf = NameEdit("psf-impdet.dat")
-        self.psf.nameEdited.connect(lambda t: self.change("Fichero de espacio de fases", psf=t))
-        f.addRow("Fichero PSF:", self.psf)
+        self.psf.nameEdited.connect(lambda t: self.change("Phase-space file name", psf=t))
+        f.addRow("PSF file:", self.psf)
         self.spc = NameEdit()
-        self.spc.nameEdited.connect(lambda t: self.change("Fichero del espectro", spc=t))
-        f.addRow("Espectro:", self.spc)
-        self.age_on = QCheckBox("Distribución de edades (IDAGEL)")
+        self.spc.nameEdited.connect(lambda t: self.change("Spectrum file name", spc=t))
+        f.addRow("Spectrum:", self.spc)
+        self.age_on = QCheckBox("Age distribution (IDAGEL)")
         self.age_on.toggled.connect(self._on_age_toggle)
         f.addRow(self.age_on)
-        self.agel = NumberEdit(minimum=0.0, width=80, tooltip="AGEL: edad mínima (s)")
-        self.ageu = NumberEdit(minimum=0.0, width=80, tooltip="AGEU: edad máxima (s)")
+        self.agel = NumberEdit(minimum=0.0, width=80, tooltip="AGEL: lower limit of the age interval (s)")
+        self.ageu = NumberEdit(minimum=0.0, width=80, tooltip="AGEU: upper limit of the age interval (s)")
         self.age_bins = BinsEdit()
         self.agel.valueEdited.connect(lambda v: self._on_age())
         self.ageu.valueEdited.connect(lambda v: self._on_age())
         self.age_bins.valueEdited.connect(lambda n: self._on_age())
-        self.age_row = row(self.agel, "a", self.ageu, "s en", self.age_bins)
-        f.addRow("Edades:", self.age_row)
+        self.age_row = row(self.agel, "to", self.ageu, "s in", self.age_bins)
+        f.addRow("Ages:", self.age_row)
         self.bodies = BodyChecklist(blank_search=False)
-        self.bodies.changed.connect(lambda refs: self.change("Cuerpos del detector", bodies=refs))
-        f.addRow("Cuerpos:", self.bodies)
+        self.bodies.changed.connect(lambda refs: self.change("Detector bodies", bodies=refs))
+        f.addRow("Bodies:", self.bodies)
         self.note = hint("")
         f.addRow(self.note)
         self.form = f
@@ -284,19 +284,19 @@ class ImpactSection(_DetectorSection):
         return sc.ImpactDetector(0.0, 0.0, 100, 0, 1)
 
     def label(self, i, d) -> str:
-        return f"Detector {i}: {plural(len(d.bodies), 'cuerpo')} · {_window_text(d.el, d.eu)}"
+        return f"Detector {i}: {plural(len(d.bodies), 'body')} · {_window_text(d.el, d.eu)}"
 
     def intro(self) -> str:
         if self.dets:
             return ""
-        return ("Un detector de impacto registra el espectro de las partículas que entran en sus cuerpos desde "
-                "fuera de ellos (hasta 5 detectores). Los cuerpos no pueden ser vacíos.")
+        return ("An impact detector scores the energy spectrum of the particles that enter its bodies from "
+                "outside (up to 5 detectors). The bodies cannot be void.")
 
     def fill(self, d) -> None:
         self.el.set_value(d.el)
         self.eu.set_value(d.eu if d.eu >= 50.0 else None)
-        self.eu.setPlaceholderText("E máx.")
-        _mark_window(self.el, self.eu, d.el, d.eu, 1.0 if d.nbe < 0 else 0.0, "penhmain se detendría (error 3077).")
+        self.eu.setPlaceholderText("E max")
+        _mark_window(self.el, self.eu, d.el, d.eu, 1.0 if d.nbe < 0 else 0.0, "penhmain would stop (error 3077).")
         self.bins.set_value(d.nbe)
         for k, cb in self.kpar.items():
             cb.blockSignals(True)
@@ -325,32 +325,32 @@ class ImpactSection(_DetectorSection):
         self.bodies.set_refs(d.bodies)
         notes = []
         if d.flnc:
-            notes.append(f"IDFLNC {html.escape(d.flnc)}: penhmain 2025 no usa este nombre.")
+            notes.append(f"IDFLNC {html.escape(d.flnc)}: penhmain 2025 does not use this name.")
         if d.idcut == 2:
-            notes.append("La fluencia se escribe en " + (html.escape(d.psf) if d.psf else f"fln-impdet-{n:02d}.dat")
-                         + " (penhmain toma el nombre de IDPSF).")
+            notes.append("The fluence is written to " + (html.escape(d.psf) if d.psf else f"fln-impdet-{n:02d}.dat")
+                         + " (penhmain takes the name from IDPSF).")
         self.note.setText(" ".join(notes))
         self.note.setVisible(bool(notes))
 
     def _on_kpar(self) -> None:
         kp = [k for k, cb in self.kpar.items() if cb.isChecked()]
-        self.change("Partículas del detector", kpar=kp)
+        self.change("Detected particles", kpar=kp)
 
     def _on_age_toggle(self, on: bool) -> None:
-        self.change("Distribución de edades", age=(0.0, 1.0e-6, 100) if on else None,
+        self.change("Age distribution", age=(0.0, 1.0e-6, 100) if on else None,
                     agef="" if not on else (self._det().agef if self._det() else ""))
 
     def _on_age(self) -> None:
         a, b, n = self.agel.value(), self.ageu.value(), self.age_bins.value()
         if a is None or b is None:
             return
-        self.change("Distribución de edades", age=(a, b, n))
+        self.change("Age distribution", age=(a, b, n))
 
     def summary(self) -> str:
         dets = self.read(self.doc) if self.doc is not None else []
         if not dets:
-            return "ninguno"
-        return "; ".join(f"{i}: {plural(len(d.bodies), 'cuerpo')}" + (" + PSF" if d.ipsf == 1 else "")
+            return "none"
+        return "; ".join(f"{i}: {plural(len(d.bodies), 'body')}" + (" + PSF" if d.ipsf == 1 else "")
                          for i, d in enumerate(dets, start=1))
 
 
@@ -359,8 +359,8 @@ class ImpactSection(_DetectorSection):
 # ---------------------------------------------------------------------------
 
 class AngularSection(_DetectorSection):
-    title = "Detectores angulares"
-    kind_name = "detector angular"
+    title = "Angular detectors"
+    kind_name = "an angular detector"
     keywords = set(sc.ANGULAR_KEYWORDS)
 
     def __init__(self, parent=None):
@@ -370,13 +370,13 @@ class AngularSection(_DetectorSection):
         self.th = [NumberEdit(minimum=0.0, maximum=180.0, width=60) for _ in range(2)]
         self.ph = [NumberEdit(minimum=-180.0, maximum=360.0, width=60) for _ in range(2)]
         for i, e in enumerate(self.th):
-            e.valueEdited.connect(lambda v, i=i: self.change("Ángulos del detector", **{f"theta{i + 1}": v}))
+            e.valueEdited.connect(lambda v, i=i: self.change("Detector angles", **{f"theta{i + 1}": v}))
         for i, e in enumerate(self.ph):
-            e.valueEdited.connect(lambda v, i=i: self.change("Ángulos del detector", **{f"phi{i + 1}": v}))
-        f.addRow("θ entre:", row(self.th[0], "y", self.th[1], "°"))
-        f.addRow("φ entre:", row(self.ph[0], "y", self.ph[1], "° (los dos en [0, 360] o en [−180, 180])"))
-        self.en_on = QCheckBox("Ventana de energía propia (ADENER)")
-        self.en_on.toggled.connect(lambda on: self.change("Energía del detector angular",
+            e.valueEdited.connect(lambda v, i=i: self.change("Detector angles", **{f"phi{i + 1}": v}))
+        f.addRow("θ between:", row(self.th[0], "and", self.th[1], "°"))
+        f.addRow("φ between:", row(self.ph[0], "and", self.ph[1], "° (both in [0, 360] or in [−180, 180])"))
+        self.en_on = QCheckBox("Own energy window (ADENER)")
+        self.en_on.toggled.connect(lambda on: self.change("Angular detector energy window",
                                                           energy=(0.0, 0.0, 100) if on else None))
         f.addRow(self.en_on)
         self.el = EnergyEdit(minimum=0.0, width=96)
@@ -385,18 +385,18 @@ class AngularSection(_DetectorSection):
         self.el.valueEdited.connect(lambda v: self._on_energy())
         self.eu.valueEdited.connect(lambda v: self._on_energy())
         self.bins.valueEdited.connect(lambda n: self._on_energy())
-        self.en_row = row(self.el, "a", self.eu, "en", self.bins)
-        f.addRow("Energía:", self.en_row)
+        self.en_row = row(self.el, "to", self.eu, "in", self.bins)
+        f.addRow("Energy:", self.en_row)
         self.kpar = compact_combo(QComboBox(), 8)
-        self.kpar.addItem("todas", None)
+        self.kpar.addItem("all", None)
         for k, _ in PARTICLES:
             self.kpar.addItem(PARTICLE_NAMES[k], k)
-        self.kpar.activated.connect(lambda _i: self.change("Partícula del detector angular",
+        self.kpar.activated.connect(lambda _i: self.change("Angular detector particle",
                                                            kpar=self.kpar.currentData()))
-        f.addRow("Partícula:", self.kpar)
+        f.addRow("Particle:", self.kpar)
         self.spc = NameEdit()
-        self.spc.nameEdited.connect(lambda t: self.change("Fichero del espectro angular", spc=t))
-        f.addRow("Espectro:", self.spc)
+        self.spc.nameEdited.connect(lambda t: self.change("Angular spectrum file name", spc=t))
+        f.addRow("Spectrum:", self.spc)
         self.solid = hint("")
         f.addRow(self.solid)
         self.form = f
@@ -417,8 +417,8 @@ class AngularSection(_DetectorSection):
     def intro(self) -> str:
         if self.dets:
             return ""
-        return ("Un detector angular registra el espectro de las partículas que salen de la geometría con "
-                "direcciones dentro de una ventana (θ, φ) (hasta 5).")
+        return ("An angular detector scores the energy spectrum of the particles that leave the geometry with "
+                "directions within a (θ, φ) window (up to 5).")
 
     def fill(self, d) -> None:
         for e, v in zip(self.th, (d.theta1, d.theta2)):
@@ -434,10 +434,10 @@ class AngularSection(_DetectorSection):
             el, eu, nbe = d.energy
             self.el.set_value(el)
             self.eu.set_value(eu if eu >= 50.0 else None)  # EU < 50 eV: la energía máxima de la fuente
-            self.eu.setPlaceholderText("E máx.")
+            self.eu.setPlaceholderText("E max")
             self.bins.set_value(nbe)
             _mark_window(self.el, self.eu, el, eu, 50.0 if nbe < 0 else 0.0,
-                         "penhmain no lo comprueba y el espectro saldría vacío.")
+                         "penhmain does not check it and the spectrum would be empty.")
         i = self.kpar.findData(d.kpar)
         self.kpar.setCurrentIndex(max(i, 0))
         self.spc.setPlaceholderText(f"spc-angdet-{self.current + 1:02d}.dat")
@@ -445,8 +445,8 @@ class AngularSection(_DetectorSection):
         try:
             omega = abs(math.cos(math.radians(d.theta1)) - math.cos(math.radians(d.theta2))) * \
                 abs(math.radians(d.phi2 - d.phi1))
-            self.solid.setText(f"Ángulo sólido: {fmt_num(omega)} sr ({fmt_num(100 * omega / (4 * math.pi), 3)} % "
-                               "de 4π). El espectro sale por unidad de ángulo sólido.")
+            self.solid.setText(f"Solid angle: {fmt_num(omega)} sr ({fmt_num(100 * omega / (4 * math.pi), 3)}% "
+                               "of 4π). The spectrum is given per unit solid angle.")
         except ValueError:
             self.solid.setText("")
 
@@ -454,11 +454,11 @@ class AngularSection(_DetectorSection):
         a, b = self.el.value(), self.eu.value()
         a = 0.0 if a is None else a
         b = 0.0 if b is None else b  # vacío: la energía máxima de la fuente (EU = 0)
-        self.change("Energía del detector angular", energy=(a, b, self.bins.value()))
+        self.change("Angular detector energy window", energy=(a, b, self.bins.value()))
 
     def summary(self) -> str:
         dets = self.read(self.doc) if self.doc is not None else []
-        return "ninguno" if not dets else f"{len(dets)}"
+        return "none" if not dets else f"{len(dets)}"
 
 
 # ---------------------------------------------------------------------------
@@ -466,8 +466,8 @@ class AngularSection(_DetectorSection):
 # ---------------------------------------------------------------------------
 
 class EnergySection(_DetectorSection):
-    title = "Detectores de energía depositada"
-    kind_name = "detector de energía"
+    title = "Energy-deposition detectors"
+    kind_name = "an energy-deposition detector"
     keywords = set(sc.ENERGY_KEYWORDS)
 
     def __init__(self, parent=None):
@@ -476,19 +476,19 @@ class EnergySection(_DetectorSection):
         f.setContentsMargins(0, 0, 0, 0)
         self.el = EnergyEdit(minimum=0.0, width=96)
         self.eu = EnergyEdit(minimum=0.0, width=96)
-        self.el.valueEdited.connect(lambda v: self.change("Ventana del detector", el=v))
-        self.eu.valueEdited.connect(lambda v: self.change("Ventana del detector", eu=v))
-        f.addRow("Energía:", row(self.el, "a", self.eu))
+        self.el.valueEdited.connect(lambda v: self.change("Detector energy window", el=v))
+        self.eu.valueEdited.connect(lambda v: self.change("Detector energy window", eu=v))
+        f.addRow("Energy:", row(self.el, "to", self.eu))
         self.bins = BinsEdit()
-        self.bins.valueEdited.connect(lambda n: self.change("Intervalos del detector", nbe=n))
-        f.addRow("Intervalos:", self.bins)
+        self.bins.valueEdited.connect(lambda n: self.change("Detector bins", nbe=n))
+        f.addRow("Bins:", self.bins)
         self.spc = NameEdit()
-        self.spc.nameEdited.connect(lambda t: self.change("Fichero del espectro", spc=t))
-        f.addRow("Espectro:", self.spc)
+        self.spc.nameEdited.connect(lambda t: self.change("Spectrum file name", spc=t))
+        f.addRow("Spectrum:", self.spc)
         self.bodies = BodyChecklist()
-        self.bodies.changed.connect(lambda refs: self.change("Cuerpos del detector", bodies=refs))
-        f.addRow("Cuerpos:", self.bodies)
-        f.addRow(hint("No se puede usar con forzado de interacciones ni splitting (el espectro saldría sesgado)."))
+        self.bodies.changed.connect(lambda refs: self.change("Detector bodies", bodies=refs))
+        f.addRow("Bodies:", self.bodies)
+        f.addRow(hint("Cannot be used with interaction forcing or splitting (the spectrum would be biased)."))
 
     def read(self, doc):
         return sc.energy_detectors(doc)
@@ -500,19 +500,19 @@ class EnergySection(_DetectorSection):
         return sc.EnergyDetector(0.0, 0.0, 100)
 
     def label(self, i, d) -> str:
-        return f"Detector {i}: {plural(len(d.bodies), 'cuerpo')} · {_window_text(d.el, d.eu)}"
+        return f"Detector {i}: {plural(len(d.bodies), 'body')} · {_window_text(d.el, d.eu)}"
 
     def intro(self) -> str:
         if self.dets:
             return ""
-        return ("Un detector de energía depositada registra la distribución de la energía que cada lluvia deja "
-                "en sus cuerpos (hasta 5).")
+        return ("An energy-deposition detector scores the distribution of the energy deposited by each shower "
+                "in its bodies (up to 5).")
 
     def fill(self, d) -> None:
         self.el.set_value(d.el)
         self.eu.set_value(d.eu if d.eu >= 50.0 else None)
-        self.eu.setPlaceholderText("E máx.")
-        _mark_window(self.el, self.eu, d.el, d.eu, 50.0 if d.nbe < 0 else 0.0, "penhmain se detendría (error 3097).")
+        self.eu.setPlaceholderText("E max")
+        _mark_window(self.el, self.eu, d.el, d.eu, 50.0 if d.nbe < 0 else 0.0, "penhmain would stop (error 3097).")
         self.bins.set_value(d.nbe)
         self.spc.setPlaceholderText(f"spc-enddet-{self.current + 1:02d}.dat")
         self.spc.set_name(d.spc)
@@ -521,7 +521,7 @@ class EnergySection(_DetectorSection):
 
     def summary(self) -> str:
         dets = self.read(self.doc) if self.doc is not None else []
-        return "ninguno" if not dets else "; ".join(f"{i}: {plural(len(d.bodies), 'cuerpo')}"
+        return "none" if not dets else "; ".join(f"{i}: {plural(len(d.bodies), 'body')}"
                                                     for i, d in enumerate(dets, start=1))
 
 
@@ -530,7 +530,7 @@ class EnergySection(_DetectorSection):
 # ---------------------------------------------------------------------------
 
 class DoseSection(Section):
-    title = "Distribución de dosis"
+    title = "Absorbed dose distribution"
     keywords = {"GRIDX ", "GRIDY ", "GRIDZ ", "GRIDR "}
     showGridRequested = Signal()
     fitRequested = Signal()
@@ -543,7 +543,7 @@ class DoseSection(Section):
         for k, t in sc.GRID_KINDS.items():
             self.kind.addItem(t, k)
         self.kind.activated.connect(self._on_kind)
-        f.addRow("Rejilla:", self.kind)
+        f.addRow("Grid:", self.kind)
         self.lo = {k: NumberEdit(width=70) for k in "xyz"}
         self.hi = {k: NumberEdit(width=70) for k in "xyz"}
         self.n = {k: BinsEdit(maximum=401 if k == "z" else 101, allow_log=False) for k in "xyz"}
@@ -552,30 +552,30 @@ class DoseSection(Section):
             self.lo[k].valueEdited.connect(lambda v: self._on_values())
             self.hi[k].valueEdited.connect(lambda v: self._on_values())
             self.n[k].valueEdited.connect(lambda v: self._on_values())
-            self.rows[k] = row(self.lo[k], "a", self.hi[k], "cm en", self.n[k])
+            self.rows[k] = row(self.lo[k], "to", self.hi[k], "cm in", self.n[k])
             f.addRow(f"{k.upper()}:", self.rows[k])
-        self.r = NumberEdit(minimum=0.0, width=70, tooltip="RU: radio (cm)")
+        self.r = NumberEdit(minimum=0.0, width=70, tooltip="RU: radius (cm)")
         self.nr = BinsEdit(maximum=101, allow_log=False)
         self.r.valueEdited.connect(lambda v: self._on_values())
         self.nr.valueEdited.connect(lambda v: self._on_values())
-        self.row_r = row(self.r, "cm en", self.nr)
-        f.addRow("Radio:", self.row_r)
+        self.row_r = row(self.r, "cm in", self.nr)
+        f.addRow("Radius:", self.row_r)
         # El tamaño del vóxel: se escribe y se calcula el número de intervalos (y el eje se ajusta para que el vóxel
         # mida eso justo: los laterales, con el mismo centro; la profundidad z, desde el mismo principio).
-        self.voxel_size = {k: NumberEdit(minimum=0.0, width=64, tooltip=f"Tamaño del vóxel en {k.upper()} (cm): se "
-                                   "calcula el número de intervalos") for k in "xyzr"}
+        self.voxel_size = {k: NumberEdit(minimum=0.0, width=64, tooltip=f"Voxel size in {k.upper()} (cm): the number "
+                                   "of bins is calculated from it") for k in "xyzr"}
         for k, w in self.voxel_size.items():
             w.valueEdited.connect(lambda v, k=k: self._on_size(k, v))
         self.size_labels = {k: QLabel(t) for k, t in (("x", "Δx"), ("y", "Δy"), ("z", "Δz"), ("r", "Δr"))}
-        self.odd = QCheckBox("impar")
+        self.odd = QCheckBox("odd")
         self.odd.setChecked(True)
-        self.odd.setToolTip("Número impar de intervalos en X e Y: el eje central pasa por el centro de un vóxel (lo "
-                            "que recomienda penhmain)")
+        self.odd.setToolTip("Odd number of bins in X and Y: the central axis passes through the center of a voxel "
+                            "(as penhmain recommends)")
         parts = []
         for k in "xyzr":
             parts += [self.size_labels[k], self.voxel_size[k]]
         self.row_size = row(*parts, "cm", self.odd)
-        f.addRow("Vóxel:", self.row_size)
+        f.addRow("Voxel:", self.row_size)
         self.size_note = hint("")
         self._note_grid: sc.DoseGrid | None = None
         f.addRow(self.size_note)
@@ -587,19 +587,19 @@ class DoseSection(Section):
         btns = QWidget()
         bl = QHBoxLayout(btns)
         bl.setContentsMargins(0, 0, 0, 0)
-        self.btn_fit = QPushButton("Ajustar a la geometría")
-        self.btn_fit.setToolTip("Caja: la de los cuerpos con material; cilindro (eje en x = y = 0) y esfera (centro "
-                                "en el origen): el mayor que cabe en ella")
+        self.btn_fit = QPushButton("Fit to the geometry")
+        self.btn_fit.setToolTip("Box: the box of the bodies with material; cylinder (axis at x = y = 0) and sphere "
+                                "(center at the origin): the largest one that fits in that box")
         self.btn_fit.clicked.connect(self.fitRequested)
-        self.btn_show = QPushButton("Ver en el corte")
+        self.btn_show = QPushButton("Show in the slice")
         self.btn_show.clicked.connect(self.showGridRequested)
         bl.addWidget(self.btn_fit)
         bl.addWidget(self.btn_show)
         bl.addStretch(1)
         f.addRow(btns)
-        f.addRow(hint("penhmain recomienda un número impar de intervalos en la caja, para que los ejes centrales "
-                      "pasen por el centro de una fila de vóxeles. El cilindro tiene el eje en Z y la esfera, el "
-                      "centro en el origen."))
+        f.addRow(hint("penhmain recommends an odd number of bins in the box, so that the central axes pass through "
+                      "the center of a row of voxels. The cylinder has its axis along Z and the sphere its center "
+                      "at the origin."))
         self.form = f
         f.setRowVisible(self.size_note, False)
         f.setRowVisible(self.resume_note, False)
@@ -615,7 +615,7 @@ class DoseSection(Section):
         i = self.kind.findData(kind)
         if i < 0:
             if self.kind.findData("invalid") < 0:
-                self.kind.addItem("combinación no válida", "invalid")
+                self.kind.addItem("invalid combination", "invalid")
             i = self.kind.findData("invalid")
         self.kind.setCurrentIndex(i)
         show_xyz = {"box": "xyz", "cylinder": "z", "sphere": "", "none": "", "invalid": "xyz"}[kind]
@@ -665,15 +665,15 @@ class DoseSection(Section):
         name = html.escape(out.shown)
         saved = out.info.tallies.grid
         if saved is None:
-            text = (f"Se reanuda de {name} (RESUME): el volcado no tiene rejilla de dosis y penhmain no la calculará. "
-                    "Para usar esta, empiece sin RESUME.")
+            text = (f"Resuming from {name} (RESUME): the dump file has no dose grid and penhmain will not "
+                    "calculate the dose. To use this grid, start without RESUME.")
         elif sc.dose_grid(doc).kind == "none":
-            text = (f"Se reanuda de {name} (RESUME): penhmain seguirá calculando la dosis en la rejilla del volcado "
-                    f"({html.escape(sc.grid_text(saved))}), aunque el .in no tenga ninguna. Para no calcularla, "
-                    "empiece sin RESUME.")
+            text = (f"Resuming from {name} (RESUME): penhmain will go on calculating the dose in the grid of the "
+                    f"dump file ({html.escape(sc.grid_text(saved))}), although the .in has none. To avoid it, "
+                    "start without RESUME.")
         else:
-            text = (f"Se reanuda de {name} (RESUME): penhmain sigue con la rejilla del volcado, no con esta "
-                    f"({html.escape(diffs[0][2])}). Para usar esta, empiece sin RESUME.")
+            text = (f"Resuming from {name} (RESUME): penhmain continues with the grid of the dump file, not "
+                    f"with this one ({html.escape(diffs[0][2])}). To use this one, start without RESUME.")
         return f"<span style='color:#9a6700'>{text}</span>"
 
     @staticmethod
@@ -713,7 +713,7 @@ class DoseSection(Section):
             # La rejilla no cambia (p. ej. ya tenía los intervalos de más que caben): no hay paso de deshacer ni se
             # relee el .in, así que el campo se pone aquí con el vóxel que hay.
             self.voxel_size[k].set_value(self._size_of(g, k))
-        self.edit("Tamaño del vóxel", lambda doc: sc.set_dose_grid(doc, new))
+        self.edit("Voxel size", lambda doc: sc.set_dose_grid(doc, new))
         self._set_size_note(note or "")
         self._note_grid = new  # la nota es de esta rejilla: con otra (deshacer, otro .in…) se quita
 
@@ -727,17 +727,17 @@ class DoseSection(Section):
             even = [k.upper() for k in "xy" if getattr(g, k)[2] % 2 == 0]
             n = g.x[2] * g.y[2] * g.z[2]
             size = n * sc.DOSE_MAP_BYTES_PER_VOXEL
-            text = (f"Vóxel de {fmt_num(dx)} × {fmt_num(dy)} × {fmt_num(dz)} cm: {fmt_int(g.x[2])} × "
-                    f"{fmt_int(g.y[2])} × {fmt_int(g.z[2])} = {fmt_int(n)} {'vóxel' if n == 1 else 'vóxeles'} "
-                    f"(3d-dose-map.dat de unos {_bytes(size)}).")
+            text = (f"Voxel of {fmt_num(dx)} × {fmt_num(dy)} × {fmt_num(dz)} cm: {fmt_int(g.x[2])} × "
+                    f"{fmt_int(g.y[2])} × {fmt_int(g.z[2])} = {fmt_int(n)} {'voxel' if n == 1 else 'voxels'} "
+                    f"(3d-dose-map.dat of about {_bytes(size)}).")
             if even:
-                text += f" Número par de intervalos en {' y en '.join(even)}."
+                text += f" Even number of bins in {' and in '.join(even)}."
             return text
         if g.kind == "cylinder":
-            return (f"Anillos de {fmt_num(g.r[0] / g.r[1])} cm y capas de {fmt_num(d(g.z))} cm "
-                    f"({plural(g.r[1] * g.z[2], 'celda')}).")
+            return (f"Rings of {fmt_num(g.r[0] / g.r[1])} cm and layers of {fmt_num(d(g.z))} cm "
+                    f"({plural(g.r[1] * g.z[2], 'cell')}).")
         if g.kind == "sphere":
-            return f"Capas esféricas de {fmt_num(g.r[0] / g.r[1])} cm ({plural(g.r[1], 'capa')})."
+            return f"Spherical shells of {fmt_num(g.r[0] / g.r[1])} cm ({plural(g.r[1], 'shell')})."
         return ""
 
     def _on_kind(self, _i: int) -> None:
@@ -750,7 +750,7 @@ class DoseSection(Section):
                "cylinder": sc.DoseGrid(z=z, r=r),
                "sphere": sc.DoseGrid(r=r)}.get(kind)
         if new is not None:
-            self.edit("Tipo de rejilla de dosis", lambda doc: sc.set_dose_grid(doc, new))
+            self.edit("Dose grid type", lambda doc: sc.set_dose_grid(doc, new))
 
     def _on_values(self) -> None:
         kind = self.kind.currentData()
@@ -771,7 +771,7 @@ class DoseSection(Section):
         if g.kind != kind:
             return
         try:
-            self.edit("Rejilla de dosis", lambda doc: sc.set_dose_grid(doc, g))
+            self.edit("Dose grid", lambda doc: sc.set_dose_grid(doc, g))
         except ValueError:
             pass
 
@@ -782,15 +782,15 @@ class DoseSection(Section):
             return fmt_num(v, 6)
 
         if g.kind == "box":
-            return (f"caja {n(g.x[0])}…{n(g.x[1])} × {n(g.y[0])}…{n(g.y[1])} × {n(g.z[0])}…{n(g.z[1])} cm "
+            return (f"box {n(g.x[0])}…{n(g.x[1])} × {n(g.y[0])}…{n(g.y[1])} × {n(g.z[0])}…{n(g.z[1])} cm "
                     f"({fmt_int(g.x[2])} × {fmt_int(g.y[2])} × {fmt_int(g.z[2])})")
         if g.kind == "cylinder":
-            return f"cilindro r {n(g.r[0])} cm, z {n(g.z[0])}…{n(g.z[1])} cm ({fmt_int(g.r[1])} × {fmt_int(g.z[2])})"
+            return f"cylinder r {n(g.r[0])} cm, z {n(g.z[0])}…{n(g.z[1])} cm ({fmt_int(g.r[1])} × {fmt_int(g.z[2])})"
         if g.kind == "sphere":
-            return f"esfera r {n(g.r[0])} cm ({fmt_int(g.r[1])})"
+            return f"sphere r {n(g.r[0])} cm ({fmt_int(g.r[1])})"
         if g.kind == "invalid":
-            return "combinación de líneas GRID no válida"
-        return "sin rejilla"
+            return "invalid combination of GRID lines"
+        return "no grid"
 
 
 # ---------------------------------------------------------------------------
@@ -798,29 +798,29 @@ class DoseSection(Section):
 # ---------------------------------------------------------------------------
 
 class ExternalSection(Section):
-    title = "Proceso externo"
+    title = "External process"
     keywords = {"EPROF ", "EPROPM"}
 
     def __init__(self, parent=None):
         super().__init__(parent)
         f = QFormLayout(self)
         f.setContentsMargins(4, 2, 4, 4)
-        self.on = QCheckBox("Registrar un proceso externo en la rejilla de dosis (EPROF)")
+        self.on = QCheckBox("Map an external process on the dose grid (EPROF)")
         self.on.toggled.connect(self._on_toggle)
         f.addRow(self.on)
-        self.fname = NameEdit("sección eficaz (E, σ)")
+        self.fname = NameEdit("cross section (E, σ)")
         self.fname.nameEdited.connect(lambda t: self._set(fname=t))
-        f.addRow("Fichero:", self.fname)
+        f.addRow("File:", self.fname)
         self.kp = QComboBox()
         for k, _ in PARTICLES:
             self.kp.addItem(PARTICLE_NAMES[k], k)
         self.kp.activated.connect(lambda _i: self._set(kp=int(self.kp.currentData())))
-        f.addRow("Partícula:", self.kp)
+        f.addRow("Particle:", self.kp)
         self.mat = QComboBox()
         self.mat.activated.connect(lambda _i: self._set(mat=int(self.mat.currentData())))
         f.addRow("Material:", self.mat)
-        f.addRow(hint("Tabla de dos columnas: energía (eV) y sección eficaz por molécula (cm²), en orden creciente "
-                      "de energía. Con sección eficaz nula, se registra la fluencia de la partícula."))
+        f.addRow(hint("Two-column table: energy (eV) and cross section per molecule (cm²), in increasing order of "
+                      "energy. With a null cross section, the fluence of the particle is scored."))
         self.form = f
 
     def refresh(self) -> None:
@@ -839,12 +839,12 @@ class ExternalSection(Section):
             self.kp.setCurrentIndex(max(self.kp.findData(ep[1]), 0))
             i = self.mat.findData(ep[2])
             if i < 0:
-                self.mat.addItem(f"material {ep[2]} (no existe)", ep[2])
+                self.mat.addItem(f"material {ep[2]} (does not exist)", ep[2])
                 i = self.mat.count() - 1
             self.mat.setCurrentIndex(i)
 
     def _on_toggle(self, on: bool) -> None:
-        self.edit("Proceso externo", lambda doc: sc.set_external_process(doc, ("xs.dat", 4, 1) if on else None))
+        self.edit("External process", lambda doc: sc.set_external_process(doc, ("xs.dat", 4, 1) if on else None))
 
     def _set(self, **kw) -> None:
         ep = sc.external_process(self.doc)
@@ -852,11 +852,11 @@ class ExternalSection(Section):
             return
         fname, kp, mat = ep
         fname, kp, mat = kw.get("fname", fname) or fname, kw.get("kp", kp), kw.get("mat", mat)
-        self.edit("Proceso externo", lambda doc: sc.set_external_process(doc, (fname, kp, mat)))
+        self.edit("External process", lambda doc: sc.set_external_process(doc, (fname, kp, mat)))
 
     def summary(self) -> str:
         ep = sc.external_process(self.doc) if self.doc is not None else None
-        return "no" if ep is None else f"{ep[0]} ({PARTICLE_NAMES.get(ep[1], ep[1])}, material {ep[2]})"
+        return "none" if ep is None else f"{ep[0]} ({PARTICLE_NAMES.get(ep[1], ep[1])}, material {ep[2]})"
 
 
 # ---------------------------------------------------------------------------
@@ -864,7 +864,7 @@ class ExternalSection(Section):
 # ---------------------------------------------------------------------------
 
 class JobSection(Section):
-    title = "Trabajo"
+    title = "Job properties"
     keywords = {"RESUME", "DUMPTO", "DUMPP ", "LTRACK", "NSIMSH", "TIME  ", "RSEED "}
 
     def __init__(self, parent=None):
@@ -872,65 +872,64 @@ class JobSection(Section):
         f = QFormLayout(self)
         f.setContentsMargins(4, 2, 4, 4)
         self.nsimsh = NumberEdit(minimum=0.0, width=90, allow_empty=True,
-                                 tooltip="NSIMSH: partículas primarias que se simulan (cada una con su lluvia de "
-                                         "secundarias; con una fuente radiactiva, desintegraciones). Vacío: 2e9")
-        self.nsimsh.valueEdited.connect(lambda v: self.edit("Número de partículas", lambda d: sc.set_value(
+                                 tooltip="NSIMSH: number of primary particles to simulate (each with its shower of "
+                                         "secondaries; with a radioactive source, number of decays). Empty: 2e9")
+        self.nsimsh.valueEdited.connect(lambda v: self.edit("Number of primary particles", lambda d: sc.set_value(
             d, "NSIMSH", [v])))
         # Vacío, sin la línea (lo que dice la ayuda; antes no se podía vaciar: décima revisión).
-        self.nsimsh.cleared.connect(lambda: self.edit("Número de partículas",
+        self.nsimsh.cleared.connect(lambda: self.edit("Number of primary particles",
                                                       lambda d: sc.set_value(d, "NSIMSH", None)))
-        f.addRow("Partículas:", row(self.nsimsh, "(NSIMSH)"))
+        f.addRow("Primary particles:", row(self.nsimsh, "(NSIMSH)"))
         self.time = DurationEdit(maximum=MAX_TIME, allow_empty=True,
-                                 tooltip="TIME: tiempo máximo de simulación, en la unidad elegida (en el .in, en "
-                                         "segundos; como mucho 10⁹ s, unos 31,7 años). Vacío: sin límite (penhmain "
-                                         "toma 2e9 s)")
-        self.time.secondsEdited.connect(lambda v: self.edit("Tiempo de simulación", lambda d: sc.set_value(
+                                 tooltip="TIME: allotted simulation time, in the chosen unit (seconds in the .in; "
+                                         "at most 10⁹ s, about 31.7 years). Empty: no limit (penhmain takes 2e9 s)")
+        self.time.secondsEdited.connect(lambda v: self.edit("Allotted time", lambda d: sc.set_value(
             d, "TIME", [v])))
-        self.time.cleared.connect(lambda: self.edit("Tiempo de simulación", lambda d: sc.set_value(d, "TIME", None)))
+        self.time.cleared.connect(lambda: self.edit("Allotted time", lambda d: sc.set_value(d, "TIME", None)))
         self.time_text = QLabel()
         self.time_text.setStyleSheet("color: #666;")
         self.time.unit.currentIndexChanged.connect(lambda _i: self.refresh())
-        f.addRow("Tiempo máx.:", row(self.time, self.time_text))
+        f.addRow("Allotted time:", row(self.time, self.time_text))
         self.seed_kind = compact_combo(QComboBox(), 8)
-        self.seed_kind.addItem("semillas", "seeds")
-        self.seed_kind.addItem("par precalculado n.º", "pair")
+        self.seed_kind.addItem("seeds", "seeds")
+        self.seed_kind.addItem("pre-calculated pair no.", "pair")
         self.seed_kind.activated.connect(self._on_seed_kind)
         # Las del generador de PENELOPE (RANECU: de 1 a m − 1 con sus módulos) o el número del par precalculado (de 1 a
         # 1001): una semilla que no cabe en un entero de 4 bytes dejaba el .in ilegible para penhmain (décima
         # revisión); se dice en el campo, como con el tiempo de más.
         self.s1 = NumberEdit(width=90, minimum=1.0, maximum=float(SEED1_MAX))
         self.s2 = NumberEdit(width=90, minimum=1.0, maximum=float(SEED2_MAX))
-        self.s2.setToolTip(f"Segunda semilla (de 1 a {SEED2_MAX})")
+        self.s2.setToolTip(f"Second seed (from 1 to {SEED2_MAX})")
         self.s1.format = lambda x: str(int(x))  # type: ignore[method-assign]
         self.s2.format = lambda x: str(int(x))  # type: ignore[method-assign]
         self.s1.valueEdited.connect(lambda v: self._on_seeds())
         self.s2.valueEdited.connect(lambda v: self._on_seeds())
-        f.addRow("Aleatorios:", row(self.seed_kind, self.s1, self.s2))
-        self.resume = NameEdit("(no se reanuda)")
-        self.resume.nameEdited.connect(lambda t: self.edit("Reanudar", lambda d: sc.set_text(d, "RESUME", t)))
-        f.addRow("Reanudar de:", row(self.resume, "(RESUME)"))
+        f.addRow("Seeds:", row(self.seed_kind, self.s1, self.s2))
+        self.resume = NameEdit("(not resumed)")
+        self.resume.nameEdited.connect(lambda t: self.edit("Resume from", lambda d: sc.set_text(d, "RESUME", t)))
+        f.addRow("Resume from:", row(self.resume, "(RESUME)"))
         self.resume_state = hint("")
         self.resume_state.setTextFormat(Qt.TextFormat.RichText)
         f.addRow(self.resume_state)
         # Sin DUMPTO, penhmain vuelca en dump.dmp (salvo con DUMPP ≥ 1e10): el marcador lo dice (duodécima revisión:
         # decía «(sin volcado)»).
         self.dumpto = NameEdit("dump.dmp")
-        self.dumpto.nameEdited.connect(lambda t: self.edit("Fichero del volcado",
+        self.dumpto.nameEdited.connect(lambda t: self.edit("Dump file",
                                                            lambda d: sc.set_text(d, "DUMPTO", t)))
-        f.addRow("Volcar en:", row(self.dumpto, "(DUMPTO)"))
+        f.addRow("Dump file:", row(self.dumpto, "(DUMPTO)"))
         self.dumpto_state = hint("")
         self.dumpto_state.setTextFormat(Qt.TextFormat.RichText)
         f.addRow(self.dumpto_state)
         self.dumpp = NumberEdit(minimum=0.0, width=90, allow_empty=True,
-                                tooltip="DUMPP: escribe el volcado y los resultados cada DUMPP segundos (de 30 s a un "
-                                        "día; 0 o vacío: sin DUMPP)")
+                                tooltip="DUMPP: dumping period; penhmain writes the dump file and the results "
+                                        "every DUMPP seconds (from 30 s to one day; 0 or empty: no DUMPP)")
         # 0: sin la línea (con DUMPP 0, penhmain volcaría cada 30 s, lo contrario de lo que se quiere decir).
-        self.dumpp.valueEdited.connect(lambda v: self.edit("Periodo de volcado", lambda d: sc.set_value(
+        self.dumpp.valueEdited.connect(lambda v: self.edit("Dumping period", lambda d: sc.set_value(
             d, "DUMPP", [v] if v > 0 else None)))
-        self.dumpp.cleared.connect(lambda: self.edit("Periodo de volcado", lambda d: sc.set_value(d, "DUMPP", None)))
+        self.dumpp.cleared.connect(lambda: self.edit("Dumping period", lambda d: sc.set_value(d, "DUMPP", None)))
         self.dumpp_text = QLabel()
         self.dumpp_text.setStyleSheet("color: #666;")
-        f.addRow("Cada:", row(self.dumpp, "s (DUMPP)", self.dumpp_text))
+        f.addRow("Every:", row(self.dumpp, "s (DUMPP)", self.dumpp_text))
         # Las lluvias para verlas en 3D se eligen al ejecutar («Lluvias», de 1 a 1000): ARGUS las simula con el
         # penhmain del usuario. LTRACK (las trayectorias en los .trk de la propia simulación, como mucho 51) ya no se
         # enseña aparte, que eran dos números para lo mismo (Rafael, 18-10-2026); si el .in lo trae, se respeta.
@@ -945,12 +944,12 @@ class JobSection(Section):
         self.nsimsh.setPlaceholderText("2e9")
         v = sc.value(doc, "TIME")
         self.time.set_seconds(v[0] if v else None)
-        self.time.setPlaceholderText("sin límite")
+        self.time.setPlaceholderText("no limit")
         t = v[0] if v else 2e9
         if not v:
-            self.time_text.setText("sin límite (penhmain toma 2e9 s)")
+            self.time_text.setText("no limit (penhmain takes 2e9 s)")
         elif t < 1:
-            self.time_text.setText("menos de 1 s: penhmain toma 100 s")
+            self.time_text.setText("less than 1 s: penhmain takes 100 s")
         else:
             self.time_text.setText(_time_text(t, self.time.factor))
         seeds = sc.seeds(doc)
@@ -961,8 +960,8 @@ class JobSection(Section):
         self.s2.set_value(float(s2))
         self.s2.setVisible(not pair)
         self.s1._max = float(MAX_SEED_PAIR if pair else SEED1_MAX)
-        self.s1._tooltip = (f"Número del par de semillas precalculado de penhmain (RSEED −n: de 1 a {MAX_SEED_PAIR})"
-                            if pair else f"Primera semilla (de 1 a {SEED1_MAX})")
+        self.s1._tooltip = (f"Number of the pre-calculated seed pair (RAND0; RSEED −n: from 1 to {MAX_SEED_PAIR})"
+                            if pair else f"First seed (from 1 to {SEED1_MAX})")
         self.s1.setToolTip(self.s1._tooltip)
         self.resume.set_name(sc.text(doc, "RESUME") or "")
         self.dumpto.set_name(sc.text(doc, "DUMPTO") or "")
@@ -973,7 +972,7 @@ class JobSection(Section):
         from ..penhan import goals as gl
         from ..results.folder import dump_period
 
-        self.dumpto.setPlaceholderText("dump.dmp" if dump_period(gl.dumpp(doc)) is not None else "(sin volcado)")
+        self.dumpto.setPlaceholderText("dump.dmp" if dump_period(gl.dumpp(doc)) is not None else "(no dump file)")
         for label, text in ((self.resume_state, self._resume_state()), (self.dumpto_state, self._dumpto_state())):
             label.setText(text)
             self.form.setRowVisible(label, bool(text))  # vacía, sin su línea (duodécima revisión: dejaba un hueco)
@@ -988,22 +987,23 @@ class JobSection(Section):
         e = html.escape(out.shown)
         red, amber = "#b42318", "#9a6700"
         if out.blank:
-            return (f"<span style='color:{red}'>penhmain buscaría «{html.escape(out.name)}», con el blanco delante, y "
-                    f"no {e}: {html.escape(out.why)}, se empezaría desde cero. Quite el blanco.</span>")
+            return (f"<span style='color:{red}'>penhmain would look for “{html.escape(out.name)}”, with the leading "
+                    f"blank, not for {e}: it {html.escape(out.why)}, and the simulation would start from scratch. "
+                    "Remove the blank.</span>")
         if out.action == rs.FRESH:
-            return f"{e} {html.escape(out.why)}: se empieza desde cero."
+            return f"{e} {html.escape(out.why)}: the simulation starts from scratch."
         if out.action == rs.DESTROY:
-            return (f"<span style='color:{red}'>{e} {html.escape(out.why)}: penhmain escribiría «Empty.» encima (se "
-                    "perdería).</span>")
+            return (f"<span style='color:{red}'>{e} {html.escape(out.why)}: penhmain would write “Empty.” over it (it "
+                    "would be lost).</span>")
         if out.action == rs.STOP:
-            return f"<span style='color:{red}'>{e} {html.escape(out.why)}: penhmain se detendría.</span>"
+            return f"<span style='color:{red}'>{e} {html.escape(out.why)}: penhmain would stop.</span>"
         if out.action == rs.DONE:
-            return (f"<span style='color:{amber}'>{e}: ya está terminada ({html.escape(out.why)}); penhmain solo "
-                    "volverá a escribir los resultados (con el tiempo de cálculo a 0).</span>")
+            return (f"<span style='color:{amber}'>{e}: the simulation is already finished ({html.escape(out.why)}); "
+                    "penhmain will only rewrite the results (with the simulation time reset to 0).</span>")
         diffs = [text for _key, text in out.diffs] + out.tallies
         text = f"{e}: {rs.showers_note(out)}"
-        text += (" con otra configuración (" + html.escape("; ".join(diffs)) + ")") if diffs else \
-            " con esta configuración"
+        text += (" with another configuration (" + html.escape("; ".join(diffs)) + ")") if diffs else \
+            " with this configuration"
         return f"<span style='color:{amber}'>{text}.</span>"
 
     def _dumpto_state(self) -> str:
@@ -1017,7 +1017,7 @@ class JobSection(Section):
         e = html.escape(target.shown)
         red, amber, grey = "#b42318", "#9a6700", "#666"
         if target.problem:
-            tail = ": penhmain se detendría al escribir el primer volcado" if target.stops else ""
+            tail = ": penhmain would stop when writing the first dump file" if target.stops else ""
             return f"<span style='color:{red}'>{e} {html.escape(target.problem)}{tail}.</span>"
         res = rs.open_name(doc, "RESUME")
         if res is not None and rs.rel_key(res) == rs.rel_key(target.name):
@@ -1026,23 +1026,25 @@ class JobSection(Section):
         if not target.explicit and info.state in ("missing", "empty"):
             return ""  # el «dump.dmp» de siempre, que aún no hay
         if info.state == "missing":
-            return f"{e} no existe: se creará al simular."
+            return f"{e} does not exist: it will be created during the simulation."
         if info.state == "empty":
-            return f"{e} no tiene una simulación guardada."
+            return f"{e} does not contain a saved simulation."
         if info.state == "foreign":
-            return (f"<span style='color:{red}'>{e} no es un volcado de penhmain ({html.escape(info.message)}): "
-                    "penhmain lo sustituiría por el volcado (se perdería).</span>")
+            return (f"<span style='color:{red}'>{e} is not a penhmain dump file ({html.escape(info.message)}): "
+                    "penhmain would replace it with its dump file (it would be lost).</span>")
         if not info.usable:
-            return f"<span style='color:{grey}'>{e} está dañado o incompleto: penhmain lo sustituirá al simular.</span>"
+            return (f"<span style='color:{grey}'>{e} is damaged or incomplete: penhmain will replace it during the "
+                    "simulation.</span>")
         n = rs.count_text(info.showers, info.kparp == 0)
         if info.title != doc.model.title[:65].rstrip():
-            return f"<span style='color:{grey}'>{e}: {n} de otra simulación (otro título); se sustituirá.</span>"
+            return (f"<span style='color:{grey}'>{e}: {n} of another simulation (different title); it will be "
+                    "replaced.</span>")
         diffs = source_differences(info, doc, self.geo)
         if diffs:
-            return (f"<span style='color:{grey}'>{e}: {n} con otra configuración (" + html.escape("; ".join(diffs))
-                    + "); se sustituirá.</span>")
-        return (f"<span style='color:{amber}'>{e}: {n} de esta simulación; sin RESUME, penhmain empieza desde cero y "
-                "lo sustituirá (para seguirla, póngalo en «Reanudar de»).</span>")
+            return (f"<span style='color:{grey}'>{e}: {n} with another configuration (" + html.escape("; ".join(diffs))
+                    + "); it will be replaced.</span>")
+        return (f"<span style='color:{amber}'>{e}: {n} of this simulation; without RESUME, penhmain starts "
+                "from scratch and will replace it (to continue the simulation, enter it in “Resume from”).</span>")
 
     def _on_seed_kind(self, _i: int) -> None:
         seeds = sc.seeds(self.doc)
@@ -1051,7 +1053,7 @@ class JobSection(Section):
             new = (-max(abs(s1) if abs(s1) <= MAX_SEED_PAIR else 1, 1), 1)
         else:
             new = (1, 1) if s1 < 0 else (s1, s2)
-        self.edit("Semillas", lambda d: sc.set_seeds(d, [new]))
+        self.edit("Seeds", lambda d: sc.set_seeds(d, [new]))
 
     def _on_seeds(self) -> None:
         a, b = self.s1.value(), self.s2.value()
@@ -1059,7 +1061,7 @@ class JobSection(Section):
             return
         pair = self.seed_kind.currentData() == "pair"
         new = (-int(abs(a)), 1) if pair else (int(a), int(b))
-        self.edit("Semillas", lambda d: sc.set_seeds(d, [new]))
+        self.edit("Seeds", lambda d: sc.set_seeds(d, [new]))
 
     def summary(self) -> str:
         doc = self.doc
@@ -1072,7 +1074,7 @@ class JobSection(Section):
         from ..penhan import resume as rs
 
         src = doc.model.source
-        parts = [rs.count_text(n, src.radioactive and not src.psf), f"máx. {_duration(tt if tt >= 1 else 100.0)}"]
+        parts = [rs.count_text(n, src.radioactive and not src.psf), f"max. {_duration(tt if tt >= 1 else 100.0)}"]
 
         out = rs.resume_outcome(doc, self.folder, self.geo)
         if out is not None:
@@ -1087,13 +1089,13 @@ def _dump_period_text(doc) -> str:
     d = gl.dumpp(doc)
     period = gl.follow_period(doc)
     if d is None:
-        return "sin DUMPP: una vez al día y al acabar"
+        return "no DUMPP: once a day and at the end"
     if period is None:  # DUMPP ≥ 1e10
-        return "solo al acabar" + ("" if sc.text(doc, "DUMPTO") else " (y sin volcado)")
+        return "only at the end" + ("" if sc.text(doc, "DUMPTO") else " (and no dump file)")
     if d < 30.0:
-        return "penhmain no baja de 30 s"
+        return "penhmain raises it to 30 s"
     if d > 86400.0:
-        return "penhmain no pasa de un día"
+        return "penhmain caps it at one day"
     return ""
 
 
@@ -1110,13 +1112,19 @@ def _time_text(t: float, factor: float) -> str:
     return f"= {_duration(t)}" if t >= 60 else ""
 
 
+def _amount(v: float, unit: str) -> str:
+    """For example 1 day, 1.5 days, 2 weeks (three significant figures)."""
+    text = fmt_num(v, 3)
+    return f"{text} {plural_word(float(text), unit)}"
+
+
 def _duration(t: float) -> str:
     if t >= 3.15e7:
-        return f"{fmt_num(t / 3.15e7, 3)} años"
+        return _amount(t / 3.15e7, "year")
     if t >= 14 * 86400:
-        return f"{fmt_num(t / 604800, 3)} semanas"
+        return _amount(t / 604800, "week")
     if t >= 86400:
-        return f"{fmt_num(t / 86400, 3)} días"
+        return _amount(t / 86400, "day")
     if t >= 3600:
         return f"{fmt_num(t / 3600, 3)} h"
     if t >= 60:

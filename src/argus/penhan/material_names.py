@@ -301,10 +301,10 @@ def spanish_name(number: int, english: str) -> str | None:
 
 
 def penelope_label(item: tuple[int, str]) -> str:
-    """Lo que se escribe para un material de la lista: «Agua líquida (PENELOPE 278)» (o el nombre en inglés si no
-    se conoce en español)."""
+    """What is written for a material of the list: "Water, liquid (PENELOPE 278)", the name of material-list.txt
+    (0.18.0: the interface is in English; 0.16-0.17 wrote the Spanish name, which is still recognized)."""
     number, english = item
-    return f"{spanish_name(number, english) or english} (PENELOPE {number})"
+    return f"{english} (PENELOPE {number})"
 
 
 def penelope_entries(mlist: list[tuple[int, str]]) -> list[ListEntry]:
@@ -315,13 +315,13 @@ def penelope_entries(mlist: list[tuple[int, str]]) -> list[ListEntry]:
     densities = getattr(mlist, "densities", {}) or {}
     out = []
     for number, english in mlist:
-        es = spanish_name(number, english)
-        text = f"{es or english} (PENELOPE {number})"
+        es = spanish_name(number, english)  # (still searched: "agua" finds water)
+        text = f"{english} (PENELOPE {number})"
         sw = words(english) + (words(es) if es else []) + list(ALIASES.get(number, ())) + [str(number)]
         atoms = formulas.get(number)
         key = (formula_key(atoms) if atoms else None) or ""
         compound = "," in key  # (un elemento solo no es una fórmula que buscar)
-        out.append(ListEntry(text, english if es else "", number=number, search_words=sw,
+        out.append(ListEntry(text, "", number=number, search_words=sw,
                              search_text=" ".join(sw), formula=key if compound else "",
                              formula_exact=(formula_key(atoms, reduce=False) or "") if compound else "",
                              density=densities.get(number)))
@@ -535,6 +535,9 @@ def _name_words(entry: ListEntry) -> list[list[str]]:
     names = [entry.text.rsplit(" (PENELOPE", 1)[0]]
     if entry.number is not None and entry.number in NAMES:
         names.append(NAMES[entry.number][0])
+        es = spanish_name(entry.number, names[0])  # the text is English since 0.18.0: the Spanish name counts too
+        if es:
+            names.append(es)
     out = []
     for name in names:
         ws = [w for w in words(re.sub(r"(\d+)", r" \1 ", name)) if w not in _GENERIC]

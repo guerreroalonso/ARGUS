@@ -68,7 +68,7 @@ def test_scanning_another_folder_drops_the_series_that_was_loaded(qtbot, folders
     _scan(qtbot, dlg)
     qtbot.waitUntil(lambda: dlg.vol is not None and not dlg.busy(), timeout=30000)
     assert dlg.vol is not first and dlg.vol.shape == (20, 24, 6)
-    for bad, why in (("rm", "Ninguna serie"), ("vacia", "No se ha encontrado")):
+    for bad, why in (("rm", "No series can be imported"), ("vacia", "No DICOM series found")):
         dlg.folder_edit.setText(str(folders / bad))
         _scan(qtbot, dlg)
         assert dlg.vol is None and not dlg.import_btn.isEnabled() and why in dlg.status.text()
@@ -106,7 +106,7 @@ def test_cancelling_while_writing_then_importing_again_keeps_the_second_ct(qtbot
     qtbot.waitUntil(lambda: dlg.vol is not None and not dlg.busy(), timeout=30000)
     dlg.geo_edit.setText(str(case / "nueva.geo"))
     dlg.split_combo.setCurrentIndex(dlg.split_combo.findData("none"))
-    dlg.voxel_choice.setCurrentText("Como el TAC")
+    dlg.voxel_choice.setCurrentText("Same as the CT")
     dlg._update_all()
     dlg._import()
     assert started.wait(60)
@@ -120,7 +120,7 @@ def test_cancelling_while_writing_then_importing_again_keeps_the_second_ct(qtbot
     qtbot.waitUntil(lambda: dlg.result is not None or (not dlg.busy() and dlg._error), timeout=60000)
     r = dlg.result
     assert r is not None, dlg._error
-    ct = C.read_ct_file(case / "tac.ct")
+    ct = C.read_ct_file(case / "ct.ct")
     assert ct.shape == r.built.ct.shape and np.array_equal(ct.material, r.built.ct.material)
     assert not [p for p in case.iterdir() if "argus-tmp" in p.name]
 
@@ -155,7 +155,7 @@ def test_ct_materials_never_take_numbers_the_geometry_uses(qtbot, folders, tmp_p
     _scan(qtbot, dlg)
     qtbot.waitUntil(lambda: dlg.vol is not None and not dlg.busy(), timeout=30000)
     dlg._update_all()
-    assert any("solo declara 2" in p for p in dlg.problems()) and not dlg.import_btn.isEnabled()
+    assert any("declares only 2" in p for p in dlg.problems()) and not dlg.import_btn.isEnabled()
 
 
 def test_tissues_without_voxels_do_not_count_against_penhmain_materials(qtbot, folders):
@@ -242,7 +242,7 @@ def test_a_mat_left_by_another_import_is_flagged(tmp_path):
     doc = parse_geo_text(EMPTY, str(folder / "g.geo"))
     geo = compile_geometry(doc, base_dir=folder)
     add_ctbox(doc, geo, "tac.ct", built.rotation, built.shift, None, "TAC", "TAC")
-    (folder / "g.geo").write_text(write_geo_text(doc))
+    (folder / "g.geo").write_text(write_geo_text(doc), newline="")
     geo = compile_geometry(load_geometry(folder / "g.geo"), base_dir=folder)
     lines = "".join(f"MFNAME {f:<20}          [Material file, up to 20 chars]\n"
                     for f in ["water.mat"] + [f for _n, f, _d in built.plan.new])
@@ -255,8 +255,8 @@ def test_a_mat_left_by_another_import_is_flagged(tmp_path):
                                   " Material: OTRO (TAC)\n Mass density = 9.99000000E-01 g/cm**3\n")
     rows = materials_table(in_doc, geo, folder)
     stale = next(x for x in rows if x.number == r.number)
-    assert stale.stale and any("otra importación" in p.message for p in stale.problems)
-    assert "hay que generarlo de nuevo" in materials_txt(rows, "c.in", geo)
+    assert stale.stale and any("another import" in p.message for p in stale.problems)
+    assert "generate it again" in materials_txt(rows, "c.in", geo)
 
 
 def penhmat_row(r) -> bool:

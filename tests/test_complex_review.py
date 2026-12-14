@@ -104,7 +104,7 @@ def test_include_to_include_star_keeps_the_bodies_and_their_lines(tmp_path):
     indoc = parse_in_text("TITLE  x\nDSMAX  '  B1' 0.1\nEABSB  1 1e3 1e3 1e3 1e9\n")
     assert not labels_still_resolve(indoc, mapping, geo, geo2)
     notes = follow_geometry(indoc, mapping, old_geo=geo, new_geo=geo2)
-    assert "DSMAX  1 0.1" in indoc.text() and notes and "número" in notes[0]
+    assert "DSMAX  1 0.1" in indoc.text() and notes and "number" in notes[0]
     # Y al revés (de INCLUDE a INCLUDE*), nada que cambiar.
     _, back, geo3, _ = _apply(new, toggle, tmp_path)
     assert renumber_map(geo2, geo3) == {1: 1, 2: 2}
@@ -123,7 +123,7 @@ def test_stale_references_of_other_inputs_follow_identity():
     assert old.ok and new.ok
     kb = next(b.index for b in old.bodies if b.origin == "clone" and b.element is not b.clone_element)
     stale = stale_references(parse_in_text(f"TITLE  x\nDSMAX  {kb} 0.1\n"), old, new)
-    assert stale and "copia del clon «C1»" in stale[0] and "«C0»" in stale[0]
+    assert stale and "copy of the clone “C1”" in stale[0] and "“C0”" in stale[0]
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -134,14 +134,14 @@ def test_relabel_refuses_an_include_star_that_names_main_labels(tmp_path):
     inc = ("i\n" + Z + "\nBODY    (  B2)\nMATERIAL(   2)\nSURFACE (  S1), SIDE POINTER=(-1)\n" + Z + "\n" + END)
     surf = "SURFACE (  S1)\nINDICES=( 1, 1, 1, 0,-1)\n" + Z + "\n"
     doc, geo = _main(tmp_path, surf, _include("a.geo", starred=True), inc=inc)
-    with pytest.raises(bk.BlockError, match="INCLUDE\\*\\) nombra la superficie «S1»"):
+    with pytest.raises(bk.BlockError, match="INCLUDE\\*\\) names the surface “S1”"):
         _apply(doc, lambda d, g: bk.relabel(d, g), tmp_path)
     # Etiquetas numéricas en el INCLUDE* que chocarían con los números nuevos: se dice claro.
     inc2 = ("i\n" + Z + "\nSURFACE (   1)\nINDICES=( 1, 1, 1, 0,-1)\n" + Z + "\n"
             "BODY    (   1)\nMATERIAL(   2)\nSURFACE (   1), SIDE POINTER=(-1)\n" + Z + "\n" + END)
     surf2 = "SURFACE (  AA)\nINDICES=( 1, 1, 1, 0,-1)\nX-SHIFT=(+5.000000000000000E+00,   0)\n" + Z + "\n"
     doc2, geo2 = _main(tmp_path, surf2, _include("a.geo", starred=True), inc=inc2)
-    with pytest.raises(bk.BlockError, match="ya la tiene un bloque de a.geo"):
+    with pytest.raises(bk.BlockError, match="is already used by a block of a.geo"):
         _apply(doc2, lambda d, g: bk.relabel(d, g), tmp_path)
 
 
@@ -179,7 +179,7 @@ def test_moving_a_block_that_changes_the_geometry_is_detected(tmp_path, need_pro
     m2 = next(i for i, el in enumerate(doc.elements) if bk.block_title(el) == "MODULE (M2)")
     after, _, geo2, _ = _apply(doc, lambda d, g: bk.move_block(d, m2, -1), None)
     change = geometry_change(geo, geo2, renumber_map(geo, geo2))
-    assert change is not None and "superficies" in change
+    assert change is not None and "surfaces" in change
     pts, dirs = random_points((-25, -25, -25), (25, 25, 25), 2000, 5)
     assert_pengeom_agrees(after, tmp_path, pts, dirs)  # ARGUS ve lo mismo que PENGEOM: la geometría cambia
     # Cambiar de sitio dos superficies no cambia nada (solo la numeración).
@@ -214,13 +214,13 @@ def test_untouched_filenames_are_kept(tmp_path):
     assert after == write_geo_text(doc)  # Modify sin cambios: igual (no se vuelve a comprobar el nombre)
     f = bk.form_of(doc.elements[1], doc)
     f.filename = "ot bola.geo"
-    with pytest.raises(bk.BlockError, match="blancos"):
+    with pytest.raises(bk.BlockError, match="blanks"):
         bk.element_of(f, doc, doc.elements[1])
 
 
 @pytest.mark.parametrize("text", ["-", "+", ".", "-.", "--1", "+-3", "E5", "d2", "10-2", "2+3", "1,2,3", "1.5-1"])
 def test_typos_are_not_numbers(text):
-    with pytest.raises(bk.BlockError, match="no es un número"):
+    with pytest.raises(bk.BlockError, match="is not a number"):
         bk.parse_number(text, "Z-SHIFT")
 
 
@@ -273,17 +273,17 @@ def test_add_tells_what_pengeom_would_not_take():
     doc = load_geometry(CORPUS / "pengeomjar" / "chair")
     # New con una etiqueta que ya existe: se dice (Duplicate le da una libre).
     f = bk.form_of(doc.elements[0], doc)
-    with pytest.raises(bk.BlockError, match="Ya hay otra superficie"):
+    with pytest.raises(bk.BlockError, match="There is already another surface"):
         bk.add_block(reparse(write_geo_text(doc), doc), 0, f, None, strict_label=True)
     res = bk.add_block(reparse(write_geo_text(doc), doc), 0, f, None)
-    assert "ya existe" in res.notes[0]
+    assert "already exists" in res.notes[0]
     # Un cuerpo con las mismas tablas que otro ocupa su sitio: se avisa.
     b = next(i for i, el in enumerate(doc.elements) if bk.block_title(el) == "BODY (5)")
     _, _, _, res = _apply(doc, lambda d, g: bk.add_block(d, b, bk.form_of(d.elements[b], d), g), None)
-    assert any("mismo sitio" in n and "BODY (5)" in n for n in res.notes)
+    assert any("same place" in n and "BODY (5)" in n for n in res.notes)
     # Una sola caja CT.
     ct = load_geometry(CORPUS / "penhan" / "emfield_ct" / "ctbox.geo")
-    with pytest.raises(bk.BlockError, match="una sola caja CT"):
+    with pytest.raises(bk.BlockError, match="only one CT box"):
         bk.add_block(ct, 0, bk.form_of(next(e for e in ct.elements if bk.block_tab(e) == bk.TAB_CT), ct))
 
 
@@ -300,7 +300,7 @@ def test_the_block_includes_its_comments():
 def test_two_mothers_message_names_the_block():
     doc = load_geometry(CORPUS / "pengeomjar" / "chair")
     m = next(i for i, el in enumerate(doc.elements) if bk.block_title(el) == "MODULE (55)")
-    with pytest.raises(EditError, match=r"ya está dentro de MODULE \(55\)"):
+    with pytest.raises(EditError, match=r"is already inside MODULE \(55\)"):
         _apply(doc, lambda d, g: bk.add_block(d, m, bk.form_of(d.elements[m], d), g), None)
 
 

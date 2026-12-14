@@ -33,7 +33,7 @@ import posixpath
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from ..core.numfmt import fmt_count
+from ..core.numfmt import fmt_count, lower_first, plural
 
 FRESH = "fresh"  # penhmain empieza desde cero (no hay volcado: lo que haya en la carpeta se sobrescribirá)
 CONTINUE = "continue"  # sigue la simulación guardada
@@ -126,68 +126,68 @@ def resume_outcome(doc, folder, geo=None) -> ResumeOutcome | None:
         return None
     path = Path(folder) / name
     if not _parent_exists(path):
-        return ResumeOutcome(name, STOP, "está en una carpeta que no existe",
-                             "penhmain no puede abrirlo y se detendría al empezar (error de ejecución)")
+        return ResumeOutcome(name, STOP, "is in a folder that does not exist",
+                             "penhmain cannot open it and would stop at the start (runtime error)")
     info = read_dump(path)
     if info.state == "folder":
-        return ResumeOutcome(name, STOP, "es una carpeta", "penhmain no puede abrirla y se detendría al empezar "
-                             "(error de ejecución)", info)
+        return ResumeOutcome(name, STOP, "is a folder", "penhmain cannot open it and would stop at the start "
+                             "(runtime error)", info)
     if info.state == "missing":
-        return ResumeOutcome(name, FRESH, "no existe", "penhmain lo crea (con el texto «Empty.») y empieza desde cero",
-                             info)
+        return ResumeOutcome(name, FRESH, "does not exist", "penhmain creates it (with the text “Empty.”) and starts "
+                             "from scratch", info)
     if info.state == "empty":
-        return ResumeOutcome(name, FRESH, "está vacío", f"no contiene una simulación guardada ({info.message}); "
-                             "penhmain empieza desde cero", info)
+        return ResumeOutcome(name, FRESH, "is empty", f"contains no saved simulation ({info.message}); penhmain "
+                             "starts from scratch", info)
     if info.state == "foreign":
-        return ResumeOutcome(name, DESTROY, f"no es un volcado de penhmain ({info.message})",
-                             "penhmain no lo puede leer como volcado: escribiría «Empty.» encima (se perdería lo que "
-                             "tiene) y empezaría desde cero", info)
+        return ResumeOutcome(name, DESTROY, f"is not a penhmain dump file ({info.message})",
+                             "penhmain cannot read it as a dump file, so it would write “Empty.” over it (destroying "
+                             "what it contains) and start from scratch", info)
     if info.state == "corrupt":
-        cut = (info.message or "").startswith("está incompleto")
-        return ResumeOutcome(name, STOP, info.message or "no se puede leer",
-                             "penhmain se detendría al leer el título (End of file)" if cut else
-                             "penhmain se detendría al leerlo (error de ejecución)", info)
+        cut = (info.message or "").startswith("is incomplete")
+        return ResumeOutcome(name, STOP, info.message or "cannot be read",
+                             "penhmain would stop when reading the title (End of file)" if cut else
+                             "penhmain would stop when reading it (runtime error)", info)
     title = _title(doc)
     if info.title != title:
-        return ResumeOutcome(name, STOP, "es de otra simulación (otro título)",
-                             f"su título es «{info.title}» y el del .in «{title}»", info,
+        return ResumeOutcome(name, STOP, "is from another simulation (another title)",
+                             f"its title is “{info.title}” and that of the .in is “{title}”", info,
                              3112, "The dump file is corrupted (the TITLE does not match).")
     if info.problem == "format":
         if info.problem_in == "header":
-            return ResumeOutcome(name, STOP, "está dañado", f"{info.message} penhmain se detendría", info, 3113,
+            return ResumeOutcome(name, STOP, "is damaged", f"{info.message} penhmain would stop", info, 3113,
                                  "The dump file is empty or corrupted.")
-        return ResumeOutcome(name, STOP, "está dañado", f"{info.message} penhmain lee esa parte sin comprobarla y se "
-                             "detendría con un error de ejecución", info)
+        return ResumeOutcome(name, STOP, "is damaged", f"{info.message} penhmain reads that part without checking it "
+                             "and would stop with a runtime error", info)
     if info.problem is not None:
-        return ResumeOutcome(name, STOP, "está incompleto", f"{info.message} penhmain se detendría con un error de "
-                             "lectura (End of file)", info)
+        return ResumeOutcome(name, STOP, "is incomplete", f"{info.message} penhmain would stop with a read error "
+                             "(End of file)", info)
     src = doc.model.source
     npsf = len(src.psf)
     done = ""  # por qué ya está terminada
     if info.lpsf and (info.npsn or 0) > npsf:
-        done = ("ya se leyeron todos los espacios de fases de IPSFN" if npsf else
-                "se hizo con espacios de fases de IPSFN y el .in no tiene ninguno")
+        done = ("all the phase-space files of IPSFN have been read" if npsf else
+                "it was made with phase-space files of IPSFN and the .in has none")
     elif info.lpsf is False and npsf:
-        return ResumeOutcome(name, STOP, "no se hizo con espacios de fases y el .in los lee (IPSFN)",
-                             "penhmain seguiría con la fuente del volcado, que el .in no define, y fallaría "
-                             "(Segmentation fault)", info)
+        return ResumeOutcome(name, STOP, "was not made with phase-space files and the .in reads them (IPSFN)",
+                             "penhmain would continue with the source of the dump file, which the .in does not define, "
+                             "and would fail (Segmentation fault)", info)
     elif info.showers > nsimsh(doc) - 0.5:
-        done = f"tiene {count_text(info.showers, info.kparp == 0)} y NSIMSH = {fmt_count(nsimsh(doc))}"
+        done = f"it has {count_text(info.showers, info.kparp == 0)} and NSIMSH = {fmt_count(nsimsh(doc))}"
     t = info.tallies
     psf = _psf_writer(doc)
     if psf is not None and t is not None and t.rwrite > 0.5:
         i, fname = psf
         missing = not (Path(folder) / fname).is_file()
         if not done or missing:
-            when = ("al empezar: no está el espacio de fases que tiene que seguir escribiendo" if missing else
-                    "al escribir los primeros resultados tras reanudar (Sequential READ or WRITE not allowed after "
-                    "EOF marker), y se perdería todo lo simulado desde que reanuda")
-            return ResumeOutcome(name, STOP, f"no se puede seguir con el detector de impacto {i}, que escribe espacio "
-                                 "de fases (IPSF 1)",
-                                 f"penhmain relee {fname} para seguir escribiéndolo y se detendría {when}. Para "
-                                 f"reanudar, ponga IPSF 0 en ese detector (el espacio de fases se queda como estaba) o "
-                                 "empiece sin RESUME", info)
-    out = ResumeOutcome(name, DONE if done else CONTINUE, done or f"tiene {count_text(info.showers, info.kparp == 0)}",
+            when = ("at the start: the phase-space file it has to go on writing is not there" if missing else
+                    "when writing the first results after resuming (Sequential READ or WRITE not allowed after EOF "
+                    "marker), and everything simulated since resuming would be lost")
+            return ResumeOutcome(name, STOP, f"cannot be resumed with impact detector {i}, which writes a phase-space "
+                                 "file (IPSF 1)",
+                                 f"penhmain rereads {fname} to go on writing it and would stop {when}. To resume, set "
+                                 "IPSF 0 in that detector (the phase-space file stays as it was) or start without "
+                                 "RESUME", info)
+    out = ResumeOutcome(name, DONE if done else CONTINUE, done or f"has {count_text(info.showers, info.kparp == 0)}",
                         info=info)
     out.diffs = source_diffs(info, doc, geo) if not done else []
     out.tallies = tally_differences(info, doc)
@@ -230,15 +230,16 @@ def diff_consequence(key: str, info) -> str:
     from .dumpfile import PARTICLE_NAMES
 
     if key == "particle":
-        return f"penhmain seguirá simulando {PARTICLE_NAMES.get(info.kparp, 'la del volcado')}, la del volcado"
+        return f"penhmain will go on simulating the {PARTICLE_NAMES.get(info.kparp, 'particles')} of the dump file"
     if key == "spectrum_count":
-        return ("penhmain toma del volcado el número de intervalos y del .in las energías: sortearía un espectro "
-                "que no es ninguno de los dos")
+        return ("penhmain takes the number of bins from the dump file and the energies from the .in: it would sample a "
+                "spectrum that is neither of the two")
     if key in ("spectrum", "energy"):
-        return "las partículas nuevas saldrán con la del .in: mezclaría las dos"
+        return "new particles will be emitted with the energy of the .in: the simulation would mix the two"
     if key == "geometry":
-        return f"penhmain sigue con los {fmt_count(info.nbody)} cuerpos del volcado al contar la energía de cada uno"
-    return "penhmain mezclaría las dos simulaciones"
+        return (f"penhmain keeps the {plural(info.nbody, 'body')} of the dump file when it counts the energy deposited "
+                "in each body")
+    return "penhmain would mix the two simulations"
 
 
 def diffs_text(out: ResumeOutcome) -> str:
@@ -283,19 +284,20 @@ def dump_target(doc, folder=None, inputs: set[str] | None = None) -> DumpTarget 
         return out
     path = Path(folder) / name
     if path.is_dir():
-        out.problem, out.stops = "es una carpeta", True
+        out.problem, out.stops = "is a folder", True
     elif not _parent_exists(path):
-        out.problem, out.stops = "está en una carpeta que no existe", True
+        out.problem, out.stops = "is in a folder that does not exist", True
     if out.problem:
         return out
     key = rel_key(name)
     reads = inputs if inputs is not None else input_names(doc)
     if key in reads:
-        out.problem = "es uno de los ficheros que lee penhmain: escribiría el volcado encima"
+        out.problem = "is one of the files that penhmain reads: penhmain would write the dump file over it"
         return out
     res = _result_name(doc, name)
     if res:
-        out.problem = f"es {res}: penhmain escribiría ahí el volcado y lo otro, uno encima del otro"
+        out.problem = (f"is {res}: penhmain would write the dump file and that output in the same file, one over the "
+                       "other")
     return out
 
 
@@ -320,12 +322,13 @@ def input_names(doc) -> set[str]:
 
 # Los resultados de nombre fijo que escribe penhmain (y la salida en pantalla de ARGUS).
 _FIXED_OUTPUTS = {
-    "penhmain-res.dat": "el resumen de la simulación (penhmain-res.dat)",
-    "penhmain.dat": "el registro de penhmain (penhmain.dat)",
-    "penhmain.out": "la salida en pantalla que guarda ARGUS (penhmain.out)",
-    "argus-ejecutar.log": "la salida que guarda ARGUS (argus-ejecutar.log)",
-    "geometry.rep": "el informe de la geometría (geometry.rep)",
-    "material.dat": "uno de los resultados de penhmain (material.dat)",
+    "penhmain-res.dat": "the simulation summary (penhmain-res.dat)",
+    "penhmain.dat": "the penhmain log (penhmain.dat)",
+    "penhmain.out": "the screen output that ARGUS saves (penhmain.out)",
+    "argus-run.log": "the output that ARGUS saves (argus-run.log)",
+    "argus-ejecutar.log": "the output that ARGUS saves (argus-ejecutar.log)",
+    "geometry.rep": "the geometry report (geometry.rep)",
+    "material.dat": "one of the results of penhmain (material.dat)",
 }
 
 
@@ -344,11 +347,11 @@ def _result_name(doc, name: str) -> str | None:
     for kind in KINDS.values():
         pattern = kind.default_name.replace("##", "[0-9][0-9]").lower()
         if "/" not in key and fnmatch.fnmatchcase(base.lower(), pattern):
-            return f"uno de los resultados de penhmain ({kind.title.lower()})"
+            return f"one of the results of penhmain ({lower_first(kind.title)})"
     for kw in OUTPUT_NAME_KEYWORDS:
         for ln in doc.find(sc.kw6(kw)):
             if (ln.text or "").strip() and rel_key(ln.text) == key:
-                return f"el fichero de {kw} de un detector"
+                return f"the {kw} file of a detector"
     return None
 
 
@@ -356,18 +359,18 @@ def short_state(out: ResumeOutcome) -> str:
     """Para la cabecera de «Trabajo»: «reanuda de dump.dmp», «dump.dmp ya terminada», «desde cero (RESUME sin
     volcado)»…"""
     if out.action == CONTINUE:
-        return f"reanuda de {out.shown}"
+        return f"resumes from {out.shown}"
     if out.action == DONE:
-        return f"{out.shown} ya terminada"
+        return f"{out.shown} already finished"
     if out.action == FRESH:
-        return "desde cero (RESUME sin volcado)"
-    return "RESUME: penhmain se detendría" if out.action == STOP else "RESUME: no es un volcado"
+        return "from scratch (RESUME without dump file)"
+    return "RESUME: penhmain would stop" if out.action == STOP else "RESUME: not a dump file"
 
 
 def showers_note(out: ResumeOutcome) -> str:
     """«300 partículas ya simuladas» (o desintegraciones)."""
     n = out.showers
-    return f"{count_text(n, out.decays)} ya {'simulada' if round(n) == 1 else 'simuladas'}"
+    return f"{count_text(n, out.decays)} already simulated"
 
 
 __all__ = ["CONTINUE", "DESTROY", "DONE", "FRESH", "STOP", "DumpTarget", "ResumeOutcome", "count_text",

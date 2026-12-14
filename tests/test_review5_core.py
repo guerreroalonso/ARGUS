@@ -76,7 +76,7 @@ def test_penhmain_cumulative_dvh_uses_the_lower_edges():
     ex = dvh.stats(dvh.whole_ct(g, case.geo.ct))
     ref = read_output(RES / "tac" / "ct-dvh.dat")
     w = ref.x[1] - ref.x[0]
-    m = {k.key: k.value for k in mt.compute("dvh", ref.x, ref.get("acumulado").y, None, ref.edges)}
+    m = {k.key: k.value for k in mt.compute("dvh", ref.x, ref.get("cumulative").y, None, ref.edges)}
     for k in ("D98", "D95", "D50"):
         assert abs(m[k] - ex[k]) < 0.25 * w, k
 
@@ -129,7 +129,7 @@ def test_psource_keeps_the_exact_energy_of_the_sobp(tmp_path):
     f.write_text("\n".join(lines + ["".join(f"{v:14.6E}" for v in r) for r in vals]) + "\n", encoding="latin-1")
     data = sf.read_spectrum_file(f)
     opt = sf.default_options(data, 4)
-    assert data.series[opt.series][0] == "definido"
+    assert data.series[opt.series][0] == "defined"
     conv = sf.convert(data, opt)
     assert conv.error is None
     got = analyze_spectrum(conv.rows, False)
@@ -232,13 +232,13 @@ def test_source_box_away_from_its_active_bodies_is_an_error(tmp_path):
     assert not validate_case(doc, geo).has_errors
     se.set_position(doc, [50, 0, 2.5])  # lejos: penhmain no terminaría
     errs = validate_case(doc, geo).errors
-    assert errs and "sin fin" in errs[0].message
+    assert errs and "without end" in errs[0].message
     se.set_position(doc, [10.99, 0, 2.5])  # casi fuera: muy pocos puntos dentro
     se.set_box(doc, [2, 20, 2])
     diags = validate_case(doc, geo)
-    assert not diags.has_errors and any("intento 200" in d.message for d in diags)
+    assert not diags.has_errors and any("attempt 200" in d.message for d in diags)
     # 0.16.1: dice cómo ajustarla y que, si ya está ajustada, es la forma de los cuerpos (una capa fina).
-    assert any("«Ajustar la caja a los cuerpos activos»" in d.message and "capa fina" in d.message for d in diags)
+    assert any("“Fit the box to the active bodies”" in d.message and "thin layer" in d.message for d in diags)
 
 
 # -- lotes -------------------------------------------------------------------------------------------------------------
@@ -259,17 +259,17 @@ def test_campaign_over_nsimsh_and_dumpp(case, tmp_path):
     assert vals == [[5e3, 5e3], [5e4, 5e4]] and got
     b = bt.make_campaign(doc, case, tmp_path / "d", [bt.Param("keyword", [120, 600], keyword="DUMPP")])
     assert [sc.value(parse_in_text(v.runs[0].in_text), "DUMPP")[0] for v in b.variants] == [120, 600]
-    with pytest.raises(ValueError, match="lo decide ARGUS"):
+    with pytest.raises(ValueError, match="is set by ARGUS"):
         bt.make_campaign(doc, case, tmp_path / "e", [bt.Param("keyword", [1, 2], keyword="RSEED")])
 
 
 def test_campaign_parameters_that_would_not_do_what_they_say(case, tmp_path):
     doc = parse_in_file(case)
-    with pytest.raises(ValueError, match="no es una palabra clave"):
+    with pytest.raises(ValueError, match="is not a keyword"):
         bt.Param("keyword", [1.0], keyword="SBO").apply(parse_in_file(case), 1.0)
     with pytest.raises(ValueError, match="material"):
         bt.make_campaign(doc, case, tmp_path / "m", [bt.Param("material", ["agua.mat"], number=7)])
-    with pytest.raises(ValueError, match="caracteres"):
+    with pytest.raises(ValueError, match="characters"):
         bt.make_campaign(doc, case, tmp_path / "m2", [bt.Param("material", ["pulmón muy largo.mat"], number=1)])
     rect = parse_in_text(write_in_text(doc).replace("SCONE ", "SRECTA 0 10 0 360\nXSCONE").replace("XSCONE", "      "))
     if rect.first("SRECTA") is not None and rect.first("SCONE") is None:
@@ -295,12 +295,12 @@ def test_launch_sh_does_not_relaunch_and_quotes_the_program(case, tmp_path):
         exe = tmp_path / "p" / r.folder / "penhmain - copia"
         exe.write_text("#!/bin/sh\ncat > /dev/null\necho una vez >> veces.txt\necho fin > penhmain-res.dat\n")
         exe.chmod(0o755)
-    out = subprocess.run(["sh", str(tmp_path / "p" / "lanzar.sh"), "2"], capture_output=True, text=True,
+    out = subprocess.run(["sh", str(tmp_path / "p" / "launch.sh"), "2"], capture_output=True, text=True,
                          timeout=60).stdout
-    assert out.count("Terminada") == 2
-    out = subprocess.run(["sh", str(tmp_path / "p" / "lanzar.sh"), "2"], capture_output=True, text=True,
+    assert out.count("Finished") == 2
+    out = subprocess.run(["sh", str(tmp_path / "p" / "launch.sh"), "2"], capture_output=True, text=True,
                          timeout=60).stdout
-    assert out.count("Ya lanzada") == 2
+    assert out.count("Already launched") == 2
     for r in b.runs:
         assert (tmp_path / "p" / r.folder / "veces.txt").read_text().count("una vez") == 1
 
@@ -310,9 +310,9 @@ def test_run_hint_quotes_names_with_spaces():
 
     info = pg.ExeInfo(Path("penhmain (1).exe"), "windows", "x86-64")
     hint = pg.run_hint(info, "caso uno.in", host="windows")
-    assert '"penhmain (1).exe" < "caso uno.in"' in hint and "no en PowerShell" in hint
+    assert '"penhmain (1).exe" < "caso uno.in"' in hint and "not in PowerShell" in hint
     assert pg.run_hint(pg.ExeInfo(Path("penhmain.exe"), "windows"), "caso.in", host="windows") == \
-        "en cmd: «penhmain < caso.in»; en PowerShell: «cmd /c \"penhmain < caso.in\"»"
+        "in cmd: “penhmain < caso.in”; in PowerShell: “cmd /c \"penhmain < caso.in\"”"
 
 
 # -- materiales y geometría -----------------------------------------------------------------------------------------

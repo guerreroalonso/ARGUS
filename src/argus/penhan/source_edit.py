@@ -21,8 +21,9 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
 
-from .inputfile import BodyRef, InDocument, SourceDef
+from .inputfile import SRNUCL_WIDTH, BodyRef, InDocument, SourceDef
 
 DEFAULT_NUCLIDE = "nucleido.nuc"
 
@@ -108,6 +109,34 @@ def active_bodies(doc: InDocument, geo) -> set[int]:
 
 
 MAX_SOURCE_BODIES = 200  # MKBS de penhmain.f: más líneas SBODY son el error 3009 («Too many bodies in the list»)
+NUCLIDE_MAX = SRNUCL_WIDTH  # caracteres del nombre del .nuc que lee penhmain en una línea SRNUCL
+
+
+def nuclide_files(*folders) -> list[str]:
+    """Los ficheros .nuc (formato PenNuc) que hay en esas carpetas y, de cada una que sea la base de datos de penhan,
+    en su ``nucleide-files`` (``Co-60.nuc``…), sin repetir y en orden: para proponerlos al elegir el nucleido de una
+    fuente radiactiva (0.22.0: había que saberse el nombre y escribirlo). Las carpetas que no existen no cuentan."""
+    import os
+    import re
+
+    names: dict[str, str] = {}
+    for folder in folders:
+        if not folder:
+            continue
+        for d in (os.path.join(str(folder), "nucleide-files"), str(folder)):
+            try:
+                found = os.listdir(d)
+            except OSError:
+                continue
+            for name in found:
+                if name.lower().endswith(".nuc") and len(name) <= NUCLIDE_MAX and os.path.isfile(os.path.join(d, name)):
+                    names.setdefault(name.casefold(), name)
+
+    def key(name: str):  # «Co-57» antes que «Co-60», y «I-125» antes que «In-111»
+        m = re.match(r"([A-Za-z]+)-?(\d+)(.*)", name)
+        return (m.group(1).casefold(), int(m.group(2)), m.group(3).casefold()) if m else (name.casefold(), 0, "")
+
+    return sorted(names.values(), key=key)
 
 
 def unresolved_refs(doc: InDocument, geo) -> list[dict]:
@@ -203,13 +232,151 @@ def box_contains(src: SourceDef, lo: Sequence[float], hi: Sequence[float]) -> bo
 
 
 # ---------------------------------------------------------------------------
+# De dónde salen las partículas de una fuente extensa (0.22.0)
+# ---------------------------------------------------------------------------
+
+EMISSION_TRIES = 20000  # puntos que se sortean en la caja para estimarlo (unos ms con Numba)
+EMISSION_TRIES_SLOW = 4000  # sin Numba (LOCATE con NumPy)
+EMISSION_KEEP = 1500  # los que se guardan para dibujarlos
+SOURCE_WARN_TRIES = 200  # penhmain avisa cuando una partícula necesita más intentos (100 con una fuente radiactiva)
+
+
+@dataclass
+class EmissionSample:
+    """Dónde empezarían las partículas de una fuente extensa, sorteado como lo hace penhmain (SOURCE/SOURC0): puntos
+    uniformes en la caja SBOX y, con cuerpos activos (SBODY), solo los que LOCATE sitúa en uno de ellos."""
+
+    points: object  # (m, 3) los primeros puntos aceptados (cm), como mucho ``EMISSION_KEEP``
+    tried: int
+    accepted: int
+    box_volume: float  # cm³ (0 si la caja es plana: algún lado nulo)
+    restricted: bool  # hay cuerpos activos (si no, toda la caja emite)
+
+    @property
+    def fraction(self) -> float:
+        """La parte de la caja que emite: la eficiencia del sorteo de penhmain."""
+        return self.accepted / self.tried if self.tried else 0.0
+
+    @property
+    def fraction_error(self) -> float:
+        f, n = self.fraction, max(self.tried, 1)
+        return math.sqrt(max(f * (1.0 - f), 0.0) / n)
+
+    @property
+    def volume(self) -> float:
+        """Volumen que emite (cm³); 0 con una caja plana."""
+        return self.fraction * self.box_volume
+
+    @property
+    def tries(self) -> float:
+        """Puntos que sortea penhmain, de media, por cada partícula (inf si no acierta ninguno de los probados)."""
+        return 1.0 / self.fraction if self.accepted else math.inf
+
+    def warned(self, radioactive: bool = False) -> float:
+        """La fracción de las partículas con las que penhmain escribiría su aviso «the sampling of initial positions
+        may be very inefficient» (más de 200 intentos; 100 con una fuente radiactiva)."""
+        if not self.restricted:
+            return 0.0
+        n = SOURCE_WARN_TRIES // 2 if radioactive else SOURCE_WARN_TRIES
+        return (1.0 - self.fraction) ** n if self.accepted else 1.0
+
+
+def emission_sample(geo, src: SourceDef, active: Iterable[int], n: int | None = None, keep: int = EMISSION_KEEP,
+                    seed: int = 20221) -> EmissionSample | None:
+    """Sortea ``n`` puntos en la caja de la fuente extensa ``src`` como penhmain y dice cuántos valen (los que LOCATE
+    sitúa en un cuerpo activo; sin cuerpos activos, todos). None si la fuente no es extensa, la geometría no se lee o
+    algún número de la fuente no es finito."""
+    import numpy as np
+
+    if src is None or not src.extended or src.from_psf or geo is None or not getattr(geo, "ok", False):
+        return None
+    c = np.asarray(src.position, dtype=float)
+    size = np.abs(np.asarray(src.box, dtype=float))
+    if not (np.all(np.isfinite(c)) and np.all(np.isfinite(size))):
+        return None
+    active = {int(k) for k in active or ()}
+    from ..pengeom.extent import locator_for
+
+    loc = locator_for(geo)
+    if n is None:
+        n = EMISSION_TRIES if getattr(loc, "backend", "") == "numba" else EMISSION_TRIES_SLOW
+    rng = np.random.default_rng(seed)
+    with np.errstate(over="ignore", invalid="ignore"):
+        pts = c + (rng.random((int(n), 3)) - 0.5) * size
+        volume = float(np.prod(size))
+    if not np.all(np.isfinite(pts)) or not math.isfinite(volume):
+        return None
+    if active:
+        ok = np.isin(loc.locate(pts)[0], list(active))
+        good = pts[ok]
+    else:
+        good = pts
+    return EmissionSample(good[:keep].copy(), int(n), int(len(good)), volume, bool(active))
+
+
+def emission_sample_cached(geo, src: SourceDef, active: Iterable[int]) -> EmissionSample | None:
+    """``emission_sample`` guardado con la geometría mientras no cambien la caja ni los cuerpos activos (lo piden el
+    panel Fuente y las vistas en cada repintado)."""
+    if src is None or geo is None:
+        return None
+    try:
+        key = (tuple(float(v) for v in src.position), tuple(abs(float(v)) for v in src.box),
+               frozenset(int(k) for k in active or ()), bool(src.extended), bool(src.from_psf))
+    except (TypeError, ValueError):
+        return None
+    cached = getattr(geo, "_argus_emission", None)
+    if cached is not None and cached[0] == key:
+        return cached[1]
+    sample = emission_sample(geo, src, active)
+    try:
+        geo._argus_emission = (key, sample)
+    except (AttributeError, TypeError):  # pragma: no cover - geometría sin atributos libres
+        pass
+    return sample
+
+
+def emission_text(sample: EmissionSample | None, radioactive: bool = False) -> tuple[str, bool]:
+    """(Lo que se dice de una fuente extensa en el panel Fuente, si es un aviso): el volumen que emite, qué parte de
+    la caja es y cuántos puntos sortea penhmain por partícula."""
+    if sample is None:
+        return "", False
+    from ..core.numfmt import fmt_num
+
+    def cm3(v: float) -> str:  # «3,410 cm³», «12.5 cm³», «0.0021 cm³»
+        r = float(f"{v:.3g}")
+        return (f"{r:,.0f}" if 1e3 <= abs(r) < 1e9 else fmt_num(r, 3)) + " cm³"
+
+    f = sample.fraction
+    if not sample.restricted:
+        vol = f" ({cm3(sample.box_volume)})" if sample.box_volume > 0 else ""
+        return f"The whole box emits{vol}, with the same probability at every point.", False
+    if not sample.accepted:
+        return (f"None of {sample.tried:,} points sampled in the box is in an active body: the box and the active "
+                "bodies do not overlap, or only in a very small part (penhmain would keep trying points without "
+                "end, or almost).", True)
+    pct = f"{100 * f:.3g} %"
+    vol = f"≈ {cm3(sample.volume)}, " if sample.box_volume > 0 else ""
+    text = f"Emitting volume: {vol}{pct} of the box."
+    if f >= 0.995:
+        return text, False
+    text += f" penhmain samples ≈ {fmt_num(sample.tries, 3)} points per particle"
+    w = sample.warned(radioactive)
+    if w >= 0.01:
+        n = SOURCE_WARN_TRIES // 2 if radioactive else SOURCE_WARN_TRIES
+        return (text + f", and writes its warning “the sampling of initial positions may be very inefficient” for "
+                f"{100 * w:.2g} % of them (more than {n} tries): unavoidable with a box around thin or small bodies; "
+                "it only costs time.", True)
+    return text + ".", False
+
+
+# ---------------------------------------------------------------------------
 # Operaciones
 # ---------------------------------------------------------------------------
 
 def set_particle(doc: InDocument, kparp: int, nuclide: str | None = None) -> None:
     kparp = int(kparp)
     if not 0 <= kparp <= 5:
-        raise ValueError("KPARP debe estar entre 0 y 5")
+        raise ValueError("KPARP must be between 0 and 5")
     doc.set("SKPAR", [kparp])
     if kparp == 0:
         current = doc.first("SRNUCL")
@@ -228,6 +395,23 @@ def set_energy(doc: InDocument, energy_ev: float) -> None:
     doc.remove("SPECTR")
     doc.remove("SLINES")
     doc.set("SENERG", [clean(energy_ev)])
+
+
+def set_polarization(doc: InDocument, stokes: Sequence[float] | None) -> None:
+    """Fotones primarios polarizados: ``SGPOL SP1 SP2 SP3`` (parámetros de Stokes: polarización lineal a 45° de
+    acimut, circular y lineal a 0°). Con los tres a cero (o None) se quita la línea: penhmain 2025 solo activa la
+    polarización si alguno pasa de 1e-16. El grado de polarización, √(SP1² + SP2² + SP3²), no puede pasar de 1."""
+    vals = [clean(float(v)) for v in (stokes or (0.0, 0.0, 0.0))]
+    if len(vals) != 3:
+        raise ValueError("SGPOL needs the three Stokes parameters SP1, SP2 and SP3")
+    if not all(math.isfinite(v) for v in vals):
+        raise ValueError("The Stokes parameters must be finite numbers")
+    if math.sqrt(sum(v * v for v in vals)) > 1.0 + 1e-9:
+        raise ValueError("The degree of polarization, √(SP1² + SP2² + SP3²), cannot be greater than 1")
+    if max(abs(v) for v in vals) <= 1e-16:
+        doc.remove("SGPOL")
+        return
+    doc.set("SGPOL", vals)
 
 
 def set_position(doc: InDocument, pos: Sequence[float]) -> None:
@@ -305,7 +489,7 @@ def set_emission(doc: InDocument, kind: str, theta: float = 0.0, phi: float = 0.
     """
     if kind == "rect":
         if rect is None:
-            raise ValueError("SRECTA necesita θL, θU, φL y φU")
+            raise ValueError("SRECTA needs θL, θU, φL and φU")
         doc.remove("SCONE")
         doc.set("SRECTA", [clean(v, 10) for v in rect])
         return
@@ -317,7 +501,7 @@ def set_emission(doc: InDocument, kind: str, theta: float = 0.0, phi: float = 0.
     elif kind == "cone":
         al = min(180.0, max(0.0, clean(alpha, 10)))
     else:
-        raise ValueError(f"tipo de emisión desconocido: {kind}")
+        raise ValueError(f"unknown emission type: {kind}")
     doc.remove("SRECTA")
     doc.set("SCONE", [th, ph, al])
 

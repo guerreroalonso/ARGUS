@@ -52,7 +52,7 @@ def test_the_placeholders_say_what_penhmain_does(qtbot, tmp_path):
     assert sec.dumpto.placeholderText() == "dump.dmp" and sec.dumpp.placeholderText() == "86400"
     in2, doc2 = case(tmp_path / "b", NO_DUMPTO + (("DUMPP  30", "DUMPP  1e12"),), resume=None)
     sec.set_context(doc2, None, in2.parent)
-    assert sec.dumpto.placeholderText() == "(sin volcado)"
+    assert sec.dumpto.placeholderText() == "(no dump file)"
 
 
 def test_empty_state_rows_take_no_room(qtbot, tmp_path):
@@ -62,12 +62,13 @@ def test_empty_state_rows_take_no_room(qtbot, tmp_path):
     assert not sec.form.isRowVisible(sec.resume_state) and not sec.form.isRowVisible(sec.dumpto_state)
     in2, doc2 = case(tmp_path / "b")
     sec.set_context(doc2, None, in2.parent)
-    assert sec.form.isRowVisible(sec.resume_state) and "no existe: se empieza desde cero" in sec.resume_state.text()
+    assert sec.form.isRowVisible(sec.resume_state) and \
+        "does not exist: the simulation starts from scratch" in sec.resume_state.text()
 
 
-@pytest.mark.parametrize("text, expected", [(None, "desde cero (RESUME sin volcado)"),
-                                            ("good", "reanuda de dump.dmp"),
-                                            ("cut", "RESUME: penhmain se detendría")])
+@pytest.mark.parametrize("text, expected", [(None, "from scratch (RESUME without dump file)"),
+                                            ("good", "resumes from dump.dmp"),
+                                            ("cut", "RESUME: penhmain would stop")])
 def test_the_header_says_it_resumes_only_when_penhmain_does(qtbot, tmp_path, text, expected):
     good = dump()
     in_path, doc = case(tmp_path, dump_text={"good": good, "cut": _cut(good, 40)}.get(text))
@@ -76,10 +77,10 @@ def test_the_header_says_it_resumes_only_when_penhmain_does(qtbot, tmp_path, tex
 
 
 @pytest.mark.parametrize("how, expected", [
-    ("blank", "Quite el blanco"),
-    ("ipsf", "se detendría"),
-    ("done", "ya está terminada"),
-    ("foreign", "escribiría «Empty.» encima"),
+    ("blank", "Remove the blank"),
+    ("ipsf", "would stop"),
+    ("done", "is already finished"),
+    ("foreign", "would write “Empty.” over it"),
 ])
 def test_the_resume_state_says_what_the_messages_say(qtbot, tmp_path, how, expected):
     """«Trabajo» decía «300 partículas simuladas con esta configuración» con un nombre con un blanco delante (penhmain
@@ -92,7 +93,7 @@ def test_the_resume_state_says_what_the_messages_say(qtbot, tmp_path, how, expec
         (in_path.parent / "psf-impdet.dat").write_text(" #  Results from PENHMAIN.\n #\n")
     sec = _job(qtbot, doc, in_path.parent)
     assert expected in sec.resume_state.text(), sec.resume_state.text()
-    assert "con esta configuración" not in sec.resume_state.text()
+    assert "with this configuration" not in sec.resume_state.text()
 
 
 def test_the_dump_fields_have_one_name_for_undo(qtbot, tmp_path):
@@ -111,7 +112,7 @@ def test_the_dump_fields_have_one_name_for_undo(qtbot, tmp_path):
         field.setText("otro.dmp")
         field.setModified(True)
         field.editingFinished.emit()
-    assert names == ["Fichero del volcado", "Fichero del volcado"]
+    assert names == ["Dump file", "Dump file"]
 
 
 def test_a_long_name_is_not_cut_without_saying_it(qtbot):
@@ -149,22 +150,22 @@ def test_the_follow_period_can_be_emptied_and_zero_stops_following(qtbot, tmp_pa
         sec.every.setText(value)
         sec.every.setModified(True)
         sec.every.editingFinished.emit()
-        assert edits and edits[-1][0] == "Quitar: Seguir la simulación", (value, edits)
+        assert edits and edits[-1][0] == "Remove: Follow the simulation while it runs", (value, edits)
         edits[-1][1](doc)
         assert sc.value(doc, "DUMPP") is None and sc.text(doc, "DUMPTO") is None and gl.follow_period(doc) is None
     sec.every.setText("-5")
     sec.every.setModified(True)
     sec.every.editingFinished.emit()
-    assert sec.every.toolTip() == "el valor mínimo es 0"
+    assert sec.every.toolTip() == "the minimum value is 0"
 
 
 # ---------------------------------------------------------------------------------------------------------------------
 # V3: «Ejecutar»
 # ---------------------------------------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("how, expected", [("cut", "está incompleto: penhmain se detendría"),
-                                           ("title", "es de otra simulación (otro título): penhmain se detendría"),
-                                           ("done", "ya está terminada")])
+@pytest.mark.parametrize("how, expected", [("cut", "is incomplete: penhmain would stop"),
+                                           ("title", "is from another simulation (another title): penhmain would stop"),
+                                           ("done", "is already finished")])
 def test_ejecutar_says_what_penhmain_will_do_with_the_dump(qtbot, tmp_path, how, expected):
     """«Ejecutar» decía «penhmain empieza desde cero» con un volcado cortado y «penhmain sigue la simulación guardada»
     con el de otro título (penhmain se detiene en los dos)."""
@@ -173,7 +174,7 @@ def test_ejecutar_says_what_penhmain_will_do_with_the_dump(qtbot, tmp_path, how,
     in_path, _doc = case(tmp_path, dump_text=text)
     dlg = _run_dialog(qtbot, in_path)
     shown = dlg.files_state.text()
-    assert expected in shown and "empieza desde cero" not in shown and "sigue la simulación guardada" not in shown, \
+    assert expected in shown and "starts from scratch" not in shown and "continues the simulation saved" not in shown, \
         shown
     assert not dlg.prev_box.isVisibleTo(dlg)
 
@@ -192,8 +193,9 @@ def test_the_dose_note_without_a_grid_in_the_in(qtbot, tmp_path):
     qtbot.addWidget(s)
     s.set_context(doc, None, in_path.parent)
     note = s.resume_note.text()
-    assert "seguirá calculando la dosis en la rejilla del volcado" in note and "no con esta" not in note, note
-    assert "aunque el .in no tenga ninguna" in note
+    assert "will go on calculating the dose in the grid of the dump file" in note and "not with this one" not in note, \
+        note
+    assert "although the .in has none" in note
 
 
 def test_the_outputs_note_says_follow_still_counts(tmp_path):
@@ -201,7 +203,7 @@ def test_the_outputs_note_says_follow_still_counts(tmp_path):
 
     in_path, doc = case(tmp_path, dump_text=dump())
     note = resume_note(doc, in_path.parent)
-    assert "«Seguir la simulación» sí cuentan" in note and "sus detectores" in note
+    assert "“Follow the simulation while it runs” do count" in note and "their grids, bins and detectors" in note
     assert "IPSF 1" in CARDS_BY_KEY["seguir"].files
 
 
@@ -210,4 +212,4 @@ def test_the_help_of_the_outputs_menu_does_not_offer_tracks(qtbot):
 
     w = MainWindow()
     qtbot.addWidget(w)
-    assert "trayectorias" not in w.act_outputs.toolTip()
+    assert "track" not in w.act_outputs.toolTip().lower()  # (particle tracks, LTRACK)

@@ -110,7 +110,7 @@ def test_dragging_a_corner_in_the_slice_keeps_the_voxel(qtbot, window):
     g = got[-1]
     assert g.x[2] == 24 and g.x[1] == pytest.approx(-10.0 + 24 * 20.0 / 21, abs=1e-4)
     assert g.z == (0.0, 25.5, 51) and g.y == BOX.y
-    assert "vóxeles de" in v._drag_info
+    assert "voxels of" in v._drag_info
     # Con Ctrl: los mismos intervalos (cambia el vóxel).
     v._drag_modifiers = Qt.KeyboardModifier.ControlModifier
     v._drag_grid(QPointF(x, y), True)
@@ -137,8 +137,8 @@ def test_voxels_are_drawn_in_the_slice_when_they_are_big_enough(qtbot, window, m
                 v.scale = scale
                 v.grab()
     assert calls  # la caja, en los cortes que la cortan
-    assert svm.SliceViewWidget._voxel_text(BOX) == "vóxel 0,952 × 0,952 × 0,5 cm"
-    assert "anillos de 0,5 cm" in svm.SliceViewWidget._voxel_text(sc.DoseGrid(z=(0.0, 20.0, 40), r=(10.0, 20)))
+    assert svm.SliceViewWidget._voxel_text(BOX) == "voxel 0.952 × 0.952 × 0.5 cm"
+    assert "rings of 0.5 cm" in svm.SliceViewWidget._voxel_text(sc.DoseGrid(z=(0.0, 20.0, 40), r=(10.0, 20)))
 
 
 @pytest.mark.gui

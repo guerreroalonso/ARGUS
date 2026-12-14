@@ -104,7 +104,8 @@ def test_overlapping_body_cannot_be_added(qtbot, window, case_dir, monkeypatch):
     nb = w.session.geo.nbodys
     seen = accept_dialog(w, monkeypatch, radius="100")
     w.add_body_dialog(1, np.array([0.0, 0.0, 450.0]))  # asoma por arriba del cubo
-    assert not seen["ok"] and "No cabe entero" in seen["message"] and "caería en Cuerpo «2»" in seen["message"]
+    assert not seen["ok"] and "It does not fit entirely" in seen["message"] \
+        and "would fall in Body “2”" in seen["message"]
     assert w.session.geo.nbodys == nb and not w.geo_ctrl.dirty
 
 
@@ -121,7 +122,7 @@ def test_undo_order_across_in_and_geo(qtbot, window, case_dir, monkeypatch):
     assert "Mover la fuente otra vez" in w.act_undo.text()
     w.undo()
     assert w.input.doc.model.source.position == (1.0, 2.0, -50.0) and w.session.geo.nbodys == nb
-    assert "Añadir caja" in w.act_undo.text()
+    assert "Add a box" in w.act_undo.text()
     w.undo()
     assert w.session.geo.nbodys == nb - 1
     w.undo()
@@ -178,15 +179,15 @@ def test_delete_body_from_the_context_menu(qtbot, window, case_dir, monkeypatch)
 
     monkeypatch.setattr(w, "_exec_menu", fake_exec)
     w._on_context_menu(None, np.array([0.0, 0.0, 250.0]), new.index)
-    assert any(t.startswith("Añadir un cuerpo aquí") for t in captured["actions"])
-    delete = next(a for t, a in captured["actions"].items() if t.startswith("Eliminar"))
+    assert any(t.startswith("Add a body here") for t in captured["actions"])
+    delete = next(a for t, a in captured["actions"].items() if t.startswith("Delete"))
     w._answers["question"] = QMessageBox.StandardButton.Yes
     delete.trigger()
     assert w.session.geo.find_body("3") is None
     assert w.session.locator.locate(np.array([[0.0, 0.0, 250.0]]))[1][0] == 1  # el cubo ocupa su sitio
     # Menú del árbol: añadir dentro de la envolvente.
     w._on_tree_menu(w.tree.visualItemRect(w.tree.topLevelItem(0)).center())
-    assert any(t.startswith("Añadir un cuerpo") for t in captured["actions"])
+    assert any(t.startswith("Add a body") for t in captured["actions"])
 
 
 def test_geometry_with_errors_is_not_editable(qtbot, window, tmp_path):

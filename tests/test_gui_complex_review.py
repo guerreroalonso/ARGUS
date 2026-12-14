@@ -181,7 +181,8 @@ def test_new_asks_before_dropping_and_a_new_block_survives_clicks(qtbot, window,
     b.t_surf.field.setText("6")
     b.t_surf.add()
     b.buttons["add"].click()
-    assert cw.new_tab == bk.TAB_BODY and "Ya hay" in cw.status.text() and "Ya hay" in b.message.text()
+    assert cw.new_tab == bk.TAB_BODY and "There is already" in cw.status.text()
+    assert "There is already" in b.message.text()
     assert not errors
 
 
@@ -221,7 +222,7 @@ def test_modify_that_removes_bodies_asks_with_the_lines(qtbot, window, tmp_path,
     QMessageBox.question = staticmethod(lambda *a, **k: seen.append(a[2]) or NO)
     try:
         c.buttons["modify"].click()
-        assert seen and "EDBODY 4" in seen[0] and "ENDETC" in seen[0] and "2 líneas" in seen[0]
+        assert seen and "EDBODY 4" in seen[0] and "ENDETC" in seen[0] and "2 lines" in seen[0]
         assert "MODULE  (  M1)" in w.geo_ctrl.text  # «no»: nada cambia
         QMessageBox.question = staticmethod(lambda *a, **k: YES)
         c.buttons["modify"].click()
@@ -256,10 +257,10 @@ def test_move_says_what_changes_in_the_in(qtbot, window, stack, errors):  # noqa
     first = bk.editable_blocks(w.session.doc)[0]
     cw.select_block(first)
     cw.move_block(-1)
-    assert "ya es el primer bloque" in cw.status.text()
+    assert "is already the first block" in cw.status.text()
     cw.select_block(_index(w, "MODULE (3)"))
     cw.move_block(+1)
-    assert "bajado" in cw.status.text() or "último" in cw.status.text()
+    assert "moved down" in cw.status.text() or "the last block" in cw.status.text()
     assert not errors
 
 
@@ -425,10 +426,10 @@ def test_an_undeclared_material_is_said(qtbot, window, stack, errors):  # noqa: 
     cw.select_block(_index(w, "BODY (1)"))
     b = cw.tab_widgets[bk.TAB_BODY]
     _type(b.material, "7")
-    assert "no está en el .in" in b.material_name.text()
+    assert "not in the .in" in b.material_name.text()
     cw.chk_preview.setChecked(False)
     b.buttons["modify"].click()
-    assert "Atención" in cw.status.text() and "MFNAME" in cw.status.text()
+    assert "Warning" in cw.status.text() and "MFNAME" in cw.status.text()
     assert not errors
 
 
@@ -441,8 +442,8 @@ def test_errors_in_an_included_file_name_it(qtbot, window, tmp_path, errors):  #
                                     encoding="latin-1")
     w.open_file(tmp_path / "m.geo", with_input=False)
     cw = _enter(w, qtbot)
-    assert "inc.geo, línea" in cw.status.text()
-    assert "deshaga" not in cw.status.text()  # (no hay nada que deshacer)
+    assert "inc.geo, line" in cw.status.text()
+    assert "undo" not in cw.status.text()  # (no hay nada que deshacer)
     assert not errors
 
 

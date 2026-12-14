@@ -100,7 +100,7 @@ def test_3d_dose_map_is_placed_by_its_indices():
     i, j, k = (int(v) - 1 for v in row[7:10])
     assert g.value[i, j, k] == pytest.approx(row[3] if row[3] > 1e-35 else 0.0)
     assert g.err[i, j, k] == pytest.approx(row[4] / 3.0)
-    assert "Energía depositada" in g.extra
+    assert "Deposited energy" in g.extra
     # z-dose.dat son los vóxeles centrales de la caja (media ponderada por la masa de 3x3 vóxeles, agua uniforme)
     z = read_output(RES / "caja/z-dose.dat").series[0].y
     assert np.allclose(z, g.value[4:7, 4:7, :].mean(axis=(0, 1)), rtol=2e-5)
@@ -119,33 +119,33 @@ def test_cylinder_sphere_and_ct_maps():
     assert ct.geometry == "ct" and ct.shape == (8, 6, 12) and ct.meta["ct_local"]
     assert np.allclose(ct.edges[1][[0, -1]], [0, 6])
     dvh = read_output(RES / "tac/ct-dvh.dat")
-    assert dvh.get("acumulado").y[0] <= 1.0 and dvh.meta["max_dose"] > 0
+    assert dvh.get("cumulative").y[0] <= 1.0 and dvh.meta["max_dose"] > 0
 
 
 def test_detectors_and_emerging_particles():
     spc = read_output(RES / "caja/spc-impdet-02.dat")
     assert spc.log_x and spc.meta["detector"] == 2 and [s.name for s in spc.nonempty()][0] == "total"
     fln = read_output(RES / "caja/fln-impdet-02.dat")
-    assert fln.y_unit == "cm/(eV·partícula)"
+    assert fln.y_unit == "cm/(eV·particle)"
     ang = read_output(RES / "caja/spc-angdet-02.dat")
     assert [s.particle for s in ang.series] == [2]  # ADKPAR 2: solo fotones
     ed = read_output(RES / "caja/spc-enddet-01.dat")
     area = float(np.sum(ed.series[0].y * np.diff(ed.edges)))
     assert area == pytest.approx(read_summary(RES / "caja/penhmain-res.dat").enddet_area[1].value, rel=1e-4)
     a = read_output(RES / "caja/angle.dat")
-    assert a.geometry == "angles" and a.shape == (30, 4) and a.meta["main"] == "fotones"
+    assert a.geometry == "angles" and a.shape == (30, 4) and a.meta["main"] == "photons"
     pa = read_output(RES / "caja/polar-angle-ph.dat")
-    assert pa.get("energía media").weight_of == "fotones" and pa.get("energía media").unit == "eV"
+    assert pa.get("mean energy").weight_of == "photons" and pa.get("mean energy").unit == "eV"
 
 
 def test_source_spectra():
     lines = read_output(RES / "caja/psource.dat")
     assert lines.discrete and np.allclose(lines.x, [3.2e4, 6.617e5])
-    assert lines.get("definido").y.sum() == pytest.approx(1.0, rel=1e-5)
+    assert lines.get("defined").y.sum() == pytest.approx(1.0, rel=1e-5)
     hist = read_output(RES / "cilindro/psource.dat")
-    assert np.allclose(hist.edges, [4.8e7, 4.9e7, 5.0e7]) and hist.get("definido").y[1] == pytest.approx(6e-7)
+    assert np.allclose(hist.edges, [4.8e7, 4.9e7, 5.0e7]) and hist.get("defined").y[1] == pytest.approx(6e-7)
     u = read_output(RES / "esfera/usource.dat")
-    assert u.y_unit == "1/(eV·desintegración)" and u.edges[0] == 0.0
+    assert u.y_unit == "1/(eV·decay)" and u.edges[0] == 0.0
 
 
 def test_eprof_maps_fluence_and_tracks_and_psf():
@@ -173,7 +173,7 @@ def test_summary():
     assert s.secondaries[(1, "abs")].value == pytest.approx(1.40635)
     assert s.dose_uncertainty_pct == pytest.approx(8.875862) and s.last_seeds == (923293763, 869407497)
     e = read_summary(RES / "esfera/penhmain-res.dat")
-    assert e.per_decay and e.primary_name.startswith("desintegraciones") and not e.fractions
+    assert e.per_decay and e.primary_name.startswith("decays") and not e.fractions
 
 
 def test_combining_runs_reproduces_penhmain_sum():
@@ -292,4 +292,4 @@ def test_units_and_normalization():
     assert Normalization("point", point=0.5).factor(x, y) == pytest.approx(40.0)
     assert Normalization("area").factor(x, y, np.array([-0.5, 0.5, 1.5, 2.5])) == pytest.approx(1 / 7)
     assert Normalization("activity", activity=1e3, duration=60).factor(x, y) == pytest.approx(6e4)
-    assert Normalization("raw").label(per_decay=True) == "por desintegración"
+    assert Normalization("raw").label(per_decay=True) == "per decay"

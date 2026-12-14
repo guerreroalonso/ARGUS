@@ -104,8 +104,8 @@ def _own_box(geo: CompiledGeometry, kb: int):
 def _element_of(geo: CompiledGeometry, kb: int) -> Element:
     b = geo.body(kb)
     if b.origin == "clone":
-        raise EditError(f"{body_title(geo, kb)} es un clon: para copiar algo que contiene clones, conviértalos "
-                        "antes en copias independientes.")
+        raise EditError(f"{body_title(geo, kb)} is a clone; to copy something that contains clones, convert them into "
+                        "independent copies first.")
     return editable_body(geo, kb)
 
 
@@ -115,19 +115,19 @@ class _Tree:
     def __init__(self, doc: GeoDocument, geo: CompiledGeometry, kb: int):
         self.doc, self.geo, self.kb = doc, geo, kb
         if contains_ct(geo, kb):
-            raise EditError("Contiene la caja CT y PENGEOM admite un solo CT: no se puede duplicar.")
+            raise EditError("It contains the CT box and PENGEOM accepts only one CT; it cannot be duplicated.")
         top = _element_of(geo, kb)
         # Un cuerpo o un módulo que sus superficies no cierran no se puede copiar: las copias, desplazadas, podrían
         # quedar encima de otras cosas fuera de lo que se comprueba (hasta 0.17.2, un módulo abierto sí se dejaba).
         lo, hi = _own_box(geo, kb)
         if not (np.all(np.isfinite(lo)) and np.all(np.isfinite(hi))):
-            kind = "un volumen cerrado" if not geo.body(kb).is_module else "un módulo cerrado"
-            raise EditError(f"{body_title(geo, kb)} no es {kind} (sus superficies no lo acotan): no se puede "
-                            "duplicar.")
+            kind = "a closed volume" if not geo.body(kb).is_module else "a closed module"
+            raise EditError(f"{body_title(geo, kb)} is not {kind} (its surfaces do not bound it); it cannot be "
+                            "duplicated.")
         stars = starred_surfaces(geo, kb)
         if stars:
-            raise EditError(f"Usa superficies SURFACE* (n.º {', '.join(map(str, stars[:5]))}), que no se mueven: "
-                            "no se puede duplicar.")
+            raise EditError(f"It uses SURFACE* surfaces (no. {', '.join(map(str, stars[:5]))}), which do not move; it "
+                            "cannot be duplicated.")
         members = solid_bodies(geo, kb)
         self.members = members
         # Las etiquetas, con sus cuatro columnas (como PENGEOM: «   1» y «1   » son distintas): ``label_key``.
@@ -139,8 +139,9 @@ class _Tree:
         for el in self.elements.values():
             for r in el.items:
                 if not r.is_surface and label_key(r.label) not in self.elements:
-                    raise EditError(f"«{_lab(el.label)}» está recortado por «{_lab(r.label)}», que no está dentro de "
-                                    f"{body_title(geo, kb)}: conviértalo antes en módulo o duplique el contenedor.")
+                    raise EditError(f"“{_lab(el.label)}” is limited by “{_lab(r.label)}”, which is not inside "
+                                    f"{body_title(geo, kb)}; convert it into a module first or duplicate the "
+                                    "container.")
         # Los que están en el sistema de la madre del de arriba («de primer nivel») y los que van dentro de
         # un módulo copiado (se copian tal cual).
         self.frame_level = {lab for lab, el in self.elements.items()
@@ -153,8 +154,8 @@ class _Tree:
                 if r.is_surface:
                     s = label_key(r.label)
                     if s in self.surface_frame and self.surface_frame[s] != moves:
-                        raise EditError(f"La superficie «{s.strip()}» la comparten elementos de niveles distintos: no "
-                                        "se puede duplicar (edite el fichero).")
+                        raise EditError(f"Surface “{s.strip()}” is shared by elements of different levels; it cannot "
+                                        "be duplicated (edit the file).")
                     self.surface_frame[s] = moves
         self.top = top
 
@@ -222,8 +223,8 @@ def _copy_tree(tree: _Tree, motion: Frame, taken_b: set[str], taken_s: set[str],
                 changed = {k: v for k, v in vals.items() if abs(v - old[k]) > 1e-12 * max(1.0, abs(old[k]))}
                 for p in c.transform:
                     if p.name in changed and p.name in keep:
-                        notes.append(f"{p.name} del módulo «{_lab(el.label)}» usaba PARINP({p.ipar}); en la copia es "
-                                     "un número.")
+                        notes.append(f"{p.name} of module “{_lab(el.label)}” used PARINP({p.ipar}); in the copy it is "
+                                     "a number.")
                         p.ipar = 0
                 if changed:
                     set_transform(c, changed)
@@ -266,17 +267,17 @@ def check_copies(geo: CompiledGeometry, locator, kb: int, step, count: int, cont
 
     step = np.asarray(step, dtype=float)
     if not np.all(np.isfinite(step)) or not np.any(step != 0.0):
-        return PlacementCheck(False, "Las copias tienen que ir desplazadas (el desplazamiento es cero).", 1.0)
+        return PlacementCheck(False, "The copies must be shifted (the translation is zero).", 1.0)
     lo, hi = members_box(geo, kb, extent, bounds)  # con lo que asoman sus cuerpos limitantes (también se copian)
     rng = np.random.default_rng(seed)
     solid = solid_bodies(geo, kb)
     mine, missing = sample_members(geo, locator, kb, lo, hi, n, rng, bounds)
     if missing:
         names = ", ".join(body_title(geo, k) for k in missing[:3])
-        return PlacementCheck(False, f"No se ha podido comprobar dónde quedarían las copias de {names} (no se ha "
-                                     "podido muestrear: ¿está vacío?).", 1.0, {k: 1.0 for k in missing})
+        return PlacementCheck(False, f"Could not check where the copies of {names} would be (it could not be sampled: "
+                                     "is it empty?).", 1.0, {k: 1.0 for k in missing})
     if len(mine) == 0:
-        return PlacementCheck(False, "No se ha podido muestrear el volumen del elemento.", 1.0)
+        return PlacementCheck(False, "Could not sample the volume of the element.", 1.0)
     p_lo, p_hi = mine.min(axis=0), mine.max(axis=0)
     if np.all(np.isfinite(lo)) and np.all(np.isfinite(hi)) and np.all(hi >= lo):
         p_lo, p_hi = np.minimum(p_lo, lo), np.maximum(p_hi, hi)
@@ -294,10 +295,11 @@ def check_copies(geo: CompiledGeometry, locator, kb: int, step, count: int, cont
             for b in ib2[bad]:
                 offenders[int(b)] = offenders.get(int(b), 0.0) + 1.0 / len(moved)
             worst = sorted(offenders.items(), key=lambda kv: -kv[1])[:3]
-            names = ", ".join(f"{body_title(geo, b) if b <= geo.nbodys else 'fuera de la geometría'} "
-                              f"({100 * f:.1f} %)" for b, f in worst)
-            which = "La copia" if count == 1 else f"La copia {k}"
-            return PlacementCheck(False, f"{which} se solaparía: {100 * frac:.1f} % de su volumen caería en {names}.",
+            names = ", ".join(f"{body_title(geo, b) if b <= geo.nbodys else 'the space outside the geometry'} "
+                              f"({100 * f:.1f}%)" for b, f in worst)
+            which = "The copy" if count == 1 else f"Copy {k}"
+            return PlacementCheck(False, f"{which} would overlap: {100 * frac:.1f}% of its volume would fall in "
+                                         f"{names}.",
                                   frac, offenders)
     # Lo que el muestreo no ve: láminas finas en el sitio de las copias (con rayos).
     from .edit import thin_message
@@ -311,8 +313,8 @@ def check_copies(geo: CompiledGeometry, locator, kb: int, step, count: int, cont
         msg = thin_message(geo, found)
         if msg is not None:
             return msg
-    what = "La copia cabe" if count == 1 else f"Las {count} copias caben"
-    return PlacementCheck(True, f"{what} en el espacio libre del contenedor.")
+    what = "The copy fits" if count == 1 else f"The {count} copies fit"
+    return PlacementCheck(True, f"{what} in the free space of the container.")
 
 
 def duplicate(doc: GeoDocument, geo: CompiledGeometry, kb: int, step, count: int = 1, container: int | None = None,
@@ -327,16 +329,16 @@ def duplicate(doc: GeoDocument, geo: CompiledGeometry, kb: int, step, count: int
     from .edit import logical_parent
 
     if geo.document is not doc:
-        raise ValueError("La geometría compilada no es la de este documento.")
+        raise ValueError("The compiled geometry does not belong to this document.")
     if not 1 <= count <= MAX_COPIES:
-        raise EditError(f"El número de copias tiene que estar entre 1 y {MAX_COPIES}.")
+        raise EditError(f"The number of copies must be between 1 and {MAX_COPIES}.")
     step = np.asarray(step, dtype=float)
     if not np.all(np.isfinite(step)) or not np.any(step != 0.0):
-        raise EditError("Las copias tienen que ir desplazadas (el desplazamiento no puede ser cero).")
+        raise EditError("The copies must be shifted (the translation cannot be zero).")
     if container is None:
         container = logical_parent(geo, kb) or top_level(geo)
     if 1 <= container <= geo.nbodys and container in solid_bodies(geo, kb):
-        raise EditError("Las copias no pueden ir dentro del propio elemento: elija un contenedor de fuera.")
+        raise EditError("The copies cannot go inside the element itself; choose a container outside it.")
     if linked:
         return Copies(_clone(doc, geo, kb, step, count, container, parinp))
     tree = _Tree(doc, geo, kb)
@@ -349,7 +351,7 @@ def duplicate(doc: GeoDocument, geo: CompiledGeometry, kb: int, step, count: int
     for k in range(1, count + 1):
         g = translation(k * step)
         motion = compose(inverse(f_copy), compose(g, f_orig))
-        suffix = "(copia)" if count == 1 else f"(copia {k})"
+        suffix = "(copy)" if count == 1 else f"(copy {k})"
         els, bmap, notes = _copy_tree(tree, motion, taken_b, taken_s, suffix, parinp)
         labels.notes += [n for n in notes if n not in labels.notes]  # (los mismos en cada copia: una vez)
         _insert_before(doc, cont_el, els)
@@ -387,13 +389,13 @@ def _clone(doc: GeoDocument, geo: CompiledGeometry, kb: int, step, count: int, c
     orig_label = el.label
     stars = starred_surfaces(geo, kb)
     if stars:
-        raise EditError("El módulo usa superficies SURFACE*: un clon las compartiría en su sitio (no se mueven). "
-                        "Use una copia independiente.")
+        raise EditError("The module uses SURFACE* surfaces; a clone would share them in place (they do not move). Use "
+                        "an independent copy.")
     anchor = _container_element(doc, geo, container)
     index = _insertion_index(doc, anchor)
     if doc.elements.index(el) >= index:
-        raise EditError("El clon tiene que ir después del original en el fichero y el contenedor elegido está "
-                        "antes: use una copia independiente.")
+        raise EditError("The clone must go after the original in the file, and the chosen container is before it; use "
+                        "an independent copy.")
     taken: set[str] = set()
     labels = []
     new_els = []
@@ -406,7 +408,7 @@ def _clone(doc: GeoDocument, geo: CompiledGeometry, kb: int, step, count: int, c
         if vals:
             set_transform(c, vals)
         name = " ".join((el.description or "").split())
-        set_description(c, f"clon de «{_lab(orig_label)}»" + (f" ({name})" if name else "")
+        set_description(c, f'clone of "{_lab(orig_label)}"' + (f" ({name})" if name else "")
                         + (f" {k}" if count > 1 else ""))
         new_els.append(c)
         labels.append(lab)
@@ -428,10 +430,10 @@ def materialize_clone(doc: GeoDocument, geo: CompiledGeometry, kb: int, parinp=N
 
     k_el = placeable(geo, kb)
     if not isinstance(k_el, CloneElement):
-        raise EditError("No es un clon.")
+        raise EditError("It is not a clone.")
     orig = geo.find_body(k_el.module_label)
     if orig is None:
-        raise EditError("No se encuentra el módulo original.")
+        raise EditError("The original module cannot be found.")
     tree = _Tree(doc, geo, orig.index)
     index = doc.elements.index(k_el)
     # Colocación del clon: B_K · T_K · A_O, con A_O lo ya aplicado al original al clonarlo.
@@ -442,7 +444,7 @@ def materialize_clone(doc: GeoDocument, geo: CompiledGeometry, kb: int, parinp=N
     # La copia va en el sistema de la madre del clon (B_K) con T' = T_K · A_O · T_O: el «movimiento» que
     # recibe el módulo de arriba al copiarlo es T_K · A_O.
     taken_b = {_lab(k_el.label)}
-    els, bmap, notes = _copy_tree(tree, compose(t_k, a_before), taken_b, set(), "(antes clon)", parinp)
+    els, bmap, notes = _copy_tree(tree, compose(t_k, a_before), taken_b, set(), "(formerly a clone)", parinp)
     # La copia de arriba toma la etiqueta del clon.
     top_old = label_key(tree.top.label)
     new_top = bmap[top_old]

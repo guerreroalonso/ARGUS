@@ -8,7 +8,7 @@
 * Cascada con WSL: un PID que ya es de otro proceso de Linux no se da por la ejecución ni se mata; una ejecución que
   lanza otra sesión de ARGUS no se lanza otra vez; sin esperar a WSL en la interfaz.
 * Los guiones retocados a mano se guardan en «.bak»; «Cancelar» durante la copia no ejecuta; los resultados de una
-  subcarpeta también se guardan en «anterior-…»; combinar.bat; la pista de penhmat con el fichero que no pudo leer.
+  subcarpeta también se guardan en «previous-…»; combine.bat; la pista de penhmat con el fichero que no pudo leer.
 """
 
 from __future__ import annotations
@@ -78,21 +78,22 @@ def test_a_material_name_with_a_leading_blank_stops_running(tmp_path):
     plan = rn.plan_run(in_path, doc, penhmain=_fake_penhmain(tmp_path / "programas"), launch_fn=native)
     it = next(i for i in plan.files.items if i.kind == "mat" and i.name == "water.mat")
     assert it.status == "blank" and it.lead == " " and it.lead_keyword == "MFNAME"
-    msg = ("el nombre de MFNAME empieza por un espacio (columna 8 en blanco): penhmain buscaría « water.mat», con el "
-           "espacio, y no lo encontraría; quite el espacio")
+    msg = ("the file name in MFNAME starts with a space (column 8 blank): penhmain would look for “ water.mat”, with "
+           "the space, and would not find it; remove the space")
     assert msg in plan.problems
     # Al preparar una carpeta de simulación, tampoco se copia: se dice.
     sim = sf.plan_folder(in_path, doc, tmp_path / "sim")
     assert [i.name for i in sim.blank] == ["water.mat"] and sim.blank[0] in sim.problems
-    assert "El nombre de MFNAME empieza por un espacio" in sf.summary(sim)
+    assert "The file name in MFNAME starts with a space" in sf.summary(sim)
 
 
 def test_a_geometry_name_with_two_leading_blanks(tmp_path):
     in_path, _doc = _case(tmp_path)
     doc = _edit(in_path, "GEOMFN caja.geo  ", "GEOMFN   caja.geo")
     plan = rn.plan_run(in_path, doc, penhmain=_fake_penhmain(tmp_path / "programas"), launch_fn=native)
-    assert any(p.startswith("el nombre de GEOMFN empieza por espacios (columna 8 en blanco): penhmain buscaría "
-                            "«  caja.geo», con los espacios") and p.endswith("quite los espacios")
+    # English plural agreement (was «espacios», «los espacios»): "spaces", "the spaces".
+    assert any(p.startswith("the file name in GEOMFN starts with spaces (column 8 blank): penhmain would look for "
+                            "“  caja.geo”, with the spaces") and p.endswith("remove the spaces")
                for p in plan.problems)
 
 
@@ -102,8 +103,8 @@ def test_resume_with_a_leading_blank_is_not_followed_and_does_not_run(tmp_path):
     doc = _edit(in_path, "DUMPTO dump.dmp ", "RESUME  dump.dmp\nDUMPTO dump.dmp ")
     plan = rn.plan_run(in_path, doc, penhmain=_fake_penhmain(tmp_path / "programas"), launch_fn=native)
     assert plan.resume is None and plan.resume_missing == "dump.dmp"
-    assert "espacio" in plan.resume_note
-    assert any(p.startswith("el nombre de RESUME empieza por un espacio") for p in plan.problems)
+    assert "space" in plan.resume_note
+    assert any(p.startswith("the file name in RESUME starts with a space") for p in plan.problems)
     # El volcado del usuario no es un resultado anterior que se mueva.
     assert all(p.name != "dump.dmp" for p in plan.previous)
 
@@ -124,7 +125,7 @@ def test_accented_names_with_a_linux_penhmain(tmp_path):
     doc = _edit(in_path, "MFNAME water.mat  ", "MFNAME pulmón.mat ")
     linux = _exe(tmp_path / "programas", ELF, "penhmain.x")
     plan = rn.plan_run(in_path, doc, penhmain=linux, launch_fn=native)
-    assert any("no encontraría «pulmón.mat»: el .in se guarda en Latin-1" in p for p in plan.problems)
+    assert any("would not find “pulmón.mat”: the .in is saved in Latin-1" in p for p in plan.problems)
     # Uno de Windows lee el .in con la página de códigos de Windows: lo encuentra.
     win = _exe(tmp_path / "otros", PE, "penhmain.exe")
     plan = rn.plan_run(in_path, doc, penhmain=win, launch_fn=native)
@@ -139,7 +140,7 @@ def test_windows_paths_with_a_linux_penhmain(tmp_path):
     linux = _exe(tmp_path / "programas", ELF, "penhmain.x")
     plan = rn.plan_run(in_path, doc, penhmain=linux, launch_fn=native)
     assert [i.name for i in plan.files.winpath] == ["mats\\water.mat"]
-    assert any("«\\» no separa carpetas; escriba «mats/water.mat»" in p for p in plan.problems)
+    assert any("“\\” does not separate folders; write “mats/water.mat”" in p for p in plan.problems)
 
 
 def test_classify_names_for_a_linux_penhmain():
@@ -172,7 +173,7 @@ def test_a_wsl_pid_of_another_process_is_neither_trusted_nor_killed(tmp_path, mo
     (bin_dir / "wsl.exe").write_text(FAKE_WSL)
     (bin_dir / "wsl.exe").chmod(0o755)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
-    run_dir = tmp_path / "cascada" / "run-02"
+    run_dir = tmp_path / "showers" / "run-02"
     run_dir.mkdir(parents=True)
     wsl = Launch("wsl", "de mentira")
     other = subprocess.Popen(["sleep", "60"], cwd=tmp_path, start_new_session=True)  # otro proceso, otra carpeta
@@ -322,18 +323,18 @@ def test_parallel_scripts_with_a_script_penhmain_use_wsl(tmp_path):
     b.exe_system, b.exe_name = "script", "penhmain.sh"  # un guion con «#!»: ARGUS lo ejecuta con WSL en Windows
     assert b.with_wsl
     assert "Start-Process -FilePath 'wsl.exe'" in bt.launch_ps1(b, 2)
-    assert "wsl.exe --cd $PSScriptRoot -e sh combinar.sh $Sum" in bt.combine_scripts(b)["combinar.ps1"]
+    assert "wsl.exe --cd $PSScriptRoot -e sh combine.sh $Sum" in bt.combine_scripts(b)["combine.ps1"]
 
 
 def test_combinar_bat_runs_the_powershell_script(tmp_path):
     b = _parallel(tmp_path)
-    for system, usage in (("windows", "C:\\ruta\\penhmain-sum.exe"), ("linux", "/ruta/de/linux/penhmain-sum")):
+    for system, usage in (("windows", "C:\\path\\penhmain-sum.exe"), ("linux", "/linux/path/to/penhmain-sum")):
         b.exe_system = system
-        bat = bt.combine_scripts(b)["combinar.bat"]
-        assert 'powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0combinar.ps1" %*' in bat
-        assert f"combinar.bat {usage}" in bat and bat.isascii()
+        bat = bt.combine_scripts(b)["combine.bat"]
+        assert 'powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0combine.ps1" %*' in bat
+        assert f"combine.bat {usage}" in bat and bat.isascii()
     bt.write_batch(b, jobs=2)
-    raw = (tmp_path / "par" / "combinar.bat").read_bytes()
+    raw = (tmp_path / "par" / "combine.bat").read_bytes()
     assert b"\r\n" in raw and b"\n" not in raw.replace(b"\r\n", b"")
 
 
@@ -343,13 +344,13 @@ def test_penhmat_hint_names_the_database_file_it_could_not_read():
            "Fortran runtime error: End of file\n" + "\n".join(f"  salida {i}" for i in range(12)))
     res = SimpleNamespace(output=out, error="", cancelled=False, timed_out=False, returncode=2)
     msg = mg.penhmat_problem(res, Path("no-existe.mat"))
-    assert "no ha podido leer ./pdfiles/pdesi11.p14: está vacío o incompleto" in msg
-    assert "ARGUS no sabía" not in msg
+    assert "it could not read ./pdfiles/pdesi11.p14: it is empty or incomplete" in msg
+    assert "ARGUS did not expect" not in msg
     assert "Fortran runtime error: End of file" in msg  # la línea del error, aunque no esté al final
     # Leyendo las respuestas de ARGUS (la entrada estándar): penhmat pidió algo más.
     res.output = ("Enter ...\nAt line 99 of file penhmat.f (unit = 5, file = 'stdin')\n"
                   "Fortran runtime error: End of file\n")
-    assert "ARGUS no sabía" in mg.penhmat_problem(res, Path("no-existe.mat"))
+    assert "ARGUS did not expect" in mg.penhmat_problem(res, Path("no-existe.mat"))
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -377,9 +378,13 @@ def test_cancel_while_copying_never_runs_penhmain(qtbot, tmp_path, qt_settings, 
     _mat_headers(in_path, doc)
     qt_settings.setValue(PENHMAIN_KEY, str(_fake_penhmain(tmp_path / "programas")))
     qt_settings.setValue("cascada/al_ejecutar", "false")
+    from argus.penhan import execution as ex
+    from argus.ui.run_dialog import ON_CLOSE_KEY
+    from test_run_ui import recording_start
+
     started = []
-    monkeypatch.setattr(rn, "start", lambda plan, **kw: started.append(plan) or rn.RunHandle(
-        None, plan.folder, plan.in_path.name, rn.Terminal(["true"], plan.folder, "x")))
+    monkeypatch.setattr(ex, "start", recording_start(started))  # (0.19.0: penhmain without a window)
+    qt_settings.setValue(ON_CLOSE_KEY, ex.ON_CLOSE_STOP)
     extra = tmp_path / "otra"
     extra.mkdir()
     mat = doc.model.materials[0].fname.strip()
@@ -406,6 +411,7 @@ def test_cancel_while_copying_never_runs_penhmain(qtbot, tmp_path, qt_settings, 
     finally:
         qt_settings.remove(PENHMAIN_KEY)
         qt_settings.remove("cascada")
+        qt_settings.remove(ON_CLOSE_KEY)
 
 
 @pytest.mark.gui
@@ -439,7 +445,7 @@ def test_the_run_dialog_does_not_wait_for_wsl(qtbot, tmp_path, qt_settings, monk
         qtbot.addWidget(dlg)
         assert time.monotonic() - t0 < 1.2  # sin esperar a WSL
         assert dlg.plan.exe.launch is not None and dlg.plan.exe.launch.pending
-        assert "comprobando si funciona wsl" in dlg.exe_state.text().lower()
+        assert "checking whether wsl (windows subsystem for linux) works" in dlg.exe_state.text().lower()
         qtbot.waitUntil(lambda: dlg._wsl_result is not None, timeout=10000)
         assert calls and all(name == "argus-wsl" for name in calls)
         assert dlg.plan.exe.launch is not None and dlg.plan.exe.launch.how == "wsl"

@@ -94,13 +94,13 @@ def test_a_nuclide_name_longer_than_45_is_refused_in_the_panel(window, tmp_path)
     panel = w.source_panel
     panel._edit("Cambiar el nucleido", lambda d: se.set_nuclide(d, "x" * 50 + ".nuc"))
     assert w.input.doc.snapshot() == before
-    assert "45" in panel.status.text() or "caracteres" in panel.status.text()
+    assert "45" in panel.status.text() or "characters" in panel.status.text()
 
 
 def test_unexpected_errors_are_logged_and_shown_once(tmp_path, monkeypatch, qtbot):
     from argus.ui import errors
 
-    monkeypatch.setattr(errors, "log_path", lambda: tmp_path / "argus_errores.log")
+    monkeypatch.setattr(errors, "log_path", lambda: tmp_path / "argus_errors.log")
     shown = []
     monkeypatch.setattr(QMessageBox, "critical", lambda *a, **k: shown.append(a[2]) or SB.Ok)
     errors.reset()
@@ -113,7 +113,7 @@ def test_unexpected_errors_are_logged_and_shown_once(tmp_path, monkeypatch, qtbo
     qtbot.waitUntil(lambda: bool(shown), timeout=2000)  # el aviso sale fuera del evento que ha fallado
     qtbot.wait(50)
     assert len(shown) == 1 and "prueba de error" in shown[0]
-    log = (tmp_path / "argus_errores.log").read_text(encoding="utf-8")
+    log = (tmp_path / "argus_errors.log").read_text(encoding="utf-8")
     assert log.count("ValueError: prueba de error") == 2 and log.count("Traceback") == 1
     errors.reset()
 
@@ -126,7 +126,7 @@ def test_an_error_repeated_while_painting_is_shown_once_and_the_log_is_capped(tm
 
     from argus.ui import errors
 
-    monkeypatch.setattr(errors, "log_path", lambda: tmp_path / "argus_errores.log")
+    monkeypatch.setattr(errors, "log_path", lambda: tmp_path / "argus_errors.log")
     monkeypatch.setattr(errors, "LOG_MAX_BYTES", 1500)
     shown = []
     monkeypatch.setattr(QMessageBox, "critical", lambda *a, **k: shown.append(a[2]) or SB.Ok)
@@ -158,9 +158,9 @@ def test_an_error_repeated_while_painting_is_shown_once_and_the_log_is_capped(tm
         qtbot.wait(5)
     qtbot.wait(100)
     assert count[0] >= 40 and len(shown) == 1
-    log = tmp_path / "argus_errores.log"
-    assert log.stat().st_size <= 1500 and (tmp_path / "argus_errores.log.1").exists()  # (y solo 20 repeticiones)
-    assert errors.error_key(ValueError, None) == "ValueError en ?"
+    log = tmp_path / "argus_errors.log"
+    assert log.stat().st_size <= 1500 and (tmp_path / "argus_errors.log.1").exists()  # (y solo 20 repeticiones)
+    assert errors.error_key(ValueError, None) == "ValueError at ?"
     errors.reset()
 
 

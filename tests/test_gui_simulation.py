@@ -65,9 +65,9 @@ def test_spectrum_dialog_roles_and_lines(qtbot):
 
     rows = sc.spectrum(parse_in_text((CASE / "maniqui.in").read_text(encoding="latin-1")))
     roles = row_roles(rows, lines=False)
-    assert roles[-2][0] == "zero" and "26.9 %" in roles[-2][1]  # la línea de 100 MeV con P = 0,2686
+    assert roles[-2][0] == "zero" and "26.9%" in roles[-2][1]  # la línea de 100 MeV con P = 0,2686
     assert roles[-1][0] == "max"
-    dlg = SpectrumDialog(None, rows, False, "Protones.")
+    dlg = SpectrumDialog(None, rows, False, "Protons.")
     qtbot.addWidget(dlg)
     assert dlg.rows() == rows and not dlg.is_lines()
     assert dlg.btn_to_lines.isVisibleTo(dlg)
@@ -195,7 +195,7 @@ def test_dose_section_kind_and_fit(qtbot, window, case_dir):
     w = window
     w.open_file(case_dir / "maniqui.in")
     sec = expand(w, DoseSection)
-    assert sec.summary().startswith("cilindro")
+    assert sec.summary().startswith("cylinder")
     sec.kind.setCurrentIndex(sec.kind.findData("box"))
     sec._on_kind(0)
     qtbot.waitUntil(lambda: sc.dose_grid(w.input.doc).kind == "box")
@@ -216,7 +216,7 @@ def test_job_section_seeds_and_resume_state(qtbot, window, case_dir):
     (case_dir / "dump1.dmp").write_text("   Empty.\n")
     w.open_file(case_dir / "maniqui.in")
     sec = expand(w, JobSection)
-    assert "está vacío: se empieza desde cero" in sec.resume_state.text()
+    assert "is empty: the simulation starts from scratch" in sec.resume_state.text()
     sec.seed_kind.setCurrentIndex(1)
     sec._on_seed_kind(1)
     qtbot.waitUntil(lambda: sc.seeds(w.input.doc)[-1][0] < 0)
@@ -250,7 +250,7 @@ def test_section_status_shows_errors(qtbot, window, case_dir):
     w.input.edit("det", lambda d: sc.set_impact_detectors(d, [sc.ImpactDetector(0, 0, 100, 0, 1,
                                                                                  bodies=[sc.BodyRef(None, 2)])]))
     frame = w.sim_panel.frame(ImpactSection)
-    assert "✖" in frame.status.text() and "vacío" in frame.status.toolTip()
+    assert "✖" in frame.status.text() and "is void" in frame.status.toolTip()
 
 
 def test_drag_dose_grid_in_slice(qtbot, window, case_dir):
@@ -314,7 +314,7 @@ def test_detector_from_view_context_menu(qtbot, window, case_dir, monkeypatch):
     w._add_detector_actions(menu, 1)
     sub = next(a.menu() for a in menu.actions() if a.menu() is not None)
     texts = [a.text() for a in sub.actions()]
-    assert "Nuevo detector de impacto con este cuerpo" in texts
+    assert "New impact detector with this body" in texts
     w.toggle_detector_body("impact", 0, 1)
     dets = sc.impact_detectors(w.input.doc)
     assert len(dets) == 1 and dets[0].bodies == [sc.BodyRef("   1", None)]

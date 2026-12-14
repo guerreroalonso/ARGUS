@@ -93,7 +93,7 @@ def test_motion_check_sees_overlaps():
     ext = _extent(geo, kb)
     # Girado 90° alrededor de y, su lado de 300 queda en x y se mete en el cubo (x <= 250).
     chk = pl.check_motion(geo, Locator(geo), kb, pl.rotation_about([0, 1, 0], 90.0, pl.element_center(ext)), ext)
-    assert not chk.ok and "«1»" in chk.message
+    assert not chk.ok and "“1”" in chk.message
     chk = pl.check_motion(geo, Locator(geo), kb, pl.rotation_about([1, 0, 0], 90.0, pl.element_center(ext)), ext)
     assert chk.ok
 
@@ -103,7 +103,7 @@ def test_bodies_cannot_be_rotated_but_clones_can(tmp_path, need_probe):
 
     doc = load_geometry(CUBO)
     geo = compile_geometry(doc)
-    with pytest.raises(EditError, match="módulos y clones"):
+    with pytest.raises(EditError, match="modules and clones"):
         pl.move_element(doc, geo, geo.find_body("1").index, pl.translation([1.0, 0, 0]))
     doc, geo = load_text(CLONED, tmp_path)
     k = geo.find_body("3").index

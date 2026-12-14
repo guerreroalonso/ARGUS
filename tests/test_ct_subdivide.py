@@ -534,7 +534,8 @@ def test_real_thorax_cts():
         infos = [sd.TissueInfo(i, {int(z): f for z, f in t["composicion"].items()}, None, rng[i], name=t["nombre"])
                  for i, t in enumerate(tissues)]
         a = sd.analyse(lut[ct.material], ct.density, ct.voxel_size, infos, 10)
-        lung = next(i for i, t in enumerate(tissues) if t["nombre"].startswith("Pulm"))
+        # "Lung" since 0.18.0; "Pulmón" in the cards of samples imported with 0.17 or before.
+        lung = next(i for i, t in enumerate(tissues) if t["nombre"].startswith(("Lung", "Pulm")))
         un = a.unsplit.error
         assert 8.0 < un.p95_mm < 40.0, (path, un)
         three = next(c for c in a.candidates if c.pieces[lung] == 3)

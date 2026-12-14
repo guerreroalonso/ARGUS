@@ -100,7 +100,7 @@ def test_several_inputs_ask_which_one(qtbot, window, disc_dir, monkeypatch):
     assert len(seen) == 1
     first = seen[0]
     assert first["rows"] == ["disc.in", "fino.in"] and first["proposed"] == "fino.in"  # el más reciente
-    assert first["sources"] == ["protones, 200 MeV", "protones, 150 MeV"]
+    assert first["sources"] == ["protons, 200 MeV", "protons, 150 MeV"]
     assert first["parinp"] == ["1 = 40, 2 = 40", "1 = 2, 2 = 40"]
     assert w.input is not None and w.input.name == "disc.in"
     assert w.session.ok and w.session.parinp == [40.0, 40.0] and w.session.path == disc_dir / "disc.geo"
@@ -129,7 +129,7 @@ def test_geometry_only_and_cancel(qtbot, window, disc_dir, monkeypatch):
     w.open_file(disc_dir / "disc.geo")
     assert w.input is None and w.session.ok
     assert w.session.parinp_provisional and w.session.parinp == [0.005, 1.0]
-    assert any("Sin .in" in d.message for d in w.session.diagnostics)
+    assert any("Without a .in" in d.message for d in w.session.diagnostics)
     assert "disc.in" not in w.windowTitle()
     # Recargar no vuelve a preguntar ni abre un .in.
     seen = answer_chooser(w, monkeypatch, "open")
@@ -174,7 +174,7 @@ def test_new_input_for_geometry_only_writes_parinp_and_keeps_edits(qtbot, window
     doc = parse_in_text(w.input.doc.text(), None)
     assert doc.ok and doc.model.parinp == {1: 0.005, 2: 1.0} and doc.model.geomfn == "disc.geo"
     assert not w.session.parinp_provisional
-    assert not any("Sin .in" in d.message for d in w.session.diagnostics)
+    assert not any("Without a .in" in d.message for d in w.session.diagnostics)
     # El deshacer de la geometría sigue funcionando después de crear el .in.
     w.undo()
     assert not w.geo_ctrl.dirty

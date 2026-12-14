@@ -98,10 +98,10 @@ def test_a_folder_with_different_cases_shows_each_one(qtbot, win, tmp_path):
     ds = win.open_folder(parent)
     _wait(qtbot, win)
     texts = _texts(win)
-    assert any(t.startswith("Cada caso por separado (2)") for t in texts)
-    assert not any("combinadas" in t for t in texts)
+    assert any(t.startswith("Each case separately (2)") for t in texts)
+    assert not any("combined" in t for t in texts)
     assert win.current is not None and win.current.run == 0 and not win.current.combined
-    assert "No se combinan" in win.state_label.text()
+    assert "Not combined" in win.state_label.text()
     # Cada caso con su geometría (sus cuerpos tienen sus nombres).
     _select(qtbot, win, lambda _l, r: r.run == 1 and r.output == "res")
     qtbot.waitUntil(lambda: win.cases.get(f"{ds.key}#v1") is not None, timeout=30000)
@@ -215,12 +215,12 @@ def test_status_bar_belongs_to_the_open_folder(qtbot, win, tmp_path):
     win.act_follow.setChecked(False)
     win.open_folder(RES / "caja")
     _wait(qtbot, win)
-    assert "Terminada" in win.state_label.text()
+    assert "Finished" in win.state_label.text()
     empty = tmp_path / "vacia"
     empty.mkdir()
     win.open_folder(empty)
     _wait(qtbot, win)
-    assert "Terminada" not in win.state_label.text()
+    assert "Finished" not in win.state_label.text()
 
 
 def test_gamma_text_and_spectrum_panel_are_cleared(qtbot, win):
@@ -247,7 +247,7 @@ def test_export_figure_with_another_extension(qtbot, win, tmp_path, monkeypatch)
     _select(qtbot, win, lambda _l, r: r.output == "depth-dose")
     monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: (str(tmp_path / "fig.txt"), "PDF (*.pdf)"))
     win.export_figure()  # sin excepción: se avisa
-    assert win.warnings and "PDF, SVG o PNG" in win.warnings[-1]
+    assert win.warnings and "PDF, SVG or PNG" in win.warnings[-1]
     monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: (str(tmp_path / "fig"), "SVG (*.svg)"))
     win.export_figure()
     assert (tmp_path / "fig.svg").is_file()
@@ -262,7 +262,7 @@ def test_map_profile_label_says_per_particle(qtbot, win):
     mv.pick = (float(g.centers(0)[1]), float(g.centers(1)[3]))
     mv.redraw()
     labels = [ax.get_ylabel() for ax in mv.plot.figure.axes]
-    assert any("por partícula" in t for t in labels if t.startswith("Dosis"))
+    assert any("per primary particle" in t for t in labels if t.startswith("Dose"))
 
 
 def test_series_that_get_data_while_following_are_shown(qtbot):
@@ -326,7 +326,7 @@ def test_the_job_section_has_no_ltrack_field(qtbot):
     f = p.form
     labels = [f.itemAt(i, f.ItemRole.LabelRole).widget().text() for i in range(f.rowCount())
               if f.itemAt(i, f.ItemRole.LabelRole) is not None]
-    assert labels[:2] == ["Partículas:", "Tiempo máx.:"] and "Trayectorias:" not in labels
+    assert labels[:2] == ["Primary particles:", "Allotted time:"] and not any("track" in t.lower() for t in labels)
 
 
 # -- Qt ----------------------------------------------------------------------------------------------------------------

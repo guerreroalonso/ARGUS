@@ -46,7 +46,8 @@ def library(monkeypatch, tmp_path):
 def _dialog(qtbot, tmp_path, **kw):
     from argus.ui.add_material_dialog import MaterialDialog
 
-    dlg = MaterialDialog(None, 2, MLIST, tmp_path, {"agua.mat"}, "", "#888888", **kw)
+    # Material 1 uses water.mat: the file ARGUS proposes for "Water, liquid" (agua.mat before 0.18.0).
+    dlg = MaterialDialog(None, 2, MLIST, tmp_path, {"water.mat"}, "", "#888888", **kw)
     qtbot.addWidget(dlg)
     dlg.show()
     qtbot.waitExposed(dlg)
@@ -64,8 +65,8 @@ def test_switching_between_list_and_own_composition_does_not_break(qtbot, tmp_pa
         dlg.rb_list.click()
     dlg.name.setText("")
     QTest.keyClicks(dlg.name.edit, "agua")
-    assert [e.text for e in dlg.name.visible_entries()] == ["Agua líquida (PENELOPE 278)",
-                                                           "Vapor de agua (PENELOPE 279)"]
+    assert [e.text for e in dlg.name.visible_entries()] == ["Water, liquid (PENELOPE 278)",
+                                                           "Water vapour (PENELOPE 279)"]
     assert dlg.list_state.isVisibleTo(dlg) and not dlg.own_box.isVisibleTo(dlg)
     assert not errors
 
@@ -77,11 +78,11 @@ def test_the_material_field_lists_everything_and_narrows_while_typing(qtbot, tmp
     assert len(shown) == len(MLIST) + 1 and shown[0].text == "Latón 70/30" and shown[0].personal
     dlg.name.setText("")
     QTest.keyClicks(dlg.name.edit, "hueso cort")
-    assert [e.text for e in dlg.name.visible_entries()] == ["Hueso cortical (ICRP) (PENELOPE 120)"]
+    assert [e.text for e in dlg.name.visible_entries()] == ["Bone, cortical (ICRP) (PENELOPE 120)"]
     popup = dlg.name.completer.popup()
     dlg.name.completer.activated[QModelIndex].emit(popup.model().index(0, 0))  # elegido en la lista (su fila)
-    assert dlg.description() == "Hueso cortical (ICRP) (PENELOPE 120)" and dlg.mode() == "lista"
-    assert "n.º 120" in dlg.list_state.text() and dlg.fname() == "hueso.mat"
+    assert dlg.description() == "Bone, cortical (ICRP) (PENELOPE 120)" and dlg.mode() == "lista"
+    assert "No. 120" in dlg.list_state.text() and dlg.fname() == "bone.mat"
     assert dlg.buttons.button(dlg.buttons.StandardButton.Ok).isEnabled()
     # Con ↓ en el campo vacío también se despliega.
     dlg.name.setText("")
@@ -99,7 +100,7 @@ def test_a_personal_material_brings_its_composition_and_color(qtbot, tmp_path, e
     assert dlg.formula.text() == "Cu 70 Zn 30" and dlg.rb_mass.isChecked() and dlg.fname() == "laton.mat"
     # Elegir después uno de la lista vuelve a la lista.
     dlg.name.pick(next(e for e in dlg.name.entries if e.number == 278))
-    assert dlg.mode() == "lista" and dlg.composition() is None and dlg.fname() == "agua2.mat"
+    assert dlg.mode() == "lista" and dlg.composition() is None and dlg.fname() == "water2.mat"
     assert not errors
 
 
@@ -111,7 +112,7 @@ def test_saving_a_new_composition_in_the_personal_materials(qtbot, tmp_path, err
     dlg.formula.setText("Fe 70 Cr 18 Ni 12")
     dlg.density.setText("7,9")
     assert not dlg.buttons.button(dlg.buttons.StandardButton.Ok).isEnabled()  # para guardarlo hace falta el nombre
-    assert "nombre del material" in dlg.status.text()
+    assert "name of the material" in dlg.status.text()
     dlg.name.setText("Acero 18/12")
     dlg.accept()
     assert dlg.result() == QDialog.DialogCode.Accepted and dlg.saved_to_library == "Acero 18/12"
@@ -159,7 +160,7 @@ def test_the_personal_materials_dialog(qtbot, tmp_path, errors, library, monkeyp
     dlg.table.selectRow(0)
     plan.append((None, "Cu 65 Zn 35", "8.47"))  # duplicar y cambiar la proporción (el nombre propuesto se queda)
     dlg.duplicate_selected()
-    copy = dlg.library.find("Latón 70/30 (copia)")
+    copy = dlg.library.find("Latón 70/30 (copy)")
     assert copy is not None and copy.composition.elements == [(29, 65.0), (30, 35.0)]
     assert dlg.library.find("Latón 70/30").composition == BRASS  # el original no cambia
     dlg.table.selectRow(2)
@@ -181,7 +182,7 @@ def test_the_personal_materials_dialog(qtbot, tmp_path, errors, library, monkeyp
     qtbot.addWidget(dlg2)
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a, **k: (str(out), ""))
     dlg2.import_()
-    assert other.names() == ["Latón 70/30", "Latón 70/30 (importado)", "Latón 65/35"]
+    assert other.names() == ["Latón 70/30", "Latón 70/30 (imported)", "Latón 65/35"]
     assert dlg2.table.rowCount() == 3
     assert not errors
 
@@ -202,7 +203,7 @@ def test_a_badly_written_personal_material_can_be_opened_and_fixed(qtbot, tmp_pa
 
     library_file().write_text(json.dumps({"kind": KIND, "version": 1, "materials": [bad]}), encoding="utf-8")
     lib = Library()
-    assert lib.items[0].problem and "excitación" in lib.items[0].problem
+    assert lib.items[0].problem and "excitation" in lib.items[0].problem
     from argus.ui.add_material_dialog import library_entries
 
     assert library_entries(lib) == []  # no se ofrece para elegirlo
@@ -235,16 +236,16 @@ def test_assigning_unidentified_materials(qtbot, window, case_dir, monkeypatch, 
     w.materials._mlist = MLIST
     w.materials.refresh()
     assert [r.fname for r in w.materials.unknown] == ["water.mat"]
-    assert "Asignar materiales" in w.materials.info.text()
+    assert "Assign materials" in w.materials.info.text()
 
     def check_proposal(dlg):
-        assert dlg.pickers[1].text() == "Agua líquida (PENELOPE 278)"  # propuesto por el nombre del fichero
-        assert "propuesto" in dlg.hints[1].text()
+        assert dlg.pickers[1].text() == "Water, liquid (PENELOPE 278)"  # propuesto por el nombre del fichero
+        assert "proposed" in dlg.hints[1].text()
         return True
 
     fake_exec(w, monkeypatch, check_proposal)
     w.materials._on_link("asignar")  # el enlace del panel
-    assert w.input.doc.find("MFNAME")[0].comment.strip().startswith("[Agua líquida (PENELOPE 278)]")
+    assert w.input.doc.find("MFNAME")[0].comment.strip().startswith("[Water, liquid (PENELOPE 278)]")
     assert w.materials.unknown == []
     w.undo()  # un solo paso de deshacer
     assert w.materials.unknown and material_recipe(w.input.doc, 1) is None
@@ -348,13 +349,13 @@ def test_the_endf_folder_in_penhan_programs(qtbot, tmp_path, errors):
     dlg.database.setText(str(db))
     assert dlg.endf.text() == str(db / "ENDF_data")  # la de la base de datos, propuesta
     dlg._update()
-    assert "1 fichero ENDF" in dlg.endf_state.text()
+    assert "1 ENDF file" in dlg.endf_state.text()
     assert dlg.setup().endf is None  # la de siempre: sigue a la base de datos
     other = tmp_path / "otros_endf"
     other.mkdir()
     dlg.endf.setText(str(other))
     dlg._update()
-    assert dlg.setup().endf == other and "no parece tener" in dlg.endf_state.text()
+    assert dlg.setup().endf == other and "does not seem to contain" in dlg.endf_state.text()
     s.clear()
     assert not errors
 
@@ -381,21 +382,22 @@ def test_showers_are_just_how_many(qtbot, tmp_path):
     _headers(in_path)
     dlg, ctrl = run_dialog(qtbot, in_path, s)
     assert cs.MAX_SHOWERS == 1000
-    assert (dlg.showers.minimum(), dlg.showers.maximum()) == (0, 1000) and dlg.showers.specialValueText() == "ninguna"
+    assert (dlg.showers.minimum(), dlg.showers.maximum()) == (0, 1000) and dlg.showers.specialValueText() == "none"
     for n in (1, 30, 51, 1000):
         dlg.showers.setValue(n)
-        assert dlg.showers_text.text() == "para verlas en 3D (como mucho 1000)"
+        assert dlg.showers_text.text() == "to view them in 3D (at most 1,000)"
     dlg.showers.setValue(0)
-    assert dlg.showers_text.text() == "no se simula ninguna para verlas en 3D"
+    assert dlg.showers_text.text() == "no showers are simulated to view in 3D"
     form = dlg.job.form
     labels = [form.itemAt(i, form.ItemRole.LabelRole).widget().text() for i in range(form.rowCount())
               if form.itemAt(i, form.ItemRole.LabelRole) is not None]
-    assert labels[:3] == ["Partículas:", "Tiempo máx.:", "Lluvias:"] and "Trayectorias:" not in labels
-    assert dlg.showers.toolTip() == SHOWERS_TIP and "de 1 a 1000" in SHOWERS_TIP
+    assert labels[:3] == ["Primary particles:", "Allotted time:", "Showers:"] and "Particle tracks:" not in labels
+    assert dlg.showers.toolTip() == SHOWERS_TIP and "from 1 to 1,000" in SHOWERS_TIP
     for text in (SHOWERS_TIP, dlg.showers_text.text()):
-        assert not any(w in text for w in ("tanda", "carpeta", "LTRACK", "Trayectorias")), text
+        # (runs = «tandas», folder = «carpeta», particle tracks = «Trayectorias»)
+        assert not any(w in text for w in ("run", "folder", "LTRACK", "track")), text
     assert not hasattr(dlg, "showers_note") and not hasattr(dlg.job, "ltrack")
-    assert "Trayectorias" not in dlg.results.text() and "Dosis en 3D" in dlg.results.text()
+    assert "Particle tracks" not in dlg.results.text() and "Absorbed dose in 3D" in dlg.results.text()
     assert sc.value(ctrl.doc, "LTRACK") == [5] and not ctrl.dirty  # (el de caja.in, sin tocar)
     s.remove(PENHMAIN_KEY)
     s.remove("cascada")
@@ -448,7 +450,7 @@ def test_enter_or_tab_with_the_list_open_keep_what_was_typed(qtbot, errors, key)
     q = _picker(qtbot)
     q.picked.connect(got.append)
     _type_then(qtbot, q, "agua", Qt.Key.Key_Down, Qt.Key.Key_Return)
-    assert q.text() == "Agua líquida (PENELOPE 278)" and [e.number for e in got] == [278]
+    assert q.text() == "Water, liquid (PENELOPE 278)" and [e.number for e in got] == [278]
     assert not errors
 
 
@@ -478,20 +480,21 @@ def test_the_proposed_mat_file_is_never_one_of_another_material(qtbot, tmp_path,
 
     from test_material_library import mat_header
 
-    (tmp_path / "hueso.mat").write_text(mat_header("BONE, COMPACT (ICRU)", 119, 1.85), encoding="latin-1")
+    # bone.mat: the file ARGUS proposes for "Bone, cortical (ICRP)" since 0.18.0 (hueso.mat before).
+    (tmp_path / "bone.mat").write_text(mat_header("BONE, COMPACT (ICRU)", 119, 1.85), encoding="latin-1")
     dlg = _dialog(qtbot, tmp_path)
     dlg.name.pick(next(e for e in dlg.name.entries if e.number == 120))
-    assert dlg.fname() == "hueso2.mat" and "✔" not in dlg.status.text()
+    assert dlg.fname() == "bone2.mat" and "✔" not in dlg.status.text()
     dlg.name.pick(next(e for e in dlg.name.entries if e.number == 119))
-    assert dlg.fname() == "hueso.mat" and "✔ hueso.mat está en la carpeta" in dlg.status.text()
+    assert dlg.fname() == "bone.mat" and "✔ bone.mat is in the folder" in dlg.status.text()
     dlg.name.pick(next(e for e in dlg.name.entries if e.number == 120))
     dlg.file.selectAll()
-    QTest.keyClicks(dlg.file, "hueso.mat")  # escrito a mano
+    QTest.keyClicks(dlg.file, "bone.mat")  # escrito a mano
     status = _html.unescape(dlg.status.text())
-    assert "es el n.º 119 de la lista de PENELOPE (BONE, COMPACT (ICRU)): penhmain usaría ese" in status
+    assert "it is No. 119 of the PENELOPE list (BONE, COMPACT (ICRU)): penhmain would use it" in status
     assert dlg.btn_newfile.isVisibleTo(dlg)
     dlg.btn_newfile.click()
-    assert dlg.fname() == "hueso2.mat"
+    assert dlg.fname() == "bone2.mat"
     assert not errors
 
 
@@ -510,7 +513,7 @@ def test_an_own_composition_does_not_take_the_mat_of_another_one(qtbot, tmp_path
     dlg.density.setText("1.05")
     assert dlg.fname() == "mezcla2.mat"
     dlg.density.setText("1")
-    assert dlg.fname() == "mezcla.mat" and "✔ mezcla.mat está en la carpeta" in dlg.status.text()
+    assert dlg.fname() == "mezcla.mat" and "✔ mezcla.mat is in the folder" in dlg.status.text()
     assert not errors
 
 
@@ -522,15 +525,15 @@ def test_a_personal_material_is_never_taken_for_the_list_one(qtbot, tmp_path, er
     dlg = _dialog(qtbot, tmp_path)
     dlg.name.pick(next(e for e in dlg.name.entries if e.number == 278))
     dlg.rb_own.click()
-    assert dlg.description() == "Agua líquida"
+    assert dlg.description() == "Water, liquid"
     dlg.rb_list.click()
-    assert dlg.description() == "Agua líquida (PENELOPE 278)" and dlg.list_item()[0] == 278
+    assert dlg.description() == "Water, liquid (PENELOPE 278)" and dlg.list_item()[0] == 278
     dlg.rb_own.click()
     dlg.formula.setText("H2O")
     dlg.density.setText("1.05")
     dlg.save_lib.setChecked(True)
     dlg.accept()
-    assert dlg.result() == QDialog.DialogCode.Accepted and dlg.saved_to_library == "Agua líquida"
+    assert dlg.result() == QDialog.DialogCode.Accepted and dlg.saved_to_library == "Water, liquid"
     other = _dialog(qtbot, tmp_path)
     other.name.setText("")
     _type_then(qtbot, other.name, "agua")
@@ -567,9 +570,9 @@ def test_assign_proposes_the_list_material_even_with_an_old_personal_one_named_l
     assert "Agua líquida" in lib.names()
     dlg = AssignMaterialsDialog(None, unidentified(materials_table(doc, None, tmp_path), MLIST), MLIST, lib)
     qtbot.addWidget(dlg)
-    assert dlg.pickers[1].text() == "Agua líquida (PENELOPE 278)"
+    assert dlg.pickers[1].text() == "Water, liquid (PENELOPE 278)"
     (a,) = dlg.assignments()
-    assert a.composition is None and a.description == "Agua líquida (PENELOPE 278)"
+    assert a.composition is None and a.description == "Water, liquid (PENELOPE 278)"
     assert not errors
 
 
@@ -667,7 +670,7 @@ def test_own_composition_in_assign_is_applied_with_the_rest_and_cancel_changes_n
     assert w.assign_materials()
     after = state()
     assert after[1][2] is not None and after[1][2].composition.elements == [(82, 1.0)]
-    assert after[0][1].startswith("[Agua líquida (PENELOPE 278)]")  # propuesto para water.mat, con lo demás
+    assert after[0][1].startswith("[Water, liquid (PENELOPE 278)]")  # propuesto para water.mat, con lo demás
     assert w.input.stack.index() == depth + 1
     w.undo()
     assert state() == before
@@ -694,14 +697,14 @@ def test_one_invalid_file_name_does_not_stop_the_other_assignments(  # noqa: F81
     def pick(dlg):
         dlg.pickers[1].setText("Latón 70/30")
         hints.append(dlg.hints[1].text())
-        assert dlg.pickers[2].text() == "Plomo (PENELOPE 82)"
+        assert dlg.pickers[2].text() == "Lead (PENELOPE 82)"
         return True
 
     fake_exec(w, monkeypatch, pick)
     assert w.assign_materials()
-    assert "está en otra carpeta" in hints[0] and "Así no se asigna" in hints[0]
+    assert "is in another folder" in hints[0] and "As it is, it will not be assigned" in hints[0]
     mf = w.input.doc.find("MFNAME")
-    assert mf[1].comment.strip().startswith("[Plomo (PENELOPE 82)]") and material_recipe(w.input.doc, 1) is None
+    assert mf[1].comment.strip().startswith("[Lead (PENELOPE 82)]") and material_recipe(w.input.doc, 1) is None
     assert not errors
 
 
@@ -714,7 +717,7 @@ def test_the_help_knows_a_list_material_by_its_number_without_the_list():
     doc = parse_in_text("TITLE  x\nSKPAR  1\nSENERG 1e6\nMFNAME agua.mat             [Agua líquida (PENELOPE 278)]\n"
                         "MSIMPA 1E5 1E4 1E5 0.05 0.05 1E5 1E4\nGEOMFN c.geo\nNSIMSH 10\n", "/no/existe/c.in")
     (row,) = materials_table(doc, None, None)
-    assert describe_origin(row, []) == "Lista de PENELOPE: n.º 278 (penhmat, opción 2)."
+    assert describe_origin(row, []) == "PENELOPE list: No. 278 (penhmat, option 2)."
 
 
 # -- segunda pasada de la revisión de 0.16 ----------------------------------------------------------------------------
@@ -780,7 +783,7 @@ def test_two_own_compositions_cannot_take_the_same_new_file(  # noqa: F811
                       ("MaterialDialog", own("Pb", "11.35", "nuevo.mat", check=True)),
                       ("AssignMaterialsDialog", finish)])
     assert w.assign_materials()
-    assert seen[0][0] is False and "nuevo.mat ya es el fichero de otro material" in seen[0][1]
+    assert seen[0][0] is False and "nuevo.mat is already the file of another material" in seen[0][1]
     assert seen[1] == [(1, "nuevo.mat"), (2, "nuevo2.mat")]
     mf = w.input.doc.find("MFNAME")
     assert [ln.text.strip() for ln in mf] == ["nuevo.mat", "nuevo2.mat"]
@@ -812,7 +815,7 @@ def test_a_composition_that_says_nothing_unassigns_the_row(qtbot, tmp_path, erro
     assert mine() == ["Aluminio (PENELOPE 13)"]
     dlg._compose(rows[0])
     assert mine() == [] and dlg.pickers[n].text() == ""
-    assert "no se asigna" in dlg.hints[n].text()
+    assert "it is not assigned" in dlg.hints[n].text()
     assert not errors
 
 
@@ -842,7 +845,8 @@ def test_an_unknown_name_does_not_take_the_mat_of_another_material(qtbot, tmp_pa
     assert dlg.list_item() is None and dlg.fname() == "agua2.mat"
     dlg.file.setText("agua.mat")
     status = _html.unescape(dlg.status.text())
-    assert "es el n.º 82 de la lista de PENELOPE: LEAD" in status and "ARGUS aún no sabe si es este material" in status
+    assert "it is No. 82 of the PENELOPE list: LEAD" in status
+    assert "ARGUS does not know yet whether it is this material" in status
     assert "✔" not in status and dlg.btn_newfile.isVisibleTo(dlg)
     assert not errors
 
@@ -862,11 +866,11 @@ def test_the_assign_texts_in_plural_and_singular(qtbot, window, case_dir, monkey
         for p in dlg.pickers.values():
             p.setText("")
         texts.append(dlg.status.text())
-        dlg.pickers[2].setText("Plomo (PENELOPE 82)")
+        dlg.pickers[2].setText("Lead (PENELOPE 82)")  # (the label of the list since 0.18.0)
         return True
 
     fake_exec(w, monkeypatch, pick)
     assert w.assign_materials()
-    assert texts == ["Se asignarán 0 de 2. 2 materiales se quedan sin asignar."]
-    assert w.statusBar().currentMessage().startswith("Asignado 1 material: ya se puede generar su .mat")
+    assert texts == ["0 of 2 will be assigned. 2 materials will stay unassigned."]
+    assert w.statusBar().currentMessage().startswith("Assigned 1 material: its .mat file can now be generated")
     assert not errors

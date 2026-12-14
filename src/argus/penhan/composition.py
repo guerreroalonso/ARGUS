@@ -26,7 +26,7 @@ la palabra clave en blanco: penhmain.f, «IF(KWORD.EQ.'      ') GO TO 202» y si
 .mat en cada línea para que no se confunda con otro material si alguien cambia el orden a mano::
 
     MFNAME pmma.mat             [PMMA]
-           [ARGUS pmma.mat: composicion por atomos; densidad 1.19 g/cm3; I segun ARGUS]
+           [ARGUS pmma.mat: composition by atoms; density 1.19 g/cm3; I from ARGUS]
            [ARGUS pmma.mat: C 5 H 8 O 2]
 
 Las líneas de elementos se parten para no pasar de la columna 127 (lo que lee penhmain en cada línea). Todo en ASCII.
@@ -57,9 +57,13 @@ _SYMBOL_Z = {s: z for z, s in enumerate(SYMBOLS) if s}
 _SYMBOL_UPPER = {s.upper(): z for s, z in _SYMBOL_Z.items()}
 _NUMBER = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eEdD][+-]?\d+)?"
 _LINE = re.compile(r"^\[" + TAG + r" (?P<file>[^\s:\]]+): (?P<body>.*?)\]?\s*$")
+# The header line of the .in comments: in English since 0.18.0 ("composition by atoms; density 1.19 g/cm3; I from
+# ARGUS"); the Spanish one written by 0.14-0.17 ("composicion por atomos; densidad 1.19 g/cm3; I segun ARGUS") is
+# read too.
 _HEADER = re.compile(
-    r"^composici[oó]n por (?P<by>[aá]tomos|masa)\s*;\s*densidad\s+(?P<rho>" + _NUMBER + r")\s*g/cm3?\s*;"
-    r"\s*I\s+(?P<i>seg[uú]n\s+(?:ARGUS|PENELOPE)|" + _NUMBER + r"\s*eV)\s*$", re.IGNORECASE)
+    r"^(?:composici[oó]n por|composition by) (?P<by>[aá]tomos|masa|atoms|mass)\s*;\s*(?:densidad|density)\s+"
+    r"(?P<rho>" + _NUMBER + r")\s*g/cm3?\s*;"
+    r"\s*I\s+(?P<i>(?:seg[uú]n|from)\s+(?:ARGUS|PENELOPE)|" + _NUMBER + r"\s*eV)\s*$", re.IGNORECASE)
 
 
 def _num(v: float) -> str:
@@ -74,7 +78,7 @@ def _num(v: float) -> str:
 def _float(text: str) -> float:
     v = float(text.replace("d", "e").replace("D", "e"))
     if not math.isfinite(v):
-        raise ValueError(f"«{text}» no es un número")
+        raise ValueError(f"“{text}” is not a number")
     return v
 
 
@@ -115,7 +119,7 @@ class _FormulaParser:
         self.depth = 0
 
     def error(self, what: str) -> ValueError:
-        return ValueError(f"{what} (en «{self.s}», posición {self.i + 1})")
+        return ValueError(f"{what} (in “{self.s}”, position {self.i + 1})")
 
     def number(self) -> float | None:
         m = re.compile(r"[0-9]+(?:\.[0-9]+)?").match(self.s, self.i)
@@ -134,11 +138,11 @@ class _FormulaParser:
                 self.i += 1
                 self.depth += 1
                 if self.depth > self.MAX_DEPTH:
-                    raise self.error("demasiados paréntesis anidados")
+                    raise self.error("too many nested parentheses")
                 inner = self.groups(")" if c == "(" else "]")
                 self.depth -= 1
                 if self.i >= len(self.s):
-                    raise self.error("falta cerrar un paréntesis")
+                    raise self.error("a parenthesis is not closed")
                 self.i += 1
                 k = self.number()
                 for z, n in inner.items():
@@ -147,7 +151,7 @@ class _FormulaParser:
                 m = re.compile(r"[A-Z][a-z]?").match(self.s, self.i)
                 sym = m.group(0)
                 if sym not in _SYMBOL_Z:
-                    raise self.error(f"«{sym}» no es un elemento")
+                    raise self.error(f"“{sym}” is not an element")
                 self.i += len(sym)
                 k = self.number()
                 z = _SYMBOL_Z[sym]
@@ -155,11 +159,11 @@ class _FormulaParser:
             elif c in "·*." and closing is None:
                 break
             elif c.islower():
-                raise self.error(f"«{c}»: los símbolos de los elementos empiezan con mayúscula (H, C, Ca, Co…)")
+                raise self.error(f"“{c}”: element symbols start with a capital letter (H, C, Ca, Co…)")
             else:
-                raise self.error(f"no se entiende «{c}»")
+                raise self.error(f"“{c}” is not understood")
         if closing is not None:
-            raise self.error("falta cerrar un paréntesis")
+            raise self.error("a parenthesis is not closed")
         return out
 
     def formula(self) -> dict[int, float]:
@@ -169,7 +173,7 @@ class _FormulaParser:
             k = None if first else self.number()
             part = self.groups(None)
             if not part:
-                raise self.error("falta un elemento")
+                raise self.error("an element is missing")
             for z, n in part.items():
                 total[z] = total.get(z, 0.0) + n * (1.0 if k is None else k)
             first = False
@@ -182,7 +186,7 @@ def parse_formula(text: str) -> list[tuple[int, float]]:
     """Átomos por molécula de una fórmula química («C5H8O2», «Ca10(PO4)6(OH)2», «CuSO4·5H2O»)."""
     s = re.sub(r"\s+", "", text)
     if not s:
-        raise ValueError("Escriba una fórmula química o los elementos con su cantidad.")
+        raise ValueError("Enter a chemical formula or the elements with their amounts.")
     out = _FormulaParser(s).formula()
     return list(out.items())
 
@@ -252,36 +256,36 @@ class Composition:
         """Lo que haría que penhmat no la aceptase (vacío si vale)."""
         out = []
         if not self.elements:
-            out.append("no tiene ningún elemento")
+            out.append("it has no elements")
         if len(self.elements) > MAX_ELEMENTS:
-            out.append(f"tiene {len(self.elements)} elementos y penhmat admite {MAX_ELEMENTS}")
+            out.append(f"it has {len(self.elements)} elements and penhmat accepts {MAX_ELEMENTS}")
         seen: set[int] = set()
         for z, amount in self.elements:
             if not isinstance(z, int) or not 1 <= z <= 99:
-                out.append(f"el número atómico {z} no está entre 1 y 99")
+                out.append(f"the atomic number {z} is not between 1 and 99")
                 continue
             if z in seen:
-                out.append(f"el {symbol(z)} aparece dos veces")
+                out.append(f"{symbol(z)} appears twice")
             seen.add(z)
             if not (isinstance(amount, (int, float)) and math.isfinite(amount) and amount > 0):
-                what = "la fracción en masa" if self.by == BY_MASS else "el número de átomos"
-                out.append(f"{what} del {symbol(z)} tiene que ser positiv{'a' if self.by == BY_MASS else 'o'}")
+                what = "mass fraction" if self.by == BY_MASS else "number of atoms"
+                out.append(f"the {what} of {symbol(z)} must be positive")
         if self.by not in (BY_ATOMS, BY_MASS):
-            out.append(f"no se sabe si las cantidades son átomos o fracciones en masa («{self.by}»)")
+            out.append(f"it is not known whether the amounts are atoms or mass fractions (“{self.by}”)")
         if not (isinstance(self.density, (int, float)) and math.isfinite(self.density) and self.density > 0):
-            out.append("la densidad tiene que ser positiva")
+            out.append("the density must be positive")
         if self.i_mode == I_VALUE:
             v = self.i_value
             if not (isinstance(v, (int, float)) and math.isfinite(v) and v >= 1.0):
-                out.append("la energía media de excitación tiene que ser de al menos 1 eV (penhmat)")
+                out.append("the mean excitation energy must be at least 1 eV (penhmat)")
         elif self.i_mode not in (I_ARGUS, I_PENELOPE):
-            out.append(f"no se sabe qué energía media de excitación usar («{self.i_mode}»)")
+            out.append(f"it is not known which mean excitation energy to use (“{self.i_mode}”)")
         return out
 
     def check(self) -> None:
         probs = self.problems()
         if probs:
-            raise ValueError("La composición no vale: " + "; ".join(probs) + ".")
+            raise ValueError("The composition is not valid: " + "; ".join(probs) + ".")
 
     @property
     def ok(self) -> bool:
@@ -319,12 +323,12 @@ class Composition:
         if self.by == BY_ATOMS:
             if all(float(n).is_integer() and n < 1e6 for _z, n in self.elements):
                 return "".join(symbol(z) + (str(int(n)) if n != 1 else "") for z, n in self.elements)
-            return " · ".join(f"{symbol(z)} {_num(n).replace('.', ',')}" for z, n in self.elements)
+            return " · ".join(f"{symbol(z)} {_num(n)}" for z, n in self.elements)
         return self.mass_text()
 
     def mass_text(self, digits: int = 2) -> str:
         fr = self.mass_fractions()
-        return " · ".join(f"{symbol(z)} {100 * fr[z]:.{digits}f} %".replace(".", ",") for z, _ in self.elements
+        return " · ".join(f"{symbol(z)} {100 * fr[z]:.{digits}f}%" for z, _ in self.elements
                           if z in fr)
 
     def excitation(self) -> tuple[float, bool, str]:
@@ -334,20 +338,20 @@ class Composition:
         calcula (la regla de Bragg con los valores atómicos de PENELOPE)."""
         fr = self.mass_fractions()
         if self.i_mode == I_VALUE and self.i_value is not None:
-            return float(self.i_value), True, "valor dado"
+            return float(self.i_value), True, "given value"
         if self.i_mode == I_PENELOPE or not fr:
-            return (penelope_i(fr) if fr else 0.0), False, "la que calcula PENELOPE"
+            return (penelope_i(fr) if fr else 0.0), False, "calculated by PENELOPE"
         value, rule = mean_excitation_energy(fr, self.density)
         if rule == RULE_CONDENSED:
-            return round(value, 1), True, "regla de ARGUS para sólidos y líquidos"
-        return value, False, "regla de ARGUS: " + ("la de un gas, la de PENELOPE" if rule == RULE_GAS else
-                                                   "la del elemento")
+            return round(value, 1), True, "ARGUS rule for solids and liquids"
+        return value, False, "ARGUS rule for " + ("gases, calculated by PENELOPE" if rule == RULE_GAS else
+                                                  "elements, the element's value")
 
     def summary(self) -> str:
         """«C5H8O2, 1,19 g/cm³, I = 74,3 eV» para las tablas y las ayudas."""
         i_val, _yes, _why = self.excitation()
-        rho = _num(self.density).replace(".", ",")
-        return f"{self.formula()}, {rho} g/cm³, I = {f'{i_val:.1f}'.replace('.', ',')} eV"
+        rho = _num(self.density)
+        return f"{self.formula()}, {rho} g/cm³, I = {f'{i_val:.1f}'} eV"
 
     # -- penhmat ----------------------------------------------------------------------------------------------------
     def penhmat_dialog(self, mat_file: str, name: str = "") -> list[tuple[str, str | None]]:
@@ -355,31 +359,31 @@ class Composition:
         self.check()
         name = ascii_name(name) or ascii_name(mat_file.rsplit(".", 1)[0]) or "material"
         steps: list[tuple[str, str | None]] = [
-            ("Opción 1 (composición por teclado).", "1"),
-            (f"Nombre del material: {name}", name),
-            (f"Número de elementos: {len(self.elements)}", str(len(self.elements)))]
+            ("Option 1 (composition from the keyboard).", "1"),
+            (f"Material name: {name}", name),
+            (f"Number of elements: {len(self.elements)}", str(len(self.elements)))]
         if len(self.elements) > 1:
             if self.by == BY_ATOMS:
-                steps.append(("Opción 1 (fórmula química: átomos por molécula).", "1"))
-                steps.append(("Número atómico y átomos por molécula de cada elemento (una línea por elemento):", None))
+                steps.append(("Option 1 (chemical formula: atoms per molecule).", "1"))
+                steps.append(("Atomic number and atoms per molecule of each element (one line per element):", None))
             else:
-                steps.append(("Opción 2 (fracción en masa de cada elemento).", "2"))
-                steps.append(("Número atómico y fracción en masa de cada elemento (una línea por elemento):", None))
+                steps.append(("Option 2 (mass fraction of each element).", "2"))
+                steps.append(("Atomic number and mass fraction of each element (one line per element):", None))
             for z, amount in self.elements:
                 steps.append((f"  {z} {_num(amount)}      ({symbol(z)})", f"{z} {_num(amount)}"))
         else:
-            steps.append((f"Número atómico: {self.elements[0][0]} ({symbol(self.elements[0][0])})",
+            steps.append((f"Atomic number: {self.elements[0][0]} ({symbol(self.elements[0][0])})",
                           str(self.elements[0][0])))
         i_val, change, why = self.excitation()
         if change:
             text = f"{i_val:.1f}" if self.i_mode == I_ARGUS else _num(i_val)
-            steps.append((f"¿Cambiar la energía media de excitación? 1 (sí) y {text} eV ({why})", None))
+            steps.append((f"Change the mean excitation energy? 1 (yes) and {text} eV ({why})", None))
             steps.append(("", "1"))
             steps.append(("", text))
         else:
-            steps.append((f"¿Cambiar la energía media de excitación? 2 (no): {why} ({i_val:.1f} eV)", "2"))
-        steps.append((f"Densidad: {_num(self.density)} g/cm³", _num(self.density)))
-        steps += [(PENHMAT_FCB, "2"), (f"Nombre del fichero de salida: {mat_file}", mat_file), (PENHMAT_END, "")]
+            steps.append((f"Change the mean excitation energy? 2 (no): {why} ({i_val:.1f} eV)", "2"))
+        steps.append((f"Density: {_num(self.density)} g/cm³", _num(self.density)))
+        steps += [(PENHMAT_FCB, "2"), (f"Output file name: {mat_file}", mat_file), (PENHMAT_END, "")]
         return steps
 
     def penhmat_steps(self, mat_file: str, name: str = "") -> list[str]:
@@ -402,8 +406,9 @@ class Composition:
         if self.i_mode == I_VALUE:
             i_text = f"{_num(self.i_value)} eV"
         else:
-            i_text = "segun PENELOPE" if self.i_mode == I_PENELOPE else "segun ARGUS"
-        return f"composicion por {self.by}; densidad {_num(self.density)} g/cm3; I {i_text}"
+            i_text = "from PENELOPE" if self.i_mode == I_PENELOPE else "from ARGUS"
+        by = "mass" if self.by == BY_MASS else "atoms"
+        return f"composition by {by}; density {_num(self.density)} g/cm3; I {i_text}"
 
     def comment_texts(self, fname: str) -> list[str]:
         """Los textos de las líneas de comentario del .in (sin la palabra clave en blanco), en ASCII."""
@@ -435,16 +440,16 @@ class Composition:
             m = _HEADER.match(b)
             if m is not None:
                 if header is not None:
-                    raise ValueError("tiene dos líneas «composicion por …»")
+                    raise ValueError("it has two “composition by …” lines")
                 header = m
                 continue
             pairs = parse_pairs(b)
             if pairs is None:
-                raise ValueError(f"no se entiende «{b}»")
+                raise ValueError(f"“{b}” is not understood")
             elements += pairs
         if header is None:
-            raise ValueError("falta la línea «composicion por …; densidad …; I …»")
-        by = BY_MASS if header.group("by").lower() == "masa" else BY_ATOMS
+            raise ValueError("the “composition by …; density …; I …” line is missing")
+        by = BY_MASS if header.group("by").lower() in ("masa", "mass") else BY_ATOMS
         i_text = header.group("i").lower()
         if "argus" in i_text:
             i_mode, i_value = I_ARGUS, None
@@ -464,19 +469,19 @@ class Composition:
         out = []
         mine = self.atoms()
         if set(mine) != set(mat.atoms):
-            have = ", ".join(symbol(z) for z in sorted(mat.atoms)) or "ninguno"
-            out.append(f"otros elementos ({have})")
+            have = ", ".join(symbol(z) for z in sorted(mat.atoms)) or "none"
+            out.append(f"different elements ({have})")
         else:
             top_a = max(mine.values())
             top_b = max(mat.atoms.values())
             if any(abs(mine[z] / top_a - mat.atoms[z] / top_b) > 2e-6 * max(1.0, mine[z] / top_a) for z in mine):
-                out.append("otras proporciones de los elementos")
+                out.append("different proportions of the elements")
         if mat.density is None or abs(mat.density - self.density) > 2e-6 * self.density:
-            out.append(f"otra densidad ({_num(mat.density).replace('.', ',')} g/cm³)" if mat.density is not None
-                       else "sin densidad")
+            out.append(f"different density ({_num(mat.density)} g/cm³)" if mat.density is not None
+                       else "no density")
         want = self.i_value_written()
         if mat.ivalue is not None and want > 0 and abs(mat.ivalue - want) > 1e-5 * want:
-            out.append(f"otra energía media de excitación ({mat.ivalue:.1f} eV)".replace(".", ","))
+            out.append(f"different mean excitation energy ({mat.ivalue:.1f} eV)")
         return out
 
 

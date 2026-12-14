@@ -49,7 +49,7 @@ def _ct_geometry(tmp_path, mat, size, shift, in_module: bool, density=None):
     geo = compile_geometry(doc, base_dir=tmp_path)
     container = geo.find_body("   1").index if in_module else None
     add_ctbox(doc, geo, "tac.ct", np.eye(3), shift, container, "TAC", "")
-    (tmp_path / "g.geo").write_text(write_geo_text(doc))
+    (tmp_path / "g.geo").write_text(write_geo_text(doc), newline="")
     geo = compile_geometry(load_geometry(tmp_path / "g.geo"), base_dir=tmp_path)
     assert geo.ok, [str(d) for d in geo.diagnostics]
     return geo
@@ -159,14 +159,14 @@ def test_a_ct_with_form_feeds_or_vertical_tabs_is_not_read(body):
 
 def test_a_material_out_of_integer4_is_a_format_error(tmp_path):
     """«Python integer 2147483648 out of bounds for int32», sin fichero ni línea, al abrir la geometría."""
-    with pytest.raises(C.CtFormatError, match="4 bytes"):
+    with pytest.raises(C.CtFormatError, match="4-byte integer"):
         C.read_ct_bytes(_ct_text([" 1 1.0\n", " 2147483648 1.0\n"]))
     (tmp_path / "tac.ct").write_bytes(_ct_text([" 1 1.0\n", " 2147483648 1.0\n"]))
     text = ("Geometria con TAC\n" + Z64 + "\n" + "CTBOX   (   1)   TAC\nCTFNAME=(tac.ct      )\n" + Z64 + "\n" + END)
     (tmp_path / "g.geo").write_text(text)
     geo = compile_geometry(load_geometry(tmp_path / "g.geo"), base_dir=tmp_path)
     assert not geo.ok
-    assert any("tac.ct" in d.message and "4 bytes" in d.message for d in geo.diagnostics.errors)
+    assert any("tac.ct" in d.message and "4-byte integer" in d.message for d in geo.diagnostics.errors)
 
 
 def _big_ct(n=(60, 60, 60)):
@@ -209,7 +209,7 @@ def test_the_fast_reader_still_leaves_odd_files_to_the_fortran_one(body, why):
     """Lo que no es un vóxel por línea (valores nulos, líneas con más o menos valores) sigue leyéndose como gfortran."""
     raw = _ct_text([body])
     if why == "nulo":
-        with pytest.raises(C.CtFormatError, match="nulo"):
+        with pytest.raises(C.CtFormatError, match="null value"):
             C.read_ct_bytes(raw)
     else:  # «1 1.0 7»: el 7 se descarta; el segundo vóxel ocupa dos líneas
         ct = C.read_ct_bytes(raw)
@@ -228,7 +228,7 @@ def test_a_ct_name_with_a_tab_or_a_hard_space_is_not_found(tmp_path, name):
     geo = compile_geometry(load_geometry(tmp_path / "g.geo"), base_dir=tmp_path)
     assert not geo.ok
     err = next(d for d in geo.diagnostics.errors if d.code == 2106)
-    assert "no se ven" in err.message and "\\" in err.message  # (el carácter, escrito: «\t», «\xa0»…)
+    assert "invisible characters" in err.message and "\\" in err.message  # (el carácter, escrito: «\t», «\xa0»…)
 
 
 def test_a_ct_name_with_spaces_around_is_still_found(tmp_path):
@@ -270,7 +270,7 @@ def test_ctlocate_on_voxel_planes_against_pengeom(tmp_path, need_probe):
     geo = compile_geometry(doc, base_dir=tmp_path)
     rot = np.array(rotation_matrix(0.3, 0.7, -0.2))
     add_ctbox(doc, geo, "tac.ct", rot, np.array([0.2, -0.1, 0.3]), None, "TAC", "")
-    (tmp_path / "g.geo").write_text(write_geo_text(doc))
+    (tmp_path / "g.geo").write_text(write_geo_text(doc), newline="")
     geo = compile_geometry(load_geometry(tmp_path / "g.geo"), base_dir=tmp_path)
     fr = C.ct_frame(geo)
     n = 4000

@@ -74,10 +74,17 @@ def cascade_exe(in_path: str | Path, settings=None) -> Path | None:
     """El penhmain para la cascada de ``in_path``: el de su carpeta si hay uno (es con el que se simula el caso;
     también si es distinto del elegido en Opciones, como en «Ejecutar», que por defecto usa el de la carpeta) o, si
     no, el elegido en Opciones."""
+    from ..penhan import bundle as bd
     from ..penhan.run import choose_exe, folder_penhmain
+    from .settings import run_engine
 
     s = settings or app_settings()
     folder = Path(in_path).parent
+    # 0.23.0 (ADR-036): with PENHAN of ARGUS chosen to simulate, its penhmain (on the CPU: the tracks are written by
+    # the CPU program).
+    bundle = bd.find_bundle()
+    if bundle is not None and bundle.ok and run_engine(s, bundle) != bd.ENGINE_OWN:
+        return bundle.penhmain
     setup = penhan_setup(s)
     # Solo hace falta qué fichero es, no cómo se ejecuta: sin preguntar a WSL (la ventana de resultados llama a esto
     # en el hilo de la interfaz, y la primera vez WSL tarda en contestar lo que tarde en arrancar).
@@ -87,7 +94,9 @@ def cascade_exe(in_path: str | Path, settings=None) -> Path | None:
     if choice.status == "copy" and choice.chosen is not None and choice.chosen.is_file():
         return choice.chosen
     found = folder_penhmain(folder)  # el elegido en Opciones ya no existe: el de la carpeta, si hay
-    return found[0] if found else None
+    if found:
+        return found[0]
+    return bundle.penhmain if bundle is not None and bundle.ok else None  # 0.23.0: none of the user's
 
 
 def start_cascade(in_path: str | Path, *, showers: int | None = None, settings=None, exe: str | Path | None = None,
@@ -102,8 +111,8 @@ def start_cascade(in_path: str | Path, *, showers: int | None = None, settings=N
         doc = parse_in_file(in_path)
     exe = Path(exe) if exe else cascade_exe(in_path, s)
     if exe is None:
-        raise ValueError("no se sabe qué penhmain usar: elíjalo en Opciones → «Programas de penhan (penhmat y "
-                         "penhmain)…» o póngalo en la carpeta del .in")
+        raise ValueError("ARGUS does not know which penhmain to use: choose it in Options → “penhan programs (penhmat "
+                         "and penhmain)…” or put it in the folder of the .in")
     info = exe_info(exe)
     if needs_wsl(info) and pg_wsl_cached() is None:
         # Sin esperar a WSL en la interfaz (la primera vez tarda lo que tarde en arrancar): se le pregunta en el hilo
@@ -112,11 +121,17 @@ def start_cascade(in_path: str | Path, *, showers: int | None = None, settings=N
     else:
         launch = launch_for(info)
         if not launch.ok:
-            raise ValueError(f"penhmain no se puede ejecutar en este ordenador: {launch.note}")
+            raise ValueError(f"penhmain cannot be run on this computer: {launch.note}")
     setup = penhan_setup(s)
     db = setup.database if setup.database is not None and setup.database.is_dir() else find_database(in_path.parent)
+    endf = setup.endf
+    from ..penhan.bundle import find_bundle
+
+    bundle = find_bundle()
+    if bundle is not None and bundle.owns(exe):  # 0.23.0: PENHAN of ARGUS, with its database
+        db, endf = bundle.database, None
     n = showers or default_showers(s)
-    job = cs.CascadeJob(in_path, doc, exe, launch, showers=n, cap=known_cap(exe, s), database=db, endf_dir=setup.endf)
+    job = cs.CascadeJob(in_path, doc, exe, launch, showers=n, cap=known_cap(exe, s), database=db, endf_dir=endf)
     return cs.start_job(job)
 
 

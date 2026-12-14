@@ -1,13 +1,13 @@
 @echo off
 setlocal
-rem pushd (y no cd): tambien desde una carpeta de red (\\servidor\...), a la que le da una letra.
+rem pushd (not cd): it also works from a network folder (\\server\...), to which it gives a drive letter.
 pushd "%~dp0"
-echo === Instalacion de ARGUS ===
+echo === ARGUS installation ===
 where uv >nul 2>nul
 if %errorlevel%==0 goto sync
 if exist "%USERPROFILE%\.local\bin\uv.exe" goto addpath
 echo.
-echo No se encuentra uv (gestor de Python). Se instala con el instalador oficial:
+echo uv (the Python manager) was not found. It is installed with its official installer:
 echo   https://docs.astral.sh/uv/
 powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://astral.sh/uv/install.ps1 | iex"
 if errorlevel 1 goto fail
@@ -15,19 +15,19 @@ if errorlevel 1 goto fail
 set "PATH=%USERPROFILE%\.local\bin;%PATH%"
 :sync
 echo.
-echo Descargando Python 3.12 y las bibliotecas de ARGUS (PySide6, NumPy, Numba, pydicom, Matplotlib)...
-echo La primera vez tarda unos minutos.
+echo Downloading Python 3.12 and the libraries of ARGUS (PySide6, NumPy, Numba, pydicom, Matplotlib)...
+echo The first time it takes a few minutes.
 uv sync --extra dev
 if errorlevel 1 goto fail
 echo.
-echo Listo. Para abrir ARGUS: doble clic en ARGUS.bat
-echo (o arrastre un fichero .in o .geo sobre ARGUS.bat).
+echo Done. To open ARGUS: double-click ARGUS.bat
+echo (or drag a .in or .geo file onto ARGUS.bat).
 pause
 popd
 exit /b 0
 :fail
 echo.
-echo Algo ha fallado. Copie el mensaje de arriba.
+echo Something went wrong. Copy the message above.
 pause
 popd
 exit /b 1

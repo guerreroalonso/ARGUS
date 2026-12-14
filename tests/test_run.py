@@ -101,7 +101,7 @@ def test_another_penhmain_with_that_name_is_never_replaced_without_asking(tmp_pa
 def test_without_a_chosen_penhmain_the_one_in_the_folder_is_used(tmp_path):
     in_path, doc = _case(tmp_path)
     assert rn.plan_run(in_path, doc, launch_fn=native).exe.status == "none"
-    assert "elegir" in rn.plan_run(in_path, doc, launch_fn=native).problems[0]
+    assert "choose" in rn.plan_run(in_path, doc, launch_fn=native).problems[0]
     elf = in_path.parent / "penhmain.x"  # como el de Rafael: un ejecutable de Linux (aquí no hace falta que funcione)
     elf.write_bytes(b"\x7fELF\x02\x01\x01" + bytes(9) + b"\x02\x00\x3e\x00" + bytes(40))
     elf.chmod(0o755)
@@ -120,7 +120,7 @@ def test_a_missing_chosen_penhmain_is_a_problem(tmp_path):
     in_path, doc = _case(tmp_path)
     plan = rn.plan_run(in_path, doc, penhmain=tmp_path / "no-existe.x", launch_fn=native)
     assert plan.exe.status == "missing"
-    assert any("no se encuentra penhmain" in p for p in plan.problems)
+    assert any("cannot find penhmain" in p for p in plan.problems)
 
 
 def test_a_penhmain_that_cannot_run_here_is_a_problem(tmp_path):
@@ -168,7 +168,7 @@ def test_previous_results_are_found_and_kept_in_a_subfolder(tmp_path):
     assert all(not n.endswith(".mat") for n in names)
     assert plan.running is None  # hace una hora: no está simulando
     dest = rn.stash_outputs(folder, plan.previous)
-    assert dest.parent == folder and dest.name == "anterior-" + time.strftime("%Y-%m-%d_%H-%M-%S",
+    assert dest.parent == folder and dest.name == "previous-" + time.strftime("%Y-%m-%d_%H-%M-%S",
                                                                               time.localtime(old))
     assert rn.is_stash(dest)
     assert (dest / "penhmain-res.dat").is_file() and not (folder / "penhmain-res.dat").exists()
@@ -249,23 +249,23 @@ def test_launcher_texts():
 
 def test_the_launcher_of_argus_is_rewritten_but_not_a_user_file(tmp_path):
     p = rn.write_launcher(tmp_path, "sh", "a.in", "penhmain.x")
-    assert p.name == "argus-ejecutar.sh" and os.access(p, os.X_OK) and rn.is_launcher(p)
+    assert p.name == "argus-run.sh" and os.access(p, os.X_OK) and rn.is_launcher(p)
     p2 = rn.write_launcher(tmp_path, "sh", "b.in", "penhmain.x")
     assert p2 == p and "b.in" in p.read_text()
-    user = tmp_path / "argus-ejecutar.bat"
+    user = tmp_path / "argus-run.bat"
     user.write_bytes(b"@echo off\r\necho mio\r\n")
     p3 = rn.write_launcher(tmp_path, "bat", "a.in", "penhmain.exe")
-    assert p3.name == "argus-ejecutar-2.bat" and user.read_bytes() == b"@echo off\r\necho mio\r\n"
+    assert p3.name == "argus-run-2.bat" and user.read_bytes() == b"@echo off\r\necho mio\r\n"
 
 
 def test_terminal_commands_for_each_system(tmp_path):
-    script = tmp_path / "argus-ejecutar.sh"
+    script = tmp_path / "argus-run.sh"
     t = rn.terminal_command(script, Launch("wsl", ""), host="windows")
-    assert t.argv[1:] == ["--cd", str(tmp_path), "-e", "sh", "argus-ejecutar.sh"] and t.new_console
-    t = rn.terminal_command(tmp_path / "argus-ejecutar.bat", Launch("native", ""), host="windows")
-    assert t.argv == ["cmd.exe", "/c", "argus-ejecutar.bat"] and t.new_console and t.cwd == tmp_path
-    t = rn.terminal_command(tmp_path / "argus-ejecutar.command", Launch("native", ""), host="macos")
-    assert t.argv == ["open", "-a", "Terminal", str(tmp_path / "argus-ejecutar.command")]
+    assert t.argv[1:] == ["--cd", str(tmp_path), "-e", "sh", "argus-run.sh"] and t.new_console
+    t = rn.terminal_command(tmp_path / "argus-run.bat", Launch("native", ""), host="windows")
+    assert t.argv == ["cmd.exe", "/c", "argus-run.bat"] and t.new_console and t.cwd == tmp_path
+    t = rn.terminal_command(tmp_path / "argus-run.command", Launch("native", ""), host="macos")
+    assert t.argv == ["open", "-a", "Terminal", str(tmp_path / "argus-run.command")]
     have = {"konsole": "/usr/bin/konsole", "xterm": "/usr/bin/xterm"}
     t = rn.terminal_command(script, NATIVE, host="linux", which=have.get, env={})
     assert t.argv == ["/usr/bin/konsole", "-e", "sh", str(script)] and t.name == "konsole"

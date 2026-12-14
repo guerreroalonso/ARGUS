@@ -53,16 +53,16 @@ def _import(split="auto", existing=("water.mat",), bone=True, reuse=None, fixed=
 def test_the_lung_is_split_and_each_mat_has_the_mean_of_its_voxels():
     imp, b = _import()
     pieces = b.subdivision["trozos"]
-    assert pieces["Pulmón"] >= 2
+    assert pieces["Lung"] >= 2
     assert not b.plan.problems and max(b.numbers) <= MAXMAT
     for i, m in enumerate(b.materials):
         n = b.numbers[i]
         if n:
             sel = b.ct.material == n
             assert m.voxel_density == pytest.approx(float(b.ct.density[sel].mean()), rel=1e-9)
-    lung = [m for m in b.materials if m.parent == "Pulmón"]
-    assert len(lung) == pieces["Pulmón"]
-    assert [m.name for m in lung] == [f"Pulmón {i}/{len(lung)}" for i in range(1, len(lung) + 1)]
+    lung = [m for m in b.materials if m.parent == "Lung"]
+    assert len(lung) == pieces["Lung"]
+    assert [m.name for m in lung] == [f"Lung {i}/{len(lung)}" for i in range(1, len(lung) + 1)]
     # Misma composición que el tejido; densidades crecientes y sin huecos entre los trozos.
     assert all(m.composition == imp.calibration.tissues[1].composition for m in lung)
     cuts = [m.density_cut for m in lung]
@@ -85,15 +85,15 @@ def test_the_card_has_the_materials_and_the_calibration_stays_valid(tmp_path):
     tissues = sidecar_tissues(card)
     assert set(tissues) == {n for n in b.numbers if n}
     fam = sidecar_families(card)
-    lung = [n for n, t in tissues.items() if t.parent == "Pulmón"]
-    assert len(lung) >= 2 and {fam[n] for n in lung} == {"Pulmón"}
+    lung = [n for n, t in tissues.items() if t.parent == "Lung"]
+    assert len(lung) >= 2 and {fam[n] for n in lung} == {"Lung"}
     # «calibracion» sigue siendo la calibración de los tejidos (sin repetir HU): se puede volver a usar.
     cal = Calibration.from_dict(card["calibracion"])
     assert not cal.problems() and [t.name for t in cal.tissues] == [t.name for t in imp.calibration.tissues]
     # La masa de cada material cuadra con el fichero y lleva la I que se da a penhmat.
     for e in card["materiales"]:
         assert e["regla_i"] in ("gas", "condensado")
-    blando = next(e for e in card["materiales"] if e["nombre"] == "Tejido blando")
+    blando = next(e for e in card["materiales"] if e["nombre"] == "Soft tissue")
     assert blando["i_penhmat"] == pytest.approx(76.7, abs=0.05)
     # Las fichas anteriores (sin «materiales») se siguen leyendo con los tejidos.
     old = json.loads(json.dumps(card))
@@ -136,11 +136,11 @@ def test_a_reused_material_is_not_split_and_an_absent_tissue_gets_no_mfname():
     # El pulmón usa el material 1 del .in: no se parte. Sin hueso en el TAC, el hueso no lleva material.
     reuse = [None, 1, None, None, None]
     imp, b = _import(reuse=reuse, bone=False)
-    assert b.subdivision["trozos"]["Pulmón"] == 1
-    lung = b.materials.index(next(m for m in b.materials if m.name == "Pulmón"))
+    assert b.subdivision["trozos"]["Lung"] == 1
+    lung = b.materials.index(next(m for m in b.materials if m.name == "Lung"))
     assert b.numbers[lung] == 1
-    bone = next(i for i, m in enumerate(b.materials) if m.name.startswith("Hueso"))
-    assert b.numbers[bone] == 0 and all("hueso" not in f for _n, f, _d in b.plan.new)
+    bone = next(i for i, m in enumerate(b.materials) if m.name.startswith("Bone"))
+    assert b.numbers[bone] == 0 and all("bone" not in f for _n, f, _d in b.plan.new)
 
 
 def test_sub_material_names_fit_in_20_characters():
@@ -152,11 +152,11 @@ def test_sub_material_names_fit_in_20_characters():
 
 def test_penhmat_steps_of_a_piece_use_its_density_and_the_general_i():
     _imp, b = _import()
-    lung = [m for m in b.materials if m.parent == "Pulmón"]
+    lung = [m for m in b.materials if m.parent == "Lung"]
     steps = penhmat_steps(lung[0], density=lung[0].voxel_density)
-    assert any(s.startswith(f"Densidad: {lung[0].voxel_density:.6g}") for s in steps)
-    assert any("1 (sí) y 77.2 eV" in s for s in steps)  # Schneider pulmón, regla de fase condensada
-    air = next(m for m in b.materials if m.name == "Aire")
+    assert any(s.startswith(f"Density: {lung[0].voxel_density:.6g}") for s in steps)
+    assert any("1 (yes) and 77.2 eV" in s for s in steps)  # Schneider pulmón, regla de fase condensada
+    air = next(m for m in b.materials if m.name == "Air")
     assert any("2 (no)" in s and "85.7 eV" in s and "gas" in s for s in penhmat_steps(air))
 
 
@@ -167,7 +167,7 @@ def test_the_2d_shading_of_a_split_tissue_is_continuous(tmp_path):
     imp, b = _import()
     imp.write(tmp_path, b)
     ct = load_ct(tmp_path / "tac.ct")
-    lung = [n for n, m in zip(b.numbers, b.materials) if m.parent == "Pulmón"]
+    lung = [n for n, m in zip(b.numbers, b.materials) if m.parent == "Lung"]
     ranges = density_ranges(ct)
     assert len({ranges[n] for n in lung}) == 1  # un solo intervalo: el del pulmón entero
     lo, hi = ranges[lung[0]]
@@ -185,13 +185,13 @@ def test_the_messages_depend_on_the_split_and_the_setting(tmp_path):
         ct_path = tmp_path / "tac.ct"
 
     split, text = cttrack_text(Geo())
-    assert split and "partidos por densidad" in text and "Pulmón en" in text
+    assert split and "split by density" in text and "Lung into" in text
     imp, b = _import(split="none")
     (tmp_path / "b").mkdir()
     imp.write(tmp_path / "b", b)
     Geo.ct_path = tmp_path / "b" / "tac.ct"
     split, text = cttrack_text(Geo())
-    assert not split and "no están partidos" in text and "pulmón" in text
+    assert not split and "are not split" in text and "after much lung" in text
 
 
 # -- interfaz -----------------------------------------------------------------------------------------------------
@@ -249,18 +249,18 @@ def test_why_a_tissue_is_not_split_goes_to_the_card_and_the_messages(tmp_path):
 
     # Reimportar sobre un .in que ya tiene el .mat del pulmón (de un TAC anterior): no se puede partir, y se dice
     # por qué y qué hacer. Es un aviso aunque se haya partido el hueso.
-    imp, b = _import(existing=("water.mat", "ct_pulmon.mat"))
+    imp, b = _import(existing=("water.mat", "ct_lung.mat"))
     st = split_state(b.subdivision)
-    assert st.blocked == {"Pulmón": "material del .in"} and not st.ok and st.analysed
+    assert st.blocked == {"Lung": "material del .in"} and not st.ok and st.analysed
     imp.write(tmp_path, b)
     ok, text = cttrack_text(Geo())
-    assert not ok and "Pulmón usa un material que ya tiene el .in" in text and "MFNAME" in text
-    assert "Pulmón usa un material" in _cttrack_paragraph(Geo(), False)
+    assert not ok and "Lung uses a material that the .in already has" in text and "MFNAME" in text
+    assert "Lung uses a material" in _cttrack_paragraph(Geo(), False)
     # Sin materiales libres: el .in tiene 6 y el TAC necesita 4 (caben justos, sin partir nada).
     _imp, b = _import(existing=[f"m{i}.mat" for i in range(1, 7)])
     st = split_state(b.subdivision)
-    assert not st.pieces and st.blocked.get("Pulmón") == "presupuesto" and not b.plan.problems
-    assert "no quedan materiales libres" in split_summary(b.subdivision)
+    assert not st.pieces and st.blocked.get("Lung") == "presupuesto" and not b.plan.problems
+    assert "the .in has no free materials left" in split_summary(b.subdivision)
     # Un TAC sin nada que partir: no hace falta, y no es un aviso.
     vol = _uniform()
     lo, hi = vol.bounds()
@@ -270,13 +270,13 @@ def test_why_a_tissue_is_not_split_goes_to_the_card_and_the_messages(tmp_path):
                    existing=["water.mat"])
     b = imp.build()
     st = split_state(b.subdivision)
-    assert st.ok and not st.pieces and not st.blocked and set(st.unneeded) == {"Aire", "Tejido blando"}
-    assert "No ha hecho falta partir" in split_summary(b.subdivision)
+    assert st.ok and not st.pieces and not st.blocked and set(st.unneeded) == {"Air", "Soft tissue"}
+    assert "No tissue needed splitting" in split_summary(b.subdivision)
     (tmp_path / "u").mkdir()
     imp.write(tmp_path / "u", b)
     Geo.ct_path = tmp_path / "u" / "tac.ct"
     ok, text = cttrack_text(Geo())
-    assert ok and "No ha hecho falta" in text
+    assert ok and "No tissue needed splitting" in text
 
 
 def test_older_or_missing_cards_are_a_warning(tmp_path):
@@ -286,23 +286,23 @@ def test_older_or_missing_cards_are_a_warning(tmp_path):
         ct_path = tmp_path / "tac.ct"
 
     ok, text = cttrack_text(Geo())  # sin ficha
-    assert not ok and "no tiene ficha" in text
+    assert not ok and "has no ARGUS CT info file" in text
     imp, b = _import()
     imp.write(tmp_path, b)
     card = read_sidecar(tmp_path / "tac.ct")
     del card["subdivision"]  # una ficha de ARGUS 0.8
     (tmp_path / "tac.ct.json").write_text(json.dumps(card), encoding="utf-8")
     ok, text = cttrack_text(Geo())
-    assert not ok and "versión anterior" in text
+    assert not ok and "an earlier version of ARGUS" in text
 
 
 def test_a_void_tissue_is_written_to_the_card(tmp_path):
     # El aire como vacío (material 0): su masa es 0 y no tiene densidad media, pero la ficha se escribe.
     imp, b = _import(reuse=[0, None, None, None, None])
-    assert b.numbers[0] == 0 and b.subdivision["trozos"]["Aire"] == 0
+    assert b.numbers[0] == 0 and b.subdivision["trozos"]["Air"] == 0
     imp.write(tmp_path, b)
     card = read_sidecar(tmp_path / "tac.ct")
-    aire = next(e for e in card["materiales"] if e["nombre"] == "Aire")
+    aire = next(e for e in card["materiales"] if e["nombre"] == "Air")
     assert aire["material"] == 0 and "densidad_media" not in aire
     assert 0 not in sidecar_tissues(card)
 

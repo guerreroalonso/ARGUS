@@ -44,13 +44,13 @@ class Locator:
 
     def __init__(self, geo: CompiledGeometry, backend: str = "auto"):
         if not geo.ok:
-            raise ValueError("La geometría no está compilada correctamente.")
+            raise ValueError("The geometry is not compiled correctly.")
         from . import locate_fast
 
         if backend == "auto":
             backend = "numba" if locate_fast.HAVE_NUMBA else "numpy"
         if backend == "numba" and not locate_fast.HAVE_NUMBA:
-            raise RuntimeError("Numba no está instalado.")
+            raise RuntimeError("Numba is not installed.")
         self.backend = backend
         self._tables = locate_fast.build_tables(geo) if backend == "numba" else None
         self.geo = geo

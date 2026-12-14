@@ -20,7 +20,7 @@ TEX_WIDTH = 4096  # anchura de las texturas de datos (índice i -> (i % 4096, i 
 
 # Estado de visibilidad de cada material en 3D (canal alfa de la textura de colores).
 HIDDEN, OPAQUE, TRANSLUCENT = 0, 255, 90
-VISIBILITY_NAMES = {OPAQUE: "opaco", TRANSLUCENT: "translúcido", HIDDEN: "oculto"}
+VISIBILITY_NAMES = {OPAQUE: "opaque", TRANSLUCENT: "translucent", HIDDEN: "hidden"}
 
 BACKGROUND = ((0.12, 0.13, 0.15), (0.26, 0.28, 0.32))  # fondo: abajo, arriba
 
@@ -231,8 +231,8 @@ VIEWS = {  # nombre: (yaw, pitch) de la posición de la cámara
     "iso": (-60.0, 25.0),
 }
 VIEW_TITLES = {
-    "+X": "desde +X", "-X": "desde −X", "+Y": "desde +Y", "-Y": "desde −Y (como el corte XZ)",
-    "+Z": "desde +Z (desde arriba)", "-Z": "desde −Z (desde abajo)", "iso": "isométrica",
+    "+X": "from +X", "-X": "from −X", "+Y": "from +Y", "-Y": "from −Y (like the XZ slice)",
+    "+Z": "from +Z (from above)", "-Z": "from −Z (from below)", "iso": "isometric",
 }
 
 
@@ -241,12 +241,12 @@ VIEW_TITLES = {
 # ---------------------------------------------------------------------------
 
 CLIP_MODES = {
-    "none": "Sin corte",
-    "x": "Ocultar x > x₀",
-    "y": "Ocultar y > y₀",
-    "z": "Ocultar z > z₀",
-    "corner": "Ocultar una esquina",
-    "slice": "Por el corte 2D",
+    "none": "No clipping",
+    "x": "Hide x > x₀",
+    "y": "Hide y > y₀",
+    "z": "Hide z > z₀",
+    "corner": "Hide a corner",
+    "slice": "At the 2D slice plane",
 }
 
 
@@ -291,7 +291,7 @@ def describe_clip(planes: list[tuple]) -> str:
             parts.append(f"{'xyz'[k]} {op} {d * np.sign(n[k]):.6g}")
         else:
             parts.append(f"{nx:.3g}x {ny:+.3g}y {nz:+.3g}z > {d:.6g}")
-    return "oculto: " + " y ".join(parts) + " cm"
+    return " and ".join(parts) + " cm hidden"
 
 
 # ---------------------------------------------------------------------------

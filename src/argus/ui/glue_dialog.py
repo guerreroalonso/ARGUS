@@ -42,7 +42,7 @@ def facing_face(target_extent, moving_extent) -> str:
 class GlueDialog(QDialog):
     def __init__(self, parent, session, moving: int, extent_fn, target: int | None = None, face: str | None = None):
         super().__init__(parent)
-        self.setWindowTitle("Pegar un módulo")
+        self.setWindowTitle("Attach a module")
         self.session = session
         self.geo = session.geo
         self.moving = moving
@@ -51,8 +51,8 @@ class GlueDialog(QDialog):
         self._ok = False
         self._delta = np.zeros(3)
         lay = QVBoxLayout(self)
-        intro = QLabel(f"Se moverá {html.escape(body_title(self.geo, moving))}, con todo lo que tiene dentro, "
-                       "hasta tocar la cara elegida.")
+        intro = QLabel(f"{html.escape(body_title(self.geo, moving))} will be moved, with everything inside it, until "
+                       "it touches the chosen face.")
         intro.setWordWrap(True)
         lay.addWidget(intro)
         form = QFormLayout()
@@ -77,23 +77,23 @@ class GlueDialog(QDialog):
             cands.insert(0, target)
         for kb in cands:
             self.target_box.addItem(ge.element_name(self.geo, kb), kb)
-        form.addRow("Pegar a:", self.target_box)
+        form.addRow("Attach to:", self.target_box)
         self.face_box = QComboBox()
         for key, text in FACE_NAMES.items():
-            self.face_box.addItem(f"su cara {text}", key)
-        form.addRow("Por:", self.face_box)
+            self.face_box.addItem(f"its face {text}", key)
+        form.addRow("By:", self.face_box)
         self.align_box = QComboBox()
-        self.align_box.addItem("centrado en esa cara", "center")
-        self.align_box.addItem("sin moverlo en los otros dos ejes", "keep")
-        form.addRow("Alineación:", self.align_box)
+        self.align_box.addItem("centered on that face", "center")
+        self.align_box.addItem("without moving it along the other two axes", "keep")
+        form.addRow("Alignment:", self.align_box)
         self.result = QLabel()
         self.result.setWordWrap(True)
         self.result.setTextFormat(Qt.TextFormat.RichText)
         self.result.setMinimumWidth(420)
         lay.addWidget(self.result)
         self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        self.buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Pegar")
-        self.buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancelar")
+        self.buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Attach")
+        self.buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancel")
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
         lay.addWidget(self.buttons)
@@ -122,7 +122,7 @@ class GlueDialog(QDialog):
     def _on_target(self, *_args) -> None:
         t = self.target()
         if t is None:
-            self._set_result(False, "No hay ningún elemento al que pegarlo.")
+            self._set_result(False, "There is no element to attach it to.")
             return
         face = self._face_given or facing_face(self._extent(t), self._extent(self.moving))
         self._face_given = None  # solo la primera vez
@@ -140,14 +140,14 @@ class GlueDialog(QDialog):
         self._delta = delta
         d = ", ".join(f"{v:g}" for v in delta)
         if not np.any(delta):
-            self._set_result(True, "Ya está pegado ahí.")
+            self._set_result(True, "It is already attached there.")
             return
         chk = ge.check_move(self.geo, self.session.locator, self.moving, delta, self._extent(self.moving))
-        msg = f"Se desplazará ({html.escape(d)}) cm. "
+        msg = f"It will be shifted by ({html.escape(d)}) cm. "
         if chk.ok:
-            self._set_result(True, msg + "No se solapa con nada.")
+            self._set_result(True, msg + "It does not overlap anything.")
         else:
-            self._set_result(False, msg + html.escape(chk.message) + " Pruebe otra cara u otra alineación.")
+            self._set_result(False, msg + html.escape(chk.message) + " Try another face or another alignment.")
 
     def _set_result(self, ok: bool, message: str) -> None:
         self._ok = ok

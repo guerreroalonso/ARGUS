@@ -102,7 +102,7 @@ def test_separating_the_surfaces_alone_changes_nothing(tmp_path, need_probe):
     """Copias propias con los mismos coeficientes: GEOMIN las funde y LOCATE da lo mismo que antes."""
     doc, geo = _3discs()
     notes = pl.separate_surfaces(doc, geo, geo.find_body("2").index)
-    assert notes and "«1»" in notes[0]
+    assert notes and "“1”" in notes[0]
     text, _doc2, geo2 = _step(doc, STACK_PARINP)
     assert not pl.shared_surfaces(geo2, geo2.find_body("2").index)
     pts, dirs = random_points([-0.01] * 3, [0.01, 0.01, 0.01], 4000, seed=3)
@@ -156,7 +156,7 @@ def test_moving_a_wrapped_box_does_not_move_its_neighbours():
 def test_dragging_a_module_that_shares_surfaces_is_refused():
     """El arrastre en vivo solo cambia la transformación: si comparte superficies, se dice por qué no."""
     doc, geo = _3discs()
-    with pytest.raises(EditError, match="comparte"):
+    with pytest.raises(EditError, match="shares surfaces"):
         pl.moved_values(geo, geo.find_body("2").index, pl.translation([0.0, 0.0, 0.001]), STACK_PARINP)
     # Tras darle superficies propias, sí.
     pl.separate_surfaces(doc, geo, geo.find_body("2").index)
@@ -173,7 +173,7 @@ def test_placement_panel_does_not_reshape_other_bodies():
     wgeo = compile_checked(work, STACK_PARINP)
     pl.set_transform(pl.placeable(wgeo, wgeo.find_body("2").index), {"Z-SHIFT": 0.001})
     new = compile_checked(reparse(write_geo_text(work), work), STACK_PARINP)
-    with pytest.raises(EditError, match="otros cuerpos"):
+    with pytest.raises(EditError, match="other bodies"):
         guard(bounds, ["   2"])(geo, new)
     work = reparse(write_geo_text(doc), doc)
     wgeo = compile_checked(work, STACK_PARINP)
@@ -200,7 +200,7 @@ def test_a_module_whose_body_is_limited_from_outside_is_not_moved():
     geo = compile_checked(doc)
     m = geo.find_body("4").index
     assert pl.shared_surfaces(geo, m)
-    with pytest.raises(EditError, match="«1»"):
+    with pytest.raises(EditError, match="“1”"):
         pl.move_element(doc, geo, m, pl.translation([1.0, 0.0, 0.0]))
 
 
@@ -217,7 +217,7 @@ def test_a_new_body_around_existing_bodies_is_refused():
     loc = Locator(geo)
     bounds = estimate_bounds(geo, locator=loc)
     chk = check_placement(geo, loc, Primitive("sphere", center=(0.0, 0.0, 21.6), radius=1500.0), geo.nbodys, bounds)
-    assert not chk.ok and "«1»" in chk.message and "Envolver" in chk.message
+    assert not chk.ok and "“1”" in chk.message and "Wrap in a module" in chk.message
     # Al lado del cubo sí cabe.
     chk = check_placement(geo, loc, Primitive("sphere", center=(200.0, 0.0, 21.6), radius=50.0), geo.nbodys, bounds)
     assert chk.ok, chk.message
@@ -243,7 +243,7 @@ def test_add_dialog_says_why_a_body_around_others_does_not_fit(qtbot):
         ed.setText(v)
     dlg._check()
     text = dlg.status.text()
-    assert not dlg._ok and "«1»" in text and "Envolver" in text and "0,0 %" not in text
+    assert not dlg._ok and "“1”" in text and "Wrap in a module" in text and "0.0%" not in text
 
 
 def test_a_body_beyond_the_automatic_enclosure_does_not_fit():
@@ -253,7 +253,7 @@ def test_a_body_beyond_the_automatic_enclosure_does_not_fit():
     assert not geo.enclosure_added
     top = top_level(geo)
     far = check_placement(geo, loc, Primitive("sphere", center=(0.0, 0.0, 1e8), radius=1.0), top)
-    assert not far.ok and "envolvente" in far.message
+    assert not far.ok and "enclosure" in far.message
     near = check_placement(geo, loc, Primitive("sphere", center=(0.0, 0.0, 1e3), radius=1.0), top)
     assert near.ok, near.message
 
@@ -277,7 +277,7 @@ def test_moving_the_original_of_a_clone_checks_the_clone():
     kb = geo.find_body("2").index  # el original (caja en x de 5 a 15); su clon está en x de 25 a 35
     ext = element_extent(geo, RayTracer(geo), kb, (np.full(3, -60.0), np.full(3, 60.0)))
     chk = pl.check_motion(geo, loc, kb, pl.translation([8.0, 0.0, 0.0]), ext)
-    assert not chk.ok and "clon" in chk.message and "«5»" in chk.message
+    assert not chk.ok and "clone" in chk.message and "“5”" in chk.message
     assert not check_move(geo, loc, kb, np.array([8.0, 0.0, 0.0]), ext).ok  # «Pegar» usa check_move
     # Hacia el otro lado el clon no choca con nada.
     assert pl.check_motion(geo, loc, kb, pl.translation([-8.0, 0.0, 0.0]), ext).ok
@@ -311,13 +311,13 @@ def test_duplicate_top_level_explicitly_and_not_into_itself():
     _step(doc)
     doc = parse_geo_text(NESTED, "anidados.geo")
     geo = compile_checked(doc)
-    with pytest.raises(EditError, match="dentro"):
+    with pytest.raises(EditError, match="inside"):
         duplicate(doc, geo, root, np.array([50.0, 0.0, 0.0]), 2, container=root)
     # Y las copias tienen que quedar dentro de la envolvente que GEOMIN añadirá (esfera de 1e7 cm).
     loc = Locator(geo)
     ext = element_extent(geo, RayTracer(geo), root, (np.full(3, -30.0), np.full(3, 30.0)))
     far = check_copies(geo, loc, root, np.array([2e7, 0.0, 0.0]), 1, top_level(geo), ext)
-    assert not far.ok and "envolvente" in far.message
+    assert not far.ok and "enclosure" in far.message
     assert check_copies(geo, loc, root, np.array([50.0, 0.0, 0.0]), 2, top_level(geo), ext).ok
 
 
@@ -334,7 +334,7 @@ def test_duplicate_dialog_offers_the_top_level_for_the_root_module(qtbot):
     dlg = DuplicateDialog(None, session, root, lambda k: element_extent(geo, RayTracer(geo), k, session.bounds))
     qtbot.addWidget(dlg)
     assert dlg.container() == geo.nbodys + 1
-    assert "nivel superior" in dlg.container_box.currentText().lower()
+    assert "top level" in dlg.container_box.currentText().lower()
     dlg._check()
     assert dlg._ok, dlg.status.text()
 
@@ -352,7 +352,7 @@ def test_guard_sees_a_body_grown_through_a_thin_foil():
     zpair = [r.label for r in geo.body(kb).element.items if r.is_surface][2]  # sus planos z = 5 ± 1
     sf.remove_surface(doc, geo, kb, zpair)
     new = compile_checked(reparse(write_geo_text(doc), doc))
-    with pytest.raises(EditError, match="«1»"):
+    with pytest.raises(EditError, match="“1”"):
         guard(bounds, [lab])(geo, new)
 
 
@@ -398,7 +398,7 @@ ROTATED_L = ("Cubo girado compartido\n" + Z
 def test_convert_sees_a_limiting_body_without_analytic_box():
     doc, geo, loc, bounds = _load(ROTATED_L)
     chk = check_convert(geo, loc, geo.find_body("2").index, bounds)
-    assert not chk.ok and "«1»" in chk.message
+    assert not chk.ok and "“1”" in chk.message
 
 
 def test_wrap_and_copies_see_a_limiting_body_without_analytic_box():
@@ -412,7 +412,7 @@ def test_wrap_and_copies_see_a_limiting_body_without_analytic_box():
     assert not check_wrap(geo, loc, [b], prim, cont, [ext], bounds).ok
     # Una copia de B 30 cm más allá en y lleva su L: lo que asoma caería dentro de V.
     chk = check_copies(geo, loc, b, (0.0, 30.0, 0.0), 1, geo.find_body("5").index, ext)
-    assert not chk.ok and "«4»" in chk.message
+    assert not chk.ok and "“4”" in chk.message
 
 
 def test_a_limiting_body_that_cannot_be_sampled_is_not_passed():
@@ -424,7 +424,7 @@ def test_a_limiting_body_that_cannot_be_sampled_is_not_passed():
     assert empty != ROTATED_L
     doc, geo, loc, bounds = _load(empty)
     chk = check_convert(geo, loc, geo.find_body("2").index, bounds)
-    assert not chk.ok and "comprobar" in chk.message
+    assert not chk.ok and "Could not check" in chk.message
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -534,19 +534,19 @@ def test_delete_problem_explains_why_before_asking():
 
     doc = parse_geo_text(NESTED, "anidados.geo")
     geo = compile_checked(doc)
-    assert "dentro" in delete_problem(doc, geo, geo.find_body("4").index)  # módulo con hijas
+    assert "inside" in delete_problem(doc, geo, geo.find_body("4").index)  # módulo con hijas
     assert delete_problem(doc, geo, geo.find_body("1").index) is None  # un cuerpo sí
     doc = parse_geo_text(CLONED, "c.geo")
     geo = compile_checked(doc)
     assert delete_problem(doc, geo, geo.find_body("3").index) is None  # el clon sí
-    assert "clon" in delete_problem(doc, geo, geo.find_body("2").index)  # el original tiene hijas y un clon
+    assert "Clone" in delete_problem(doc, geo, geo.find_body("2").index)  # el original tiene hijas y un clon
     assert delete_problem(doc, geo, geo.nbodys) is not None  # la envolvente, no
     # Un módulo vacío que copia un clon: se explica (antes, GEOMIN daba un error críptico al compilar).
     delete_body(doc, geo, geo.find_body("1").index)
     _, doc, geo = _step(doc)
     msg = delete_problem(doc, geo, geo.find_body("2").index)
-    assert msg is not None and "«3»" in msg
-    with pytest.raises(EditError, match="«3»"):
+    assert msg is not None and "“3”" in msg
+    with pytest.raises(EditError, match="“3”"):
         delete_body(doc, geo, geo.find_body("2").index)
 
 
@@ -582,7 +582,7 @@ def test_motion_guard_for_the_live_drag():
     wgeo = compile_checked(work, STACK_PARINP)
     pl.set_transform(pl.placeable(wgeo, wgeo.find_body("2").index), {"Z-SHIFT": 0.001})
     new = compile_checked(reparse(write_geo_text(work), work), STACK_PARINP)
-    with pytest.raises(EditError, match="«3»"):
+    with pytest.raises(EditError, match="“3”"):
         pl.motion_guard("   2", (np.full(3, -0.02), np.full(3, 0.02)))(geo, new)
     # Con superficies propias, el mismo movimiento pasa.
     work = reparse(write_geo_text(doc), doc)
@@ -598,7 +598,7 @@ def test_motion_guard_for_the_live_drag():
 def test_moving_the_original_of_a_clone_into_a_neighbour_is_refused_after_the_edit_too():
     """Aunque el llamante no compruebe antes, ``move_element`` comprueba después que nada más cambia."""
     doc, geo = _cloned_with_obstacle()
-    with pytest.raises(EditError, match="«5»"):
+    with pytest.raises(EditError, match="“5”"):
         pl.move_element(doc, geo, geo.find_body("2").index, pl.translation([8.0, 0.0, 0.0]),
                         bounds=(np.full(3, -60.0), np.full(3, 60.0)))
 

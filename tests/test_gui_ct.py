@@ -71,7 +71,7 @@ def _drive(qtbot, monkeypatch, dicom_dir, setup=None):
         dlg.folder_edit.setText(str(dicom_dir))
         dlg.scan()
         qtbot.waitUntil(lambda: dlg.vol is not None and not dlg.busy(), timeout=30000)
-        dlg.voxel_choice.setCurrentText("2,5 mm")
+        dlg.voxel_choice.setCurrentText("2.5 mm")
         if setup is not None:
             setup(dlg)
         dlg._update_all()
@@ -103,9 +103,9 @@ def test_import_a_ct_into_the_open_case(qtbot, window, case_dir, dicom_dir, monk
     from argus.pengeom.model import BodyElement
 
     cube = next(e for e in w.session.doc.elements if isinstance(e, BodyElement) and e.label.strip() == "1")
-    assert any(r.label.strip() == "TAC" and r.keyword == "MODULE" for r in cube.items)
+    assert any(r.label.strip() == "CT" and r.keyword == "MODULE" for r in cube.items)
     mats = [ln.text.strip() for ln in w.input.doc.find("MFNAME")]
-    assert mats == ["water.mat", "ct_aire.mat", "ct_pulmon.mat", "ct_adiposo.mat", "ct_blando.mat", "ct_hueso.mat"]
+    assert mats == ["water.mat", "ct_air.mat", "ct_lung.mat", "ct_adipose.mat", "ct_soft.mat", "ct_bone.mat"]
     assert w.materials.visibility.get(2) == HIDDEN and w.view3d.material_visibility.get(2) == HIDDEN
     assert w.act_fit_ct.isEnabled() and not w.act_import_ct.isEnabled()
     # Información del vóxel bajo el cursor.
@@ -114,15 +114,15 @@ def test_import_a_ct_into_the_open_case(qtbot, window, case_dir, dicom_dir, monk
     fr = ct_frame(geo)
     p = fr.to_lab(np.array(fr.size) / 2)
     w._on_cursor({"point": p, "body": geo.ct_body, "mat": 9999})
-    assert "vóxel" in w.body_label.text() and "g/cm³" in w.body_label.text()
+    assert "voxel" in w.body_label.text() and "g/cm³" in w.body_label.text()
     # Un solo paso de deshacer para el .geo y el .in.
     w.undo()
     assert w.session.geo.ct is None and [ln.text.strip() for ln in w.input.doc.find("MFNAME")] == ["water.mat"]
     w.redo()
     assert w.session.geo.ct is not None and len(w.input.doc.find("MFNAME")) == 6
     assert w.save_all()
-    txt = (case_dir / "materiales.txt").read_text(encoding="utf-8-sig")
-    assert "Materiales del TAC" in txt and "ct_pulmon.mat" in txt and "Opción 1" in txt
+    txt = (case_dir / "materials.txt").read_text(encoding="utf-8-sig")
+    assert "CT materials: answers to penhmat" in txt and "ct_lung.mat" in txt and "Option 1" in txt
     assert (case_dir / "fantoma.ct").is_file() and (case_dir / "fantoma.ct.json").is_file()
     # «Guardar la geometría como…» en otra carpeta: el .ct va con ella (PENGEOM lo busca allí).
     from PySide6.QtWidgets import QFileDialog
@@ -154,7 +154,7 @@ def test_import_a_ct_into_the_open_case(qtbot, window, case_dir, dicom_dir, monk
     monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: (str(third / "copia.geo"), ""))
     assert w.save_geometry_as()
     assert sorted(p.name for p in third.iterdir()) == ["copia.geo"]  # ni .ct a medias ni temporales
-    assert any("No se han podido copiar" in m and "fantoma.ct" in m for m in warnings)
+    assert any("could not be copied" in m and "fantoma.ct" in m for m in warnings)
 
 
 def test_a_ct_that_does_not_fit_is_not_imported(qtbot, window, case_dir, dicom_dir, monkeypatch):
@@ -169,8 +169,8 @@ def test_a_ct_that_does_not_fit_is_not_imported(qtbot, window, case_dir, dicom_d
     seen = _drive(qtbot, monkeypatch, dicom_dir, setup)
     w.import_ct()
     assert w.session.geo.ct is None
-    assert "se sale" in seen["dlg"].status.text()
-    assert not (case_dir / "tac.ct").exists()  # no se ha escrito nada
+    assert "sticks out" in seen["dlg"].status.text()
+    assert not (case_dir / "ct.ct").exists()  # no se ha escrito nada
 
 
 def test_import_without_a_geometry_creates_one(qtbot, window, tmp_path, dicom_dir, monkeypatch):
@@ -186,9 +186,9 @@ def test_import_without_a_geometry_creates_one(qtbot, window, tmp_path, dicom_di
     assert w.session is not None and w.session.path == geo_path and w.session.geo.ct is not None
     assert w.input is not None and w.input.path is None  # .in nuevo, sin guardar
     mf = w.input.doc.find("MFNAME")
-    assert [ln.text.strip() for ln in mf] == ["ct_aire.mat", "ct_pulmon.mat", "ct_adiposo.mat", "ct_blando.mat",
-                                             "ct_hueso.mat"]
-    assert "Pulmón (TAC)" in mf[1].comment
+    assert [ln.text.strip() for ln in mf] == ["ct_air.mat", "ct_lung.mat", "ct_adipose.mat", "ct_soft.mat",
+                                             "ct_bone.mat"]
+    assert "Lung (CT)" in mf[1].comment
 
 
 def _fake_mat(path, isotopes):
@@ -227,7 +227,7 @@ def test_prepare_the_simulation_folder(qtbot, window, case_dir, tmp_path, monkey
     dest = case_dir / "maniqui_sim"
     assert sorted(p.name for p in dest.iterdir()) == ["cubo-esfera.geo", "maniqui.in", "pO16_ICRU63.endf",
                                                      "penhmain.x", "water.mat"]
-    assert not seen["dlg"].open_btn.isHidden() and "Carpeta de simulación preparada" in w.statusBar().currentMessage()
+    assert not seen["dlg"].open_btn.isHidden() and "Simulation folder prepared" in w.statusBar().currentMessage()
     import shiboken6
     from PySide6.QtCore import QCoreApplication, QEvent
 
@@ -240,8 +240,9 @@ def test_prepare_the_simulation_folder(qtbot, window, case_dir, tmp_path, monkey
     assert (case_dir / "maniqui_sim2" / "water.mat").is_file()
 
 
-def test_importing_a_ct_asks_before_dropping_an_edited_in(qtbot, window, case_dir, monkeypatch):
-    """Sin geometría (falta o tiene errores), importar crea otra y cierra el .in: antes se pregunta."""
+def test_importing_a_ct_without_geometry_keeps_the_edited_in(qtbot, window, case_dir, monkeypatch):
+    """Sin geometría (falta o tiene errores), importar crea otra y cerraba el .in (antes se preguntaba). Since 0.20.0
+    (ADR-029) the new geometry goes in a tab of its own: the edited .in stays in its tab and nothing is asked."""
     from PySide6.QtWidgets import QMessageBox
 
     from argus.penhan import sections as sc
@@ -257,8 +258,9 @@ def test_importing_a_ct_asks_before_dropping_an_edited_in(qtbot, window, case_di
                         lambda *a, **k: asked.append(a[2]) or QMessageBox.StandardButton.Cancel)
     monkeypatch.setattr(MainWindow, "_exec_dialog", lambda self, dlg: shown.append(dlg) or False)
     w.import_ct()
-    assert asked and not shown  # se ha preguntado y, al cancelar, no se importa
+    assert not asked and len(shown) == 1  # nothing asked: the dialog of the CT (here cancelled)
     assert w.input is not None and sc.value(w.input.doc, "NSIMSH") == [5e5] and w.input.dirty
+    assert w.case_bar.count() == 1  # (cancelled: no tab for a new geometry)
 
 
 # -- revisión final ------------------------------------------------------------------------------------------------
@@ -281,12 +283,12 @@ def test_the_ct_goes_to_the_folder_of_the_in_when_geomfn_has_a_folder(qtbot, win
 
     def setup(dlg):
         dlg.offset["z"].setValue(25.0)
-        assert dlg.target_folder() == d and dlg.name_edit.text() == "tac.ct"
+        assert dlg.target_folder() == d and dlg.name_edit.text() == "ct.ct"
 
     _drive(qtbot, monkeypatch, dicom_dir, setup)
     w.import_ct()
-    assert w.session.geo.ct is not None and w.session.geo.ct_path == d / "tac.ct"
-    assert (d / "tac.ct.json").is_file() and not (d / "sub" / "tac.ct").exists()
+    assert w.session.geo.ct is not None and w.session.geo.ct_path == d / "ct.ct"
+    assert (d / "ct.ct.json").is_file() and not (d / "sub" / "ct.ct").exists()
 
 
 def _hetero_hu(P):
@@ -318,7 +320,7 @@ def test_the_pieces_of_a_split_tissue_share_a_colour_everywhere(qtbot, window, c
     seen = _drive(qtbot, monkeypatch, dicom, setup)
     w.import_ct()
     r = seen["dlg"].result
-    lung = [n for m, n in zip(r.built.materials, r.built.numbers) if n and m.parent == "Pulmón"]
+    lung = [n for m, n in zip(r.built.materials, r.built.numbers) if n and m.parent == "Lung"]
     assert len(lung) >= 2
 
     def table_colors():

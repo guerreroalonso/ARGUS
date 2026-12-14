@@ -11,6 +11,7 @@ import math
 import numpy as np
 
 from ..core.diagnostics import DiagnosticList
+from ..core.numfmt import fmt_int, plural
 from .compiler import NXG, CompiledGeometry
 
 # Límites de penhmain (penhmain.f 2024).
@@ -30,8 +31,8 @@ def _where(geo: CompiledGeometry, kb: int) -> dict:
 def _name(geo: CompiledGeometry, kb: int) -> str:
     b = geo.body(kb)
     lab = geo.balias(kb).strip()
-    kind = "módulo" if b.is_module else "cuerpo"
-    return f"{kind} {kb}" + (f" («{lab}»)" if lab else "")
+    kind = "Module" if b.is_module else "Body"
+    return f"{kind} {kb}" + (f" (“{lab}”)" if lab else "")
 
 
 def table_overflows(geo: CompiledGeometry) -> dict[tuple, tuple[str, int, int, int]]:
@@ -66,21 +67,22 @@ def table_overflows(geo: CompiledGeometry) -> dict[tuple, tuple[str, int, int, i
 
 
 def _overflow_text(geo: CompiledGeometry, kb: int, what: str, n: int, most: int) -> str:
-    who = "La envolvente (el nivel superior de la geometría)" if geo.body(kb).origin == "enclosure" else \
-        f"El {_name(geo, kb)}"
+    who = "The enclosure (the top level of the geometry)" if geo.body(kb).origin == "enclosure" else \
+        _name(geo, kb)
     if what == "hijas":
-        fix = "Agrupe elementos en módulos («Envolver») para que ninguno pase de ese número."
-        return (f"{who} tiene {n} hijas y PENGEOM solo admite {most}: GEOMIN no da error, pero su lista de hijas "
-                f"(KDGHT, NXG = {NXG}) se desborda y LOCATE deja partículas fuera de la geometría o en otro cuerpo. "
+        fix = "Group elements into modules (Edit → “Wrap in a module…”) so that none exceeds that number."
+        return (f"{who} has {fmt_int(n)} daughters and PENGEOM only accepts {most}; GEOMIN gives no error, but its "
+                f"list of daughters (KDGHT, NXG = {NXG}) overflows and LOCATE leaves particles outside the geometry or "
+                "in another body. "
                 + fix)
     if what == "superficies":
-        return (f"{who} reúne {n} superficies (las suyas y las de sus hijas) y no está dentro de ningún módulo: "
-                "GEOMIN le añade la esfera de la envolvente sin comprobar que quepa y su lista de superficies "
-                f"(KSURF, NXG = {NXG}) se desborda; en el nivel superior PENGEOM solo admite {most}, y con más "
-                "LOCATE deja partículas fuera de la geometría o en otro cuerpo. Métalo en un módulo («Envolver») o "
-                "use menos superficies.")
-    return (f"{who} está limitado por {n} cuerpos y PENGEOM solo admite {most}: GEOMIN no da error, pero su "
-            f"lista de limitantes (KBODY, NXG = {NXG}) se desborda y la geometría queda mal construida.")
+        return (f"{who} gathers {fmt_int(n)} surfaces (its own and those of its daughters) and is not inside any "
+                "module; GEOMIN adds the sphere of the enclosure to it without checking that it fits, and its list of "
+                f"surfaces (KSURF, NXG = {NXG}) overflows. At the top level PENGEOM only accepts {most}, and with "
+                "more, LOCATE leaves particles outside the geometry or in another body. Put it in a module (Edit → "
+                "“Wrap in a module…”) or use fewer surfaces.")
+    return (f"{who} is limited by {fmt_int(n)} bodies and PENGEOM only accepts {most}; GEOMIN gives no error, but its "
+            f"list of limiting bodies (KBODY, NXG = {NXG}) overflows and the geometry is built wrongly.")
 
 
 def new_overflows(old: CompiledGeometry | None, new: CompiledGeometry) -> list[str]:
@@ -191,11 +193,11 @@ def coincident_walls(geo: CompiledGeometry) -> list[tuple[str, int]]:
                     seen.add(key)
                     wall = geo.surface(k_wall).label.strip() or k_wall
                     face = geo.surface(ks).label.strip() or ks
-                    out.append((f"Una pared del {_name(geo, m.index)} (superficie {wall}) está en el mismo sitio que "
-                                f"una cara del {_name(geo, kd)} (superficie {face}), pero son superficies distintas: "
-                                "PENGEOM no da error, pero al transportar una partícula que las cruza a la vez puede "
-                                "no notar la pared del módulo y seguir con su material fuera de él. Use la misma "
-                                "superficie en los dos o separe un poco las caras (basta 1e-5 cm).", m.index))
+                    out.append((f"A wall of {_name(geo, m.index)} (surface {wall}) is in the same place as a face of "
+                                f"{_name(geo, kd)} (surface {face}), but they are different surfaces; PENGEOM gives no "
+                                "error, but when transporting a particle that crosses both at once it may miss the "
+                                "wall of the module and continue with its material outside it. Use the same surface in "
+                                "both or separate the faces a little (1e-5 cm is enough).", m.index))
     return out
 
 
@@ -223,14 +225,14 @@ def validate(geo: CompiledGeometry) -> DiagnosticList:
             for lb in d.limiting:
                 if lb not in own:
                     diags.warning(
-                        f"El {_name(geo, lb)} limita al {_name(geo, kb)}, pero no está declarado como hija del "
-                        f"{_name(geo, m.index)}. PENGEOM no da error, pero LOCATE no lo encuentra: un punto dentro "
-                        f"de él se asigna al {_name(geo, kb)} (y a su material), mientras que las partículas que "
-                        f"entran desde fuera sí lo ven. Añada 'BODY    ({geo.balias(lb) or lb:>4})' al módulo.",
+                        f"{_name(geo, lb)} is a limiting body of {_name(geo, kb)}, but it is not declared as a "
+                        f"daughter of {_name(geo, m.index)}. PENGEOM gives no error, but LOCATE does not find it: a "
+                        f"point inside it is assigned to {_name(geo, kb)} (and its material), while particles entering "
+                        f"from outside do see it. Add “BODY    ({geo.balias(lb) or lb:>4})” to the module.",
                         **_where(geo, m.index))
     # 2. Demasiados materiales para penhmain.
     if geo.nmat > PENHMAIN_MAXMAT:
-        diags.warning(f"La geometría usa materiales hasta el {geo.nmat}; penhmain admite como máximo "
+        diags.warning(f"The geometry uses materials up to number {geo.nmat}; penhmain accepts at most "
                       f"{PENHMAIN_MAXMAT} (MAXMAT).")
     # 3. Cuerpos con material que no están limitados por ninguna superficie propia (la esfera que GEOMIN añade a
     # los del nivel superior no cuenta: sin superficies suyas, uno de ellos se queda con todo el espacio).
@@ -238,7 +240,7 @@ def validate(geo: CompiledGeometry) -> DiagnosticList:
         if b.origin != "user" or b.is_module:
             continue
         if not any(f < 3 and geo.surface(ks).origin != "enclosure" for ks, f in zip(b.surfaces, b.flags)):
-            diags.warning(f"El {_name(geo, b.index)} no tiene superficies limitantes propias.",
+            diags.warning(f"{_name(geo, b.index)} has no limiting surfaces of its own.",
                           **_where(geo, b.index))
     # 3b. Paredes de un módulo en el mismo sitio que una cara de una hija, pero con otra superficie.
     for msg, kb in coincident_walls(geo):
@@ -261,16 +263,16 @@ def _validate_ct(geo: CompiledGeometry, diags: DiagnosticList) -> None:
     where = _where(geo, geo.ct_body)
     nx, ny, nz = ct.shape
     if nz > NDD:
-        diags.error(f"El CT tiene {nz} cortes (NZ) y penhmain admite como mucho {NDD}: se detendría al empezar "
-                    "(CTDOSE0, IRETRN 3148). Vuelva a importarlo con vóxeles más gruesos en z.", code=3148, **where)
+        diags.error(f"The CT has {nz} slices (NZ) and penhmain accepts at most {NDD}; it would stop at the start "
+                    "(CTDOSE0, IRETRN 3148). Import it again with thicker voxels in z.", code=3148, **where)
     checks = ct.__dict__.get("_argus_checks")
     if checks is None:  # una vez por CT (sus matrices no cambian)
         checks = (int(ct.material.min()) < 0, int(((ct.material > 0) & ~(ct.density > 0)).sum()))
         ct.__dict__["_argus_checks"] = checks
     if checks[0]:
-        diags.error("El CT tiene vóxeles con material negativo.", **where)
+        diags.error("The CT has voxels with a negative material.", **where)
     if checks[1]:
-        diags.error(f"El CT tiene {checks[1]} vóxeles con material y densidad nula o negativa.", **where)
+        diags.error(f"The CT has {plural(checks[1], 'voxel')} with a material and zero or negative density.", **where)
     for msg in ct_placement_errors(geo):
         diags.error(msg, **where)
 
@@ -329,23 +331,23 @@ def ct_placement_errors(geo: CompiledGeometry) -> list[str]:
     kb = getattr(geo, "ct_body", None)
     if getattr(geo, "ct", None) is not None and kb and _ct_faces_moved(geo):
         k = _transformed_ancestor(geo, kb)
-        inside = (f"dentro del {_name(geo, k)}, que tiene giro o desplazamiento" if k else
-                  "dentro de un módulo girado o desplazado")
-        out.append(f"La caja CT está {inside}: PENGEOM movería las caras de la caja pero no los vóxeles (penhmain "
-                   "se detendría con «CTLOCATE: The particle is outside the CT box», IRETRN 2113). El CT tiene que "
-                   "estar en su posición final.")
+        inside = (f"inside {_name(geo, k)}, which has a rotation or translation" if k else
+                  "inside a rotated or shifted module")
+        out.append(f"The CT box is {inside}; PENGEOM would move the faces of the box but not the voxels (penhmain "
+                   "would stop with “CTLOCATE: The particle is outside the CT box”, IRETRN 2113). The CT must be in "
+                   "its final position.")
     others = [b.index for b in geo.bodies if b.material == 9999 and b.index != kb]
     modules = [k for k in others if geo.body(k).is_module] if not kb else []
     if modules:  # GEOMIN (pengeom.f) pone LCT=.TRUE. con un MODULE de material 9999, haya o no CTBOX
         names = ", ".join(_name(geo, k) for k in modules[:3])
-        out.append(f"{names}: MATERIAL(9999) es la marca de la caja CT y la geometría no tiene ninguna (CTBOX). "
-                   "GEOMIN activa igualmente el modo CT (LCT) y penhmain prepararía una caja CT que no existe y "
-                   "usaría 9999 como material. Póngale su material de verdad.")
+        out.append(f"{names}: MATERIAL(9999) is the mark of the CT box and the geometry has none (CTBOX). GEOMIN "
+                   "switches on the CT mode (LCT) anyway, and penhmain would prepare a CT box that does not exist and "
+                   "use 9999 as a material. Give it its real material.")
     others = [k for k in others if k not in modules]
     if others:
         names = ", ".join(_name(geo, k) for k in others[:3])
-        out.append(f"{names}: MATERIAL(9999) es la marca de la caja CT y no lo es (¿un clon o una copia de la caja "
-                   "CT?). penhmain lo trataría como un material que no existe.")
+        out.append(f"{names}: MATERIAL(9999) is the mark of the CT box and this is not the CT box (a clone or a copy "
+                   "of the CT box?). penhmain would treat it as a material that does not exist.")
     return out
 
 

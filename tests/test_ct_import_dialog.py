@@ -57,19 +57,19 @@ def test_switching_series_imports_the_one_that_is_marked(qtbot, two_series):
 def test_ct_name_is_free_in_the_folder_and_the_geometry_path_is_complete(qtbot, two_series, tmp_path):
     folder = tmp_path / "caso"
     folder.mkdir()
-    (folder / "tac.ct").write_text("otro caso\n")
+    (folder / "ct.ct").write_text("otro caso\n")
     dlg = _dialog(qtbot, two_series)
     _load(qtbot, dlg)
-    assert dlg.name_edit.text() == "tac.ct"
+    assert dlg.name_edit.text() == "ct.ct"
     dlg.geo_edit.setText(str(folder / "nueva.geo"))
-    assert dlg.name_edit.text() == "tac2.ct"  # no pisa el .ct de otra geometría de la carpeta
+    assert dlg.name_edit.text() == "ct2.ct"  # no pisa el .ct de otra geometría de la carpeta
     dlg.name_edit.selectAll()
     qtbot.keyClicks(dlg.name_edit, "mio.ct")
     dlg.geo_edit.setText(str(tmp_path / "otra.geo"))
     assert dlg.name_edit.text() == "mio.ct"  # lo que escribe el usuario no se cambia
-    assert not any("ruta completa" in p for p in dlg.problems())
+    assert not any("full path" in p for p in dlg.problems())
     dlg.geo_edit.setText("relativa.geo")  # sería relativa a la carpeta de ARGUS
-    assert any("ruta completa" in p for p in dlg.problems()) and dlg.target_folder() is None
+    assert any("full path" in p for p in dlg.problems()) and dlg.target_folder() is None
 
 
 def test_tissue_mat_names_are_checked(qtbot, two_series):
@@ -91,7 +91,7 @@ def test_like_the_scan_reproduces_its_grid_exactly(qtbot, tmp_path):
     vol = _load(qtbot, dlg)
     dlg.fit_all()
     dlg.voxel_choice.setCurrentText("1 mm")
-    dlg.voxel_choice.setCurrentText("Como el TAC")
+    dlg.voxel_choice.setCurrentText("Same as the CT")
     g = dlg.grid()
     lo, hi = vol.bounds()
     assert np.array_equal(g.voxel, np.array(vol.spacing())) and np.array_equal(g.lo, lo)
@@ -157,7 +157,7 @@ def test_an_import_whose_materials_do_not_fit_writes_nothing(qtbot, two_series, 
 
     def build(self, *a, **k):
         b = real(self, *a, **k)
-        b.plan = MaterialPlan(list(b.numbers), [], ["El .in tendría 11 materiales y penhmain admite 10."])
+        b.plan = MaterialPlan(list(b.numbers), [], ["The .in would have 11 materials and penhmain accepts 10."])
         return b
 
     monkeypatch.setattr(CtImport, "build", build)
@@ -165,4 +165,4 @@ def test_an_import_whose_materials_do_not_fit_writes_nothing(qtbot, two_series, 
     dlg._import()
     qtbot.waitUntil(lambda: not dlg.busy(), timeout=30000)
     assert list(folder.iterdir()) == [] and dlg.result is None
-    assert "11 materiales" in dlg.status.text()
+    assert "11 materials" in dlg.status.text()

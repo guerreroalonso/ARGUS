@@ -79,7 +79,7 @@ class SpectrumPlot(QWidget):
         if info is None or not info.bins or not finite:
             p.setPen(AXIS)
             p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter,
-                       "Sin espectro" if info is None or not info.bins else "Espectro con Inf o NaN")
+                       "No spectrum" if info is None or not info.bins else "Spectrum with Inf or NaN")
             p.end()
             return
         f, unit = energy_unit(max(abs(info.emax), abs(info.emin), 1.0))
@@ -119,7 +119,7 @@ class SpectrumPlot(QWidget):
                 y = Y(t)
                 p.drawLine(QPointF(plot.left(), y), QPointF(plot.right(), y))
                 p.setPen(AXIS)
-                lab = f"{t:g} %" if not density else f"{t:g}"
+                lab = f"{t:g}%" if not density else f"{t:g}"
                 p.drawText(QRectF(0, y - fm.height() / 2, left - 4, fm.height()),
                            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, lab)
                 p.setPen(QPen(GRID, 1))
@@ -131,7 +131,7 @@ class SpectrumPlot(QWidget):
                 p.setBrush(BAR)
                 p.drawRect(r)
                 self._shapes.append((r.adjusted(-1, -3, 1, 0),
-                                     f"{a / f:.6g}–{b / f:.6g} {unit}: {100 * pr:.4g} % "
+                                     f"{a / f:.6g}–{b / f:.6g} {unit}: {100 * pr:.4g}% "
                                      f"({100 * pr / ((b - a) / f):.4g} %/{unit})"))
         # Deltas (líneas o intervalos de anchura cero).
         for a, b, pr in info.bins:
@@ -144,12 +144,12 @@ class SpectrumPlot(QWidget):
                 p.drawEllipse(QPointF(x, y), 3.2, 3.2)
                 if not self.compact and pr > 0.001:
                     p.setPen(DELTA)
-                    label = f"{100 * pr:.3g} %"
+                    label = f"{100 * pr:.3g}%"
                     w = fm.horizontalAdvance(label)
                     tx = x + 5 if x + 5 + w <= self.width() - 2 else x - 5 - w
                     p.drawText(QPointF(tx, y + fm.ascent() / 2), label)
                 self._shapes.append((QRectF(x - 4, y - 4, 8, plot.bottom() - y + 4),
-                                     f"{a / f:.6g} {unit} exactos: {100 * pr:.4g} %"))
+                                     f"exactly {a / f:.6g} {unit}: {100 * pr:.4g}%"))
         # Ejes.
         p.setPen(QPen(AXIS, 1))
         p.drawLine(QPointF(plot.left(), plot.bottom()), QPointF(plot.right(), plot.bottom()))
@@ -160,11 +160,11 @@ class SpectrumPlot(QWidget):
                 p.drawText(QRectF(x - 40, plot.bottom() + 3, 80, fm.height()), Qt.AlignmentFlag.AlignHCenter,
                            f"{t:g}")
             p.drawText(QRectF(plot.left(), plot.bottom() + fm.height() + 3, plot.width(), fm.height()),
-                       Qt.AlignmentFlag.AlignHCenter, f"Energía ({unit})")
+                       Qt.AlignmentFlag.AlignHCenter, f"Energy ({unit})")
             mean_x = X(info.mean / f)
             p.setPen(QPen(QColor(30, 140, 80), 1.2, Qt.PenStyle.DashLine))
             p.drawLine(QPointF(mean_x, plot.top()), QPointF(mean_x, plot.bottom()))
-            p.drawText(QPointF(mean_x + 3, plot.top() + fm.ascent()), f"media {info.mean / f:.4g}")
+            p.drawText(QPointF(mean_x + 3, plot.top() + fm.ascent()), f"mean {info.mean / f:.4g}")
             if density:
                 p.setPen(AXIS)
                 p.drawText(QRectF(2, 0, left + 60, fm.height()), Qt.AlignmentFlag.AlignLeft, f"%/{unit}")

@@ -215,9 +215,9 @@ def test_cut_records_are_kept_while_the_tracks_do_not_change(tmp_path):
     run.mkdir()
     _trk(run / "electron.trk", [[(0.0, 0.0, 0.0, 1e5), (1.0, 0.0, 0.0, 0.0)]])
     cs.record_cut(run, 3, {1: 2, 2: 0})
-    cs.record_cut(run, 4, None, "penhmain no ha terminado")
+    cs.record_cut(run, 4, None, "penhmain did not finish")
     assert sh.read_cuts(run) == {3: {1: 2, 2: 0}}
-    assert cs.failed_cuts(run) == {4: "penhmain no ha terminado"}
+    assert cs.failed_cuts(run) == {4: "penhmain did not finish"}
     data = json.loads((run / sh.CUTS_FILE).read_text(encoding="utf-8"))
     assert data["kind"] == "cortes" and data["files"] == {"electron.trk": (run / "electron.trk").stat().st_size}
     cs.record_cut(run, 4, {1: 2})  # el que no sirvió, ya sí
@@ -244,7 +244,7 @@ def test_a_cut_must_be_the_start_of_the_whole_run(tmp_path):
     assert err == "" and pts == {1: 2, 2: 2}
     (cut / "electron.trk").write_text(text.replace("1.00000E+00", "1.00001E+00"))
     pts, err = cs.check_cut(run, cut)
-    assert pts is None and "no es el principio" in err
+    assert pts is None and "is not the beginning" in err
     # Si ya escribía en photon.trk, fort.72 tiene que estar entero.
     (cut / "electron.trk").write_text(text[:40])
     _trk(cut / "photon.trk", [[(9.0, 0.0, 0.0, 1e4)]])
@@ -305,7 +305,7 @@ def test_a_radioactive_point_source_is_cut_until_every_shower_is_known(tmp_path)
     st = job.status
     assert st.stage == "terminada", st.text
     assert st.showers_done == 10 and st.cuts_total == 8 and st.cuts_done == 8
-    assert "8 cortes" in st.text
+    assert "8 cut runs" in st.text
     info = cs.find_cascades(in_path.parent)[0]
     assert not [p for p in info.path.iterdir() if p.name.startswith(cs.CUT_PREFIX)]  # las carpetas, borradas
     for d in info.run_paths:
@@ -318,7 +318,7 @@ def test_a_radioactive_point_source_is_cut_until_every_shower_is_known(tmp_path)
     assert cs.cascade_progress(info)[0] == 10 and cs.unverified_showers(info) == 0
     # Otra vez: ya está todo (ni ejecuciones ni cortes).
     job2 = cs.start_job(cs.CascadeJob(in_path, doc, exe, NATIVE, showers=10, jobs=3, cap=5))
-    assert job2.wait(60) and "ya simulada" in job2.status.text and job2.status.cuts_total == 0
+    assert job2.wait(60) and "Already simulated" in job2.status.text and job2.status.cuts_total == 0
 
 
 @pytestmark_sh
@@ -359,8 +359,8 @@ def test_a_penhmain_that_does_not_repeat_itself_is_said(tmp_path, monkeypatch):
     job = cs.start_job(cs.CascadeJob(in_path, doc, exe, NATIVE, showers=10, jobs=2, cap=5))
     assert job.wait(120)
     st = job.status
-    assert st.stage == "error" and "no se ha podido saber de qué lluvia es cada trayectoria" in st.text
-    assert "mismas semillas" in st.text
+    assert st.stage == "error" and "could not find out which shower each track belongs to" in st.text
+    assert "same seeds" in st.text
     info = cs.find_cascades(in_path.parent)[0]
     assert sh.load_cascade(info).count == 0  # nada dudoso a la vista
     assert cs.failed_cuts(info.run_paths[0])
@@ -394,7 +394,7 @@ def test_the_tracks_view_keeps_the_separated_tracks(qtbot):
     qtbot.addWidget(v)
     raw = _tracks(2, [[(0.0, 0.0, 0.0, 1e6), (1.0, 0.0, 0.0, 1e6), (0.0, 0.0, 0.0, 1e6), (0.0, 1.0, 0.0, 1e6)]])
     sep = _tracks(2, [[(0.0, 0.0, 0.0, 1e6), (1.0, 0.0, 0.0, 1e6)], [(0.0, 0.0, 0.0, 1e6), (0.0, 1.0, 0.0, 1e6)]])
-    v.set_data(raw, "Trayectorias de fotones", context={"siblings": [sep]})
+    v.set_data(raw, "Tracks of photons", context={"siblings": [sep]})
     assert v.tracks[2] is sep and v.tracks[2].count == 2
 
 

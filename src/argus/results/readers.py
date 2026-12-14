@@ -20,6 +20,7 @@ from pathlib import Path
 
 import numpy as np
 
+from ..core.numfmt import fmt_int
 from .catalog import KINDS, Identified, identify
 from .data import PARTICLE_NAMES, Curves, Grid, PhaseSpace, Series, TextOutput, Tracks, zero_small
 from .formats import (
@@ -54,9 +55,9 @@ def _sigma(err3: np.ndarray) -> np.ndarray:
 
 def _need_cols(t: np.ndarray, n: int, path: Path, allow_empty: bool = False) -> None:
     if t.ndim != 2 or (t.shape[0] and t.shape[1] < n):
-        raise FormatError(f"{path.name}: se esperaban al menos {n} columnas")
+        raise FormatError(f"{path.name}: at least {n} columns were expected")
     if t.shape[0] == 0 and not allow_empty:
-        raise IncompleteFile(f"{path.name}: todavía no tiene datos (penhmain lo está escribiendo)")
+        raise IncompleteFile(f"{path.name}: no data yet (penhmain is writing it)")
 
 
 def _particle_series(t: np.ndarray, first: int, kinds=(1, 2, 3, 4, 5, 6)) -> list[Series]:
@@ -114,12 +115,12 @@ def read_depth_dose(path: Path, ident: Identified) -> Curves:
     t = load_table(path)
     _need_cols(t, 3, path)
     ct = ident.kind == "ct-ddose"
-    s = Series("dosis", zero_small(t[:, 1]), _sigma(t[:, 2]))
-    meta = {"note": "Incertidumbre subestimada (lo advierte penhmain)."} if ct else {}
+    s = Series("dose", zero_small(t[:, 1]), _sigma(t[:, 2]))
+    meta = {"note": "Uncertainty underestimated (penhmain warns about it)."} if ct else {}
     if not ct:
-        meta["note"] = "Correcta solo si cada capa en Z tiene densidad uniforme."
+        meta["note"] = "Correct only if each layer in Z has a uniform density."
     edges = None if ct else _dose_curve_edges(path, "z", t[:, 0])
-    return _curves(ident.kind, t[:, 0], [s], "profundidad" if ct else "z", "cm", "Dosis en profundidad",
+    return _curves(ident.kind, t[:, 0], [s], "depth" if ct else "z", "cm", "Depth dose",
                    "eV·cm²/g", edges=edges, histogram=edges is not None or len(t) > 1, meta=meta)
 
 
@@ -127,27 +128,27 @@ def read_axis_dose(path: Path, ident: Identified) -> Curves:
     t = load_table(path)
     _need_cols(t, 3, path)
     axis = ident.kind.split("-")[-2] if ident.kind.startswith("ct-") else ident.kind[0]
-    s = Series("dosis", zero_small(t[:, 1]), _sigma(t[:, 2]))
+    s = Series("dose", zero_small(t[:, 1]), _sigma(t[:, 2]))
     meta = {"axis": axis}
     if ident.kind.startswith("ct-"):
         meta["ct_local"] = True
     edges = None if ident.kind.startswith("ct-") else _dose_curve_edges(path, axis, t[:, 0])
     # (Un solo intervalo sin la rejilla al lado: su anchura no se sabe; un punto, no un escalón inventado.)
-    return _curves(ident.kind, t[:, 0], [s], axis, "cm", "Dosis", "eV/g", edges=edges,
+    return _curves(ident.kind, t[:, 0], [s], axis, "cm", "Dose", "eV/g", edges=edges,
                    histogram=edges is not None or len(t) > 1, meta=meta)
 
 
 def _check_header(path: Path, limits, counts) -> None:
     """Límites finitos y al menos un intervalo en cada eje (si no, el fichero está dañado)."""
     if any(not np.isfinite(v) for v in limits) or any(n < 1 for n in counts):
-        raise FormatError(f"{path.name}: la cabecera tiene límites o números de intervalos que no tienen sentido")
+        raise FormatError(f"{path.name}: the header has limits or numbers of bins that make no sense")
 
 
 def _box_header(lines: list[str], path: Path) -> tuple[list[float], list[int]]:
     lims = [header_number(lines, k) for k in ("XL =", "XU =", "YL =", "YU =", "ZL =", "ZU =")]
     nb = [header_int(lines, k) for k in ("NBX =", "NBY =", "NBZ =")]
     if any(v is None for v in lims) or any(v is None for v in nb):
-        raise FormatError(f"{path.name}: falta la cabecera con los límites y el número de intervalos")
+        raise FormatError(f"{path.name}: the header with the limits and the numbers of bins is missing")
     _check_header(path, lims, nb)
     return [float(v) for v in lims], [int(v) for v in nb]
 
@@ -156,10 +157,10 @@ def _fill_box(t: np.ndarray, nb: list[int], icols: tuple[int, int, int], vcols: 
               ) -> list[np.ndarray]:
     n = nb[0] * nb[1] * nb[2]
     if len(t) < n:
-        raise IncompleteFile(f"{path.name}: tiene {len(t)} de {n} vóxeles (¿se está escribiendo?)")
+        raise IncompleteFile(f"{path.name}: only {fmt_int(len(t))} of {fmt_int(n)} voxels (is it being written?)")
     idx = t[:, icols].astype(np.int64) - 1
     if idx.min(initial=0) < 0 or np.any(idx.max(axis=0) >= np.array(nb)):
-        raise FormatError(f"{path.name}: índices de vóxel fuera de la rejilla")
+        raise FormatError(f"{path.name}: voxel indices outside the grid")
     out = []
     for c in vcols:
         a = np.zeros(nb, dtype=np.float64)
@@ -176,8 +177,8 @@ def read_3d_dose(path: Path, ident: Identified) -> Grid:
     dose, derr, edep, eerr = _fill_box(t, nb, (7, 8, 9), [3, 4, 5, 6], path)
     edges = (np.linspace(xl, xu, nb[0] + 1), np.linspace(yl, yu, nb[1] + 1), np.linspace(zl, zu, nb[2] + 1))
     return Grid("3d-dose-map", KINDS["3d-dose-map"].title, "box", ("x", "y", "z"), edges, zero_small(dose),
-                _sigma(derr), "Dosis", "eV/g",
-                extra={"Energía depositada": (zero_small(edep), _sigma(eerr), "eV")})
+                _sigma(derr), "Dose", "eV/g",
+                extra={"Deposited energy": (zero_small(edep), _sigma(eerr), "eV")})
 
 
 def read_2d_dose(path: Path, ident: Identified) -> Grid:
@@ -186,19 +187,19 @@ def read_2d_dose(path: Path, ident: Identified) -> Grid:
     zl, zu = header_number(lines, "ZL ="), header_number(lines, "ZU =")
     nbr, nbz = header_int(lines, "NBR ="), header_int(lines, "NBZ =")
     if None in (ru, zl, zu, nbr, nbz):
-        raise FormatError(f"{path.name}: falta la cabecera del cilindro de dosis")
+        raise FormatError(f"{path.name}: the header of the cylindrical dose map is missing")
     _check_header(path, (ru, zl, zu), (nbr, nbz))
     t = load_table(path)
     _need_cols(t, 6, path)
     n = nbr * nbz
     if len(t) < n:
-        raise IncompleteFile(f"{path.name}: tiene {len(t)} de {n} celdas")
+        raise IncompleteFile(f"{path.name}: only {fmt_int(len(t))} of {fmt_int(n)} cells")
     t = t[:n]
     shape = (nbr, nbz)
     edges = (np.linspace(0.0, ru, nbr + 1), np.linspace(zl, zu, nbz + 1))
     return Grid("2d-dose-map", KINDS["2d-dose-map"].title, "cylinder", ("r", "z"), edges,
-                zero_small(t[:, 2].reshape(shape)), _sigma(t[:, 3].reshape(shape)), "Dosis", "eV/g",
-                extra={"Energía depositada": (zero_small(t[:, 4].reshape(shape)), _sigma(t[:, 5].reshape(shape)),
+                zero_small(t[:, 2].reshape(shape)), _sigma(t[:, 3].reshape(shape)), "Dose", "eV/g",
+                extra={"Deposited energy": (zero_small(t[:, 4].reshape(shape)), _sigma(t[:, 5].reshape(shape)),
                                               "eV")})
 
 
@@ -206,16 +207,16 @@ def read_radial_dose(path: Path, ident: Identified) -> Grid:
     lines = _head_lines(path)
     ru, nbr = header_number(lines, "RU ="), header_int(lines, "NBR =")
     if ru is None or nbr is None:
-        raise FormatError(f"{path.name}: falta la cabecera de la esfera de dosis")
+        raise FormatError(f"{path.name}: the header of the spherical dose map is missing")
     _check_header(path, (ru,), (nbr,))
     t = load_table(path)
     _need_cols(t, 5, path)
     if len(t) < nbr:
-        raise IncompleteFile(f"{path.name}: tiene {len(t)} de {nbr} cascarones")
+        raise IncompleteFile(f"{path.name}: only {fmt_int(len(t))} of {fmt_int(nbr)} shells")
     t = t[:nbr]
     return Grid("radial-dose", KINDS["radial-dose"].title, "sphere", ("r",), (np.linspace(0.0, ru, nbr + 1),),
-                zero_small(t[:, 1]), _sigma(t[:, 2]), "Dosis", "eV/g",
-                extra={"Energía por unidad de radio": (zero_small(t[:, 3]), _sigma(t[:, 4]), "eV/cm")})
+                zero_small(t[:, 1]), _sigma(t[:, 2]), "Dose", "eV/g",
+                extra={"Energy per unit radius": (zero_small(t[:, 3]), _sigma(t[:, 4]), "eV/cm")})
 
 
 def read_key_values(path: Path, ident: Identified) -> TextOutput:
@@ -235,7 +236,7 @@ def read_ct_3d(path: Path, ident: Identified) -> Grid:
     dose, derr = _fill_box(t, nb, (0, 1, 2), [3, 4], path)
     edges = (np.linspace(xl, xu, nb[0] + 1), np.linspace(yl, yu, nb[1] + 1), np.linspace(zl, zu, nb[2] + 1))
     return Grid("ct-3d-dose", KINDS["ct-3d-dose"].title, "ct", ("x", "y", "z"), edges, zero_small(dose),
-                _sigma(derr), "Dosis", "eV/g", meta={"ct_local": True})
+                _sigma(derr), "Dose", "eV/g", meta={"ct_local": True})
 
 
 def read_ct_dvh(path: Path, ident: Identified) -> Curves:
@@ -243,10 +244,10 @@ def read_ct_dvh(path: Path, ident: Identified) -> Curves:
     t = load_table(path)
     _need_cols(t, 4, path)
     dmax = header_number(lines, "Maximum dose =")
-    series = [Series("acumulado", t[:, 3], None, quantity="Fracción del volumen con más dosis", unit=""),
-              Series("diferencial", t[:, 2], None, quantity="DVH diferencial", unit="cm³/(eV/g)")]
-    return _curves("ct-dvh", t[:, 0], series, "dosis", "eV/g", "Fracción del volumen", "",
-                   meta={"max_dose": dmax, "note": "DVH de todos los vóxeles del TAC."})
+    series = [Series("cumulative", t[:, 3], None, quantity="Fraction of the volume with a higher dose", unit=""),
+              Series("differential", t[:, 2], None, quantity="Differential DVH", unit="cm³/(eV/g)")]
+    return _curves("ct-dvh", t[:, 0], series, "dose", "eV/g", "Volume fraction", "",
+                   meta={"max_dose": dmax, "note": "DVH of all the CT voxels."})
 
 
 # ---------------------------------------------------------------------------
@@ -256,8 +257,8 @@ def read_ct_dvh(path: Path, ident: Identified) -> Curves:
 def read_energy_updown(path: Path, ident: Identified) -> Curves:
     t = load_table(path)
     _need_cols(t, 13, path)
-    return _curves(ident.kind, t[:, 0], _particle_series(t, 1), "E", "eV", "Densidad de probabilidad",
-                   "1/(eV·partícula)", log=None)
+    return _curves(ident.kind, t[:, 0], _particle_series(t, 1), "E", "eV", "Probability density",
+                   "1/(eV·particle)", log=None)
 
 
 def read_angle(path: Path, ident: Identified) -> Grid:
@@ -267,7 +268,7 @@ def read_angle(path: Path, ident: Identified) -> Grid:
     lengths = block_lengths(text)
     nph = lengths[0] if lengths else 1
     if nph < 1 or len(t) % nph:
-        raise IncompleteFile(f"{path.name}: bloques incompletos")
+        raise IncompleteFile(f"{path.name}: incomplete blocks")
     nth = len(t) // nph
     theta = t[::nph, 0]
     phi = t[:nph, 1]
@@ -278,12 +279,12 @@ def read_angle(path: Path, ident: Identified) -> Grid:
     for i, kp in enumerate(range(1, 7)):
         v = zero_small(t[:, 2 + 2 * i]).reshape(nth, nph)
         e = _sigma(t[:, 3 + 2 * i]).reshape(nth, nph)
-        extra[PARTICLE_NAMES[kp]] = (v, e, "1/(sr·partícula)")
+        extra[PARTICLE_NAMES[kp]] = (v, e, "1/(sr·particle)")
         layers.append(PARTICLE_NAMES[kp])
     main = max(layers, key=lambda n: float(extra[n][0].sum()))  # la partícula que más sale
     v, e, _ = extra[main]
     return Grid("angle", KINDS["angle"].title, "angles", ("θ", "φ"), (th_edges, ph_edges), v, e,
-                "Densidad de probabilidad", "1/(sr·partícula)", extra=extra,
+                "Probability density", "1/(sr·particle)", extra=extra,
                 meta={"layers": layers, "main": main, "log_theta": log, "phi_centers": phi})
 
 
@@ -291,12 +292,12 @@ def read_polar_angle(path: Path, ident: Identified) -> Curves:
     t = load_table(path)
     _need_cols(t, 5, path)
     kp = ident.particle
-    name = PARTICLE_NAMES.get(kp, "partículas")
+    name = PARTICLE_NAMES.get(kp, "particles")
     series = [Series(name, zero_small(t[:, 1]), _sigma(t[:, 2]), particle=kp),
-              Series("energía media", zero_small(t[:, 3]), _sigma(t[:, 4]), particle=kp, unit="eV",
-                     quantity="Energía media", weight_of=name)]
-    title = f"Ángulo polar de los {name} que salen" if kp else KINDS["polar-angle"].title
-    return _curves("polar-angle", t[:, 0], series, "θ", "°", "Densidad de probabilidad", "1/sr", title=title,
+              Series("mean energy", zero_small(t[:, 3]), _sigma(t[:, 4]), particle=kp, unit="eV",
+                     quantity="Mean energy", weight_of=name)]
+    title = f"Polar angle of emerging {name}" if kp else KINDS["polar-angle"].title
+    return _curves("polar-angle", t[:, 0], series, "θ", "°", "Probability density", "1/sr", title=title,
                    log=None, meta={"particle": kp})
 
 
@@ -309,20 +310,20 @@ def read_impdet(path: Path, ident: Identified) -> Curves:
     _need_cols(t, 15, path)
     fl = ident.kind == "fln-impdet"
     series = [Series("total", zero_small(t[:, 1]), _sigma(t[:, 2]))] + _particle_series(t, 3)
-    title = KINDS[ident.kind].title + (f" n.º {ident.detector}" if ident.detector else "")
+    title = KINDS[ident.kind].title + (f" #{ident.detector}" if ident.detector else "")
     if fl:
-        return _curves(ident.kind, t[:, 0], series, "E", "eV", "Fluencia integrada en el volumen",
-                       "cm/(eV·partícula)", title=title, log=None, meta={"detector": ident.detector})
-    return _curves(ident.kind, t[:, 0], series, "E", "eV", "Densidad de probabilidad", "1/(eV·partícula)",
+        return _curves(ident.kind, t[:, 0], series, "E", "eV", "Fluence integrated over the volume",
+                       "cm/(eV·particle)", title=title, log=None, meta={"detector": ident.detector})
+    return _curves(ident.kind, t[:, 0], series, "E", "eV", "Probability density", "1/(eV·particle)",
                    title=title, log=None, meta={"detector": ident.detector})
 
 
 def read_age(path: Path, ident: Identified) -> Curves:
     t = load_table(path)
     _need_cols(t, 3, path)
-    title = KINDS["age-impdet"].title + (f" n.º {ident.detector}" if ident.detector else "")
-    return _curves("age-impdet", t[:, 0], [Series("edad", zero_small(t[:, 1]), _sigma(t[:, 2]))], "edad", "s",
-                   "Densidad de probabilidad", "1/s", title=title, log=None, meta={"detector": ident.detector})
+    title = KINDS["age-impdet"].title + (f" #{ident.detector}" if ident.detector else "")
+    return _curves("age-impdet", t[:, 0], [Series("age", zero_small(t[:, 1]), _sigma(t[:, 2]))], "age", "s",
+                   "Probability density", "1/s", title=title, log=None, meta={"detector": ident.detector})
 
 
 _ANG_PART = re.compile(r"2nd-3rd columns: (electron|photon|positron|proton|alpha|neutron) spectrum", re.I)
@@ -344,17 +345,17 @@ def read_angdet(path: Path, ident: Identified) -> Curves:
     else:
         _need_cols(t, 13, path)
         series = _particle_series(t, 1)
-    title = KINDS["spc-angdet"].title + (f" n.º {ident.detector}" if ident.detector else "")
-    return _curves("spc-angdet", t[:, 0], series, "E", "eV", "Densidad de probabilidad", "1/(eV·sr·partícula)",
+    title = KINDS["spc-angdet"].title + (f" #{ident.detector}" if ident.detector else "")
+    return _curves("spc-angdet", t[:, 0], series, "E", "eV", "Probability density", "1/(eV·sr·particle)",
                    title=title, log=None, meta=meta)
 
 
 def read_enddet(path: Path, ident: Identified) -> Curves:
     t = load_table(path)
     _need_cols(t, 3, path)
-    title = KINDS["spc-enddet"].title + (f" n.º {ident.detector}" if ident.detector else "")
-    return _curves("spc-enddet", t[:, 0], [Series("energía depositada", zero_small(t[:, 1]), _sigma(t[:, 2]))],
-                   "E depositada", "eV", "Densidad de probabilidad", "1/(eV·partícula)", title=title, log=None,
+    title = KINDS["spc-enddet"].title + (f" #{ident.detector}" if ident.detector else "")
+    return _curves("spc-enddet", t[:, 0], [Series("deposited energy", zero_small(t[:, 1]), _sigma(t[:, 2]))],
+                   "deposited energy", "eV", "Probability density", "1/(eV·particle)", title=title, log=None,
                    meta={"detector": ident.detector})
 
 
@@ -367,25 +368,24 @@ def read_psource(path: Path, ident: Identified) -> Curves:
     _need_cols(t, 4, path)
     if ident.variant == "lines":
         mid = 0.5 * (t[:, 2] + t[:, 3])
-        series = [Series("definido", t[:, 1], None), Series("muestreado", mid, (t[:, 3] - t[:, 2]) / 6.0)]
-        return Curves("psource", KINDS["psource"].title, t[:, 0], "E", "eV", "Probabilidad", "", series,
+        series = [Series("defined", t[:, 1], None), Series("sampled", mid, (t[:, 3] - t[:, 2]) / 6.0)]
+        return Curves("psource", KINDS["psource"].title, t[:, 0], "E", "eV", "Probability", "", series,
                       histogram=False, discrete=True, meta={"lines": True})
     rows = t[1:-1] if len(t) >= 4 else t
     if len(rows) % 2:
-        raise FormatError(f"{path.name}: el histograma no tiene pares de puntos")
+        raise FormatError(f"{path.name}: the histogram does not have pairs of points")
     lo, hi = rows[0::2], rows[1::2]
     edges = np.append(lo[:, 0], hi[-1, 0]) if len(lo) else np.zeros(0)
     centers = 0.5 * (lo[:, 0] + hi[:, 0])
     mid = 0.5 * (lo[:, 2] + lo[:, 3])
-    series = [Series("definido", lo[:, 1], None), Series("muestreado", mid, (lo[:, 3] - lo[:, 2]) / 6.0)]
+    series = [Series("defined", lo[:, 1], None), Series("sampled", mid, (lo[:, 3] - lo[:, 2]) / 6.0)]
     # Un intervalo de anchura cero (una energía repetida en SPECTR) es una energía exacta: penhmain escribe su
     # probabilidad por 1e15 (FACT); los valores se dejan como están (es lo que se importa como espectro) y al verlo
     # se dibuja como una línea con su probabilidad (Curves.exact_energies).
     meta = {}
     if len(edges) > 1 and np.any(np.diff(edges) <= 0):
-        meta["note"] = ("Energía exacta (dos energías iguales en SPECTR): una línea con su probabilidad, no una "
-                        "densidad.")
-    return Curves("psource", KINDS["psource"].title, centers, "E", "eV", "Densidad de probabilidad", "1/eV", series,
+        meta["note"] = ("Exact energy (two equal energies in SPECTR): a line with its probability, not a density.")
+    return Curves("psource", KINDS["psource"].title, centers, "E", "eV", "Probability density", "1/eV", series,
                   edges=edges, histogram=True, meta=meta)
 
 
@@ -395,8 +395,8 @@ def read_usource(path: Path, ident: Identified) -> Curves:
     n = len(t)
     step = t[1, 0] - t[0, 0] if n > 1 else 2.0 * t[0, 0]
     edges = np.arange(n + 1) * step
-    return _curves("usource", t[:, 0], _particle_series(t, 1), "E", "eV", "Densidad de probabilidad",
-                   "1/(eV·desintegración)", edges=edges)
+    return _curves("usource", t[:, 0], _particle_series(t, 1), "E", "eV", "Probability density",
+                   "1/(eV·decay)", edges=edges)
 
 
 # ---------------------------------------------------------------------------
@@ -405,8 +405,8 @@ def read_usource(path: Path, ident: Identified) -> Curves:
 
 def _p3d_units(ident: Identified, dim: int) -> tuple[str, str]:
     if ident.variant == "fluence":
-        return "Fluencia", {3: "1/cm²", 1: "", 0: "1/cm²"}[dim]
-    return "Densidad de probabilidad", {3: "1/cm³", 1: "1/cm", 0: "1/cm³"}[dim]
+        return "Fluence", {3: "1/cm²", 1: "", 0: "1/cm²"}[dim]
+    return "Probability density", {3: "1/cm³", 1: "1/cm", 0: "1/cm³"}[dim]
 
 
 def read_p3d_curve(path: Path, ident: Identified) -> Curves:
@@ -416,7 +416,7 @@ def read_p3d_curve(path: Path, ident: Identified) -> Curves:
         name, unit = _p3d_units(ident, 1)
         x_name = "z"
         if ident.variant == "fluence":
-            name = "Fluencia integrada en X e Y"
+            name = "Fluence integrated over X and Y"
     else:
         name, unit = _p3d_units(ident, 3)
         x_name = ident.kind[-1]
@@ -442,13 +442,13 @@ def read_p3d_cyl(path: Path, ident: Identified) -> Grid:
     zl, zu = header_number(lines, "ZL ="), header_number(lines, "ZU =")
     nbr, nbz = header_int(lines, "NBR ="), header_int(lines, "NBZ =")
     if None in (ru, zl, zu, nbr, nbz):
-        raise FormatError(f"{path.name}: falta la cabecera del cilindro")
+        raise FormatError(f"{path.name}: the header of the cylinder is missing")
     _check_header(path, (ru, zl, zu), (nbr, nbz))
     t = load_table(path)
     _need_cols(t, 4, path)
     n = nbr * nbz
     if len(t) < n:
-        raise IncompleteFile(f"{path.name}: tiene {len(t)} de {n} celdas")
+        raise IncompleteFile(f"{path.name}: only {fmt_int(len(t))} of {fmt_int(n)} cells")
     t = t[:n]
     name, unit = _p3d_units(ident, 3)
     return Grid("p3d-map-cyl", KINDS["p3d-map-cyl"].title, "cylinder", ("r", "z"),
@@ -461,15 +461,15 @@ def read_p3d_sphere(path: Path, ident: Identified) -> Grid:
     lines = _head_lines(path)
     ru, nbr = header_number(lines, "RU ="), header_int(lines, "NBR =")
     if ru is None or nbr is None:
-        raise FormatError(f"{path.name}: falta la cabecera de la esfera")
+        raise FormatError(f"{path.name}: the header of the sphere is missing")
     _check_header(path, (ru,), (nbr,))
     t = load_table(path)
     _need_cols(t, 5, path)
     if len(t) < nbr:
-        raise IncompleteFile(f"{path.name}: tiene {len(t)} de {nbr} cascarones")
+        raise IncompleteFile(f"{path.name}: only {fmt_int(len(t))} of {fmt_int(nbr)} shells")
     t = t[:nbr]
     name, unit = _p3d_units(ident, 3)
-    per_r = ("Por unidad de radio", "" if ident.variant == "fluence" else "1/cm")
+    per_r = ("Per unit radius", "" if ident.variant == "fluence" else "1/cm")
     return Grid("p3d-sphere", KINDS["p3d-sphere"].title, "sphere", ("r",), (np.linspace(0.0, ru, nbr + 1),),
                 zero_small(t[:, 1]), _sigma(t[:, 2]), name, unit,
                 extra={per_r[0]: (zero_small(t[:, 3]), _sigma(t[:, 4]), per_r[1])}, meta={"variant": ident.variant})
@@ -542,10 +542,10 @@ def read_energy_equivalence(path: Path, ident: Identified) -> Curves:
         if toks and all(re.fullmatch(r"[A-Za-z0-9]+", x) for x in toks) and len(toks) == t.shape[1] - 1:
             names = toks
     if not names:
-        names = [f"columna {i}" for i in range(2, t.shape[1] + 1)]
-    ref = PARTICLE_NAMES.get(ident.particle or 4, "protones")
+        names = [f"column {i}" for i in range(2, t.shape[1] + 1)]
+    ref = PARTICLE_NAMES.get(ident.particle or 4, "protons")
     series = [Series(n, t[:, i + 1], None) for i, n in enumerate(names)]
-    return _curves("energy-equivalence", t[:, 0], series, "E del producto", "eV", f"E equivalente ({ref})", "eV",
+    return _curves("energy-equivalence", t[:, 0], series, "E of the product", "eV", f"Equivalent E ({ref})", "eV",
                    title=lines[0] if lines else KINDS["energy-equivalence"].title, histogram=False)
 
 
@@ -601,11 +601,11 @@ def _check_written(p: Path) -> bool:
     if time.time() - st.st_mtime > RECENT_S:
         return False
     if st.st_size == 0:
-        raise IncompleteFile(f"{p.name}: está vacío (penhmain lo está escribiendo)")
+        raise IncompleteFile(f"{p.name}: is empty (penhmain is writing it)")
     with open(p, "rb") as fh:
         fh.seek(-1, os.SEEK_END)
         if fh.read(1) != b"\n":
-            raise IncompleteFile(f"{p.name}: la última línea está a medias (penhmain lo está escribiendo)")
+            raise IncompleteFile(f"{p.name}: the last line is incomplete (penhmain is writing it)")
     return True
 
 
@@ -618,7 +618,7 @@ def read_output(path: str | os.PathLike, ident: Identified | None = None):
     p = Path(path)
     ident = ident or identify(p)
     if ident is None:
-        raise FormatError(f"{p.name} no es un fichero de resultados de penhmain")
+        raise FormatError(f"{p.name} is not a penhmain results file")
     recent = _check_written(p) if ident.kind not in TEXT_KINDS | GROWING_KINDS else False
     if ident.kind == "res":
         from .summary import read_summary
@@ -627,10 +627,10 @@ def read_output(path: str | os.PathLike, ident: Identified | None = None):
             s = read_summary(p)
         except ValueError as exc:
             if recent:
-                raise IncompleteFile(f"{p.name}: penhmain lo está escribiendo") from exc
+                raise IncompleteFile(f"{p.name}: penhmain is writing it") from exc
             raise FormatError(f"{p.name}: {exc}") from exc
         if recent and not s.complete:
-            raise IncompleteFile(f"{p.name}: penhmain lo está escribiendo")
+            raise IncompleteFile(f"{p.name}: penhmain is writing it")
         return s
     if ident.kind == "material":
         from .materialdata import read_material_dat
@@ -638,7 +638,7 @@ def read_output(path: str | os.PathLike, ident: Identified | None = None):
         return read_material_dat(p)
     reader = READERS.get(ident.kind)
     if reader is None:
-        raise FormatError(f"No se sabe leer {p.name} ({ident.kind})")
+        raise FormatError(f"Cannot read {p.name} ({ident.kind})")
     return reader(p, ident)
 
 

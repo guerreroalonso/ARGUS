@@ -60,7 +60,7 @@ def test_voxels_averaged_into_a_tissue_the_dialog_did_not_see_are_not_void(qtbot
     dlg.voxel_choice.setCurrentText("2 mm")  # vóxel más grande que los píxeles: el borde sale promediado
     built = dlg.build_import().build()
     assert int((built.ct.material == 0).sum()) == 0  # antes, todo el anillo del borde era vacío (MC = 0)
-    assert any(f.startswith("ct_pulmon") for _n, f, _d in built.plan.new)
+    assert any(f.startswith("ct_lung") for _n, f, _d in built.plan.new)
 
 
 def test_without_room_in_the_in_for_the_tissues_that_appear_nothing_is_written(qtbot, water_series, tmp_path):
@@ -79,8 +79,8 @@ def test_without_room_in_the_in_for_the_tissues_that_appear_nothing_is_written(q
     assert dlg.import_btn.isEnabled()
     dlg._import()
     qtbot.waitUntil(lambda: dlg.result is not None or (not dlg.busy() and bool(dlg._error)), timeout=60000)
-    assert dlg.result is None and "11 materiales" in dlg._error and "(Pulmón)" in dlg._error
-    assert not [p for p in tmp_path.iterdir() if p.name.startswith("tac")]
+    assert dlg.result is None and "11 materials" in dlg._error and "(Lung)" in dlg._error
+    assert not [p for p in tmp_path.iterdir() if p.name.startswith("ct")]
 
 
 def test_the_material_combo_texts_follow_the_plan_once_the_series_is_read(qtbot, water_series):
@@ -89,8 +89,8 @@ def test_the_material_combo_texts_follow_the_plan_once_the_series_is_read(qtbot,
     assert plan.numbers == [1, 0, 0, 2, 0]
     # Los textos de «automático» son los del plan con la serie (antes seguían los de antes de leerla).
     labels = _labels(dlg)
-    assert labels[0] == "nuevo (n.º 1)" and labels[3] == "nuevo (n.º 2)"
-    assert all(lab.startswith("ninguno") for lab, n in zip(labels, plan.numbers) if n == 0)
+    assert labels[0] == "new (no. 1)" and labels[3] == "new (no. 2)"
+    assert all(lab.startswith("none") for lab, n in zip(labels, plan.numbers) if n == 0)
 
 
 def test_changing_the_calibration_or_the_curve_with_a_series_loaded(qtbot, water_series):
@@ -120,13 +120,13 @@ def test_the_material_combo_texts_follow_the_plan_with_an_in(qtbot, water_series
     dlg = _loaded(qtbot, water_series, in_doc)
     assert dlg.plan().numbers == [3, 0, 0, 4, 0]
     labels = _labels(dlg)
-    assert labels[0] == "nuevo (n.º 3)" and labels[3] == "nuevo (n.º 4)"
+    assert labels[0] == "new (no. 3)" and labels[3] == "new (no. 4)"
     assert not any(lab.startswith("0:") for lab in labels)  # antes: «0: air.mat (mismo fichero)»
     combo = dlg.tissue_table.cellWidget(0, 2)
     combo.setCurrentIndex(combo.findData(2))  # el aire del TAC, con el air.mat del .in
     dlg._update_all()
     labels = _labels(dlg)
-    assert labels[0] == "automático" and labels[3] == "nuevo (n.º 3)"
+    assert labels[0] == "automatic" and labels[3] == "new (no. 3)"
 
 
 def test_finding_the_tissues_of_the_crop_does_not_sort_it(qtbot, water_series, monkeypatch):

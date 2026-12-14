@@ -17,8 +17,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-COLOR_MODES = {"particle": "por partícula", "energy": "por energía", "shower": "por lluvia",
-               "generation": "por generación"}
+COLOR_MODES = {"particle": "by particle", "energy": "by energy", "shower": "by shower", "generation": "by generation"}
 ALL_PARTICLES = frozenset({1, 2, 3, 4, 5, 6})
 # Colores por lluvia o generación (la primaria, del primero): categóricos y distinguibles sobre fondo claro u oscuro.
 PALETTE = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#4a3aa7", "#e34948", "#0aa6b8",
@@ -279,6 +278,59 @@ class TrackStyle:
         return table[np.clip(v[:, 5].astype(int), 0, 7)]
 
 
+def visible_kinds(data: TrackLayerData, style: TrackStyle) -> list[int]:
+    """Los tipos de partícula (KPAR) que hay en las lluvias que se ven con ``style`` (sin la animación), en orden: la
+    leyenda nombra solo esos (0.22.0: con una lluvia sin fotones, la leyenda seguía diciendo «photons»)."""
+    key = ("kinds", style.particles, style.shower_lo, style.shower_hi)
+    cache = data.__dict__.setdefault("_kinds_seen", {})
+    out = cache.get(key)
+    if out is None:
+        kind, _sh, _ta, _tb = data.segment_data()
+        m = style.visible_mask(data)
+        out = sorted({int(k) for k in np.unique(kind[m])}) if m.any() else []
+        if len(cache) >= 8:
+            cache.clear()
+        cache[key] = out
+    return out
+
+
+def segment_pixels(data: TrackLayerData, px: np.ndarray, z: np.ndarray) -> tuple:
+    """Los extremos de cada tramo en píxeles (float32) y si los dos quedan delante de la cámara, a partir de los
+    vértices proyectados (``Camera.project``): se calcula una vez por posición de la cámara (``pick_segments``)."""
+    a, b = data.seg_a, data.seg_b
+    p32 = np.asarray(px, dtype=np.float32)
+    front = np.asarray(z) > 0
+    return p32[a, 0], p32[a, 1], p32[b, 0], p32[b, 1], front[a] & front[b]
+
+
+def pick_segments(data: TrackLayerData, style: TrackStyle, pixels: tuple, x: float, y: float,
+                  radius: float = 7.0, limit: int = 8) -> list[tuple[int, float, float]]:
+    """Los tramos dibujados (las partículas y lluvias de ``style`` y, en la animación, los que ya han empezado) que
+    pasan a menos de ``radius`` píxeles del punto (x, y): [(tramo, distancia en píxeles, fracción del tramo donde
+    queda más cerca)], del más cercano al más lejano, como mucho ``limit``. ``pixels``: ``segment_pixels``."""
+    ax, ay, bx, by, front = pixels
+    if not len(ax):
+        return []
+    r = float(radius)
+    cand = front & style.visible_mask(data)
+    cand &= (np.minimum(ax, bx) <= x + r) & (np.maximum(ax, bx) >= x - r)
+    cand &= (np.minimum(ay, by) <= y + r) & (np.maximum(ay, by) >= y - r)
+    if style.animate:
+        _kind, shower, ta, _tb = data.segment_data()
+        cand &= ta + np.maximum(shower - style.shower_lo, 0.0) * style.stagger <= style.time
+    idx = np.flatnonzero(cand)
+    if not len(idx):
+        return []
+    x0, y0 = ax[idx].astype(np.float64), ay[idx].astype(np.float64)
+    dx, dy = bx[idx].astype(np.float64) - x0, by[idx].astype(np.float64) - y0
+    l2 = dx * dx + dy * dy
+    t = np.clip(((x - x0) * dx + (y - y0) * dy) / np.where(l2 > 0, l2, 1.0), 0.0, 1.0)
+    d = np.hypot(x0 + t * dx - x, y0 + t * dy - y)
+    near = np.flatnonzero(d <= r)
+    order = near[np.argsort(d[near], kind="stable")][:limit]
+    return [(int(idx[k]), float(d[k]), float(t[k])) for k in order]
+
+
 _LUT: np.ndarray | None = None
 
 
@@ -336,16 +388,19 @@ def time_ticks(t_max: float) -> list[float]:
 
 
 def format_time(t: float) -> str:
-    """«0,35 ns», «12 ns», «4,1 µs»…"""
-    if t >= 1e6:
+    """“0.35 ns”, “12 ns”, “4.1 µs”, “2.5 ms”, “1.2 s”…"""
+    if t >= 1e9:
+        s, u = t / 1e9, "s"
+    elif t >= 1e6:
         s, u = t / 1e6, "ms"
     elif t >= 1e3:
         s, u = t / 1e3, "µs"
     else:
         s, u = t, "ns"
     text = f"{s:.3g}" if s < 100 else f"{s:.0f}"
-    return text.replace(".", ",") + " " + u
+    return text + " " + u
 
 
 __all__ = ["ALL_PARTICLES", "COLOR_MODES", "PALETTE", "TrackLayerData", "TrackStyle", "energy_lut", "format_time",
-           "heads_at", "hex_rgb", "layer_from_showers", "layer_from_tracks", "particle_rgb", "time_ticks"]
+           "heads_at", "hex_rgb", "layer_from_showers", "layer_from_tracks", "particle_rgb", "pick_segments",
+           "segment_pixels", "time_ticks", "visible_kinds"]

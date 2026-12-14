@@ -152,7 +152,7 @@ def test_tracks_psf_and_materials(qtbot, win):
     mv.calc_energy.setValue(50.0)
     assert "2.22" in mv.calc_out.text() or "2.23" in mv.calc_out.text()  # alcance CSDA de 50 MeV en agua
     mv.calc_particle.setCurrentIndex(mv.calc_particle.findData(2))
-    assert "hemirreductora" in mv.calc_out.text()
+    assert "half-value layer" in mv.calc_out.text()
 
 
 def test_parallel_runs_are_combined(qtbot, win):
@@ -167,7 +167,7 @@ def test_parallel_runs_are_combined(qtbot, win):
     mine = win.current_data
     ref = read_output(RES / "paralelo" / "suma" / "depth-dose.dat")
     np.testing.assert_allclose(mine.series[0].y, ref.series[0].y, rtol=2e-6)
-    assert "3 ejecuciones" in win.state_label.text()
+    assert "3 runs" in win.state_label.text()
     # La comparación ofrece las otras ejecuciones.
     _select(qtbot, win, lambda _l, r: r.run == 0 and r.output == "depth-dose")
     keys = [k for k, _t, _c in win._compare_candidates()]
@@ -215,7 +215,7 @@ def test_measured_data_and_gamma_against_them(qtbot, win, tmp_path):
     assert any(o.measured for o in win.curves_view.overlays)
     win.compute_gamma({"dose": 0.01, "dta": 0.1, "threshold": 0.1, "local": False, "reference": "main"})
     txt = win.compare.g_result.text()
-    assert "normalizada a su máximo" in txt and "100.0 %" in txt
+    assert "normalized to its maximum" in txt and "100.0%" in txt
 
 
 def test_follows_a_running_simulation(qtbot, win, tmp_path):
@@ -289,7 +289,7 @@ def test_derived_dvh_and_body_doses(qtbot, win):
     # La masa y la dosis de cada cuerpo aparecen en el resumen cuando se sabe el volumen de los cuerpos.
     qtbot.waitUntil(lambda: ds.key in win.volumes, timeout=30000)
     html = win.summary_view.browser.toHtml()
-    assert "Dosis media" in html and "606.6 g" in html
+    assert "Mean dose" in html and "606.6 g" in html
     r = _select(qtbot, win, lambda _l, r: r.output == "dvh-tissues")
     assert win.last_error == "" and r.output == "dvh-tissues"
     names = [s.name for s in win.current_data.series]
@@ -299,8 +299,8 @@ def test_derived_dvh_and_body_doses(qtbot, win):
     _wait(qtbot, win)
     _select(qtbot, win, lambda _l, r: r.output == "dvh-bodies")
     # La rejilla (10 × 10 × 5 cm) cubre un 32 % de la losa (un cilindro de 10 cm de radio y 5 de alto): se dice.
-    assert [s.name for s in win.current_data.series] == ["SLAB (32 % dentro de la rejilla)"]
-    assert "solo cubre una parte" in win.curves_view.note.text()
+    assert [s.name for s in win.current_data.series] == ["SLAB (32% inside the grid)"]
+    assert "covers only part" in win.curves_view.note.text()
     # Con las ejecuciones combinadas, el DVH del TAC se recalcula con la dosis combinada (aquí, sin TAC: caja).
     win.open_folder(RES / "paralelo")
     _wait(qtbot, win)
@@ -314,8 +314,8 @@ def test_spectrum_panel_resolution_and_windows(qtbot, win):
     sp = win.spectro
     assert sp._curves is win.curves_view.curves
     sp.det.setCurrentIndex(sp.det.findData("nai"))
-    qtbot.waitUntil(lambda: any(o.label.startswith("con ") for o in win.curves_view.overlays), timeout=5000)
-    ov = next(o for o in win.curves_view.overlays if o.label.startswith("con "))
+    qtbot.waitUntil(lambda: any(o.label.startswith("with ") for o in win.curves_view.overlays), timeout=5000)
+    ov = next(o for o in win.curves_view.overlays if o.label.startswith("with "))
     w = np.diff(ov.curves.edges)
     s = win.curves_view.curves.series[0]
     area_in = float((s.y * np.diff(win.curves_view.curves.edges)).sum())
@@ -325,9 +325,9 @@ def test_spectrum_panel_resolution_and_windows(qtbot, win):
     assert "20–40 keV" in sp.win_out.text()
     # Con N partículas, cuentas.
     win.units.norm.setCurrentIndex(win.units.norm.findData("count"))
-    assert "cuentas" in sp.win_out.text()
+    assert "counts" in sp.win_out.text()
     sp.det.setCurrentIndex(0)
-    assert not any(o.label.startswith("con ") for o in win.curves_view.overlays)
+    assert not any(o.label.startswith("with ") for o in win.curves_view.overlays)
 
 
 def test_compare_statistics(qtbot, win):
@@ -404,4 +404,4 @@ def test_campaign_variants_have_their_own_case(qtbot, win, tmp_path):
     assert not any(r.output == "dvh-bodies" and r.combined for r in refs)  # no en «Comparar las variantes»
     # El resumen de una variante con varias ejecuciones: el estado de todas ellas.
     _select(qtbot, win, lambda _l, r: r.output == "res" and r.run == 1)
-    assert "2 ejecuciones" in win.summary_view.browser.toPlainText()
+    assert "2 runs" in win.summary_view.browser.toPlainText()

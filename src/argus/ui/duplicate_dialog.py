@@ -48,7 +48,7 @@ class DuplicateDialog(QDialog):
         self.extent = extent_fn(kb)
         self._ok = False
         geo = self.geo
-        self.setWindowTitle("Duplicar")
+        self.setWindowTitle("Duplicate")
         lay = QVBoxLayout(self)
         head = QLabel(f"<b>{html.escape(ge.element_name(geo, kb, 50))}</b>")
         head.setWordWrap(True)
@@ -57,21 +57,21 @@ class DuplicateDialog(QDialog):
         lay.addLayout(form)
         self.count = QSpinBox()
         self.count.setRange(1, MAX_COPIES)
-        form.addRow("Copias:", self.count)
+        form.addRow("Copies:", self.count)
         # Colocación.
-        self.rb_glue = QRadioButton("Pegadas por la cara")
-        self.rb_shift = QRadioButton("Desplazadas")
+        self.rb_glue = QRadioButton("Attached by the face")
+        self.rb_shift = QRadioButton("Shifted")
         self.place = QButtonGroup(self)
         self.place.addButton(self.rb_glue)
         self.place.addButton(self.rb_shift)
         self.rb_glue.setChecked(True)
         self.face = QComboBox()
         for key, text in FACE_NAMES.items():
-            self.face.addItem(f"cara {text}", key)
+            self.face.addItem(f"face {text}", key)
         self.gap = NumberEdit(width=70)
         self.gap.set_value(0.0)
-        self.gap.setToolTip("Hueco entre copias (cm); 0 = cara con cara")
-        form.addRow(self.rb_glue, _row(self.face, QLabel("separadas"), self.gap, QLabel("cm")))
+        self.gap.setToolTip("Gap between copies (cm); 0 = face to face")
+        form.addRow(self.rb_glue, _row(self.face, QLabel("gap"), self.gap, QLabel("cm")))
         self.dx, self.dy, self.dz = (NumberEdit(width=80) for _ in range(3))
         for ed in (self.dx, self.dy, self.dz):
             ed.set_value(0.0)
@@ -82,44 +82,44 @@ class DuplicateDialog(QDialog):
             pl.placeable(geo, kb)
         except EditError:
             linkable = False
-        self.rb_copy = QRadioButton("Copias independientes (cada una se edita por separado)")
-        self.rb_clone = QRadioButton("Clones enlazados (CLONE): repiten el original; si cambia el original, cambian "
-                                     "todos")
+        self.rb_copy = QRadioButton("Independent copies (each one is edited separately)")
+        self.rb_clone = QRadioButton("Linked clones (CLONE): they repeat the original; if the original "
+                                     "changes, they all change")
         self.kind = QButtonGroup(self)
         self.kind.addButton(self.rb_copy)
         self.kind.addButton(self.rb_clone)
         self.rb_copy.setChecked(True)
         self.rb_clone.setEnabled(linkable)
         if not linkable:
-            self.rb_clone.setToolTip("Solo se pueden clonar módulos (un cuerpo se puede convertir antes en módulo)")
+            self.rb_clone.setToolTip("Only modules can be cloned (a body can first be converted to a module)")
         box = QVBoxLayout()
         box.addWidget(self.rb_copy)
         box.addWidget(self.rb_clone)
         w = QWidget()
         box.setContentsMargins(0, 0, 0, 0)
         w.setLayout(box)
-        form.addRow("Tipo:", w)
+        form.addRow("Type:", w)
         # Dónde.
         self.container_box = QComboBox()
         # Sin envolvente, el de arriba no tiene contenedor: las copias van al nivel superior (fuera de todo).
         parent_kb = ge.logical_parent(geo, kb) or ge.top_level(geo)
         for c in ge.container_chain(geo, parent_kb) or [parent_kb]:
             if geo.enclosure_added and c == geo.nbodys:
-                title = "La envolvente (fuera de todo lo demás)"
+                title = "The enclosure (outside everything else)"
             elif c > geo.nbodys:
-                title = "El nivel superior (al lado de lo que hay, fuera de todo)"
+                title = "The top level (next to what is there, outside everything)"
             else:
                 title = ge.element_name(geo, c)
             self.container_box.addItem(title, c)
-        form.addRow("Dentro de:", self.container_box)
+        form.addRow("Inside:", self.container_box)
         self.status = QLabel()
         self.status.setWordWrap(True)
         self.status.setTextFormat(Qt.TextFormat.RichText)
         self.status.setMinimumWidth(460)
         lay.addWidget(self.status)
         self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        self.buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Duplicar")
-        self.buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancelar")
+        self.buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Duplicate")
+        self.buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancel")
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
         lay.addWidget(self.buttons)
@@ -144,7 +144,7 @@ class DuplicateDialog(QDialog):
         try:
             return parse_number(ed.text())
         except ValueError:
-            raise EditError("Escriba números en el desplazamiento y la separación.") from None
+            raise EditError("Type numbers in the shift and the gap.") from None
 
     def step(self) -> np.ndarray:
         """Desplazamiento entre una copia y la siguiente (cm, global)."""
@@ -192,17 +192,17 @@ class DuplicateDialog(QDialog):
             self._set(False, html.escape(str(exc)))
             return
         if not np.any(step != 0.0):
-            self._set(False, "El desplazamiento no puede ser cero.")
+            self._set(False, "The shift cannot be zero.")
             return
         try:
             chk = check_copies(self.geo, self.session.locator, self.kb, step, self.copies(), self.container(),
                                self.extent, bounds=getattr(self.session, "bounds", None))
         except (EditError, ValueError) as exc:  # una caja degenerada no rompe el diálogo (ranura del temporizador)
-            self._set(False, html.escape(f"No se ha podido comprobar: {exc}"))
+            self._set(False, html.escape(f"Could not be checked: {exc}"))
             return
         msg = html.escape(chk.message)
         if chk.ok and self.linked():
-            msg += " Serán clones: en el .in, los cuerpos de dentro de un clon se nombran por número."
+            msg += " They will be clones: in the .in, the bodies inside a clone are referred to by number."
         self._set(chk.ok, msg)
 
     def _set(self, ok: bool, message: str) -> None:

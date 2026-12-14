@@ -113,7 +113,7 @@ def load_table_text(text: str, usecols: tuple[int, ...] | None = None) -> np.nda
         try:
             arr = _loadtxt(io.StringIO(fix_fortran_numbers(text)), usecols)
         except ValueError as exc:
-            raise FormatError(f"Hay una línea que no es de números: {exc}") from exc
+            raise FormatError(f"A line contains something other than numbers: {exc}") from exc
     return _empty(arr, usecols)
 
 
@@ -221,7 +221,7 @@ def header_int(lines: list[str], key: str, default: int | None = None) -> int | 
     if v is None:
         return default
     if not math.isfinite(v):
-        raise FormatError(f"«{key} {v}» en la cabecera no es un número de intervalos")
+        raise FormatError(f"“{key} {v}” in the header is not a number of bins")
     return int(round(v))
 
 

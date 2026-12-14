@@ -89,7 +89,7 @@ def test_adding_a_body_renumbers_the_in(tmp_path):
     assert mapping == {1: 1, 2: 3, 3: 4}
     assert not is_identity(mapping)
     notes = follow_geometry(indoc, mapping)
-    assert notes and "actualizadas" in notes[0]
+    assert notes and "references by number updated" in notes[0]  # plural, as «actualizadas»
     after = {ln.kw.strip() + str(i): geo2.balias(ln.kb) for i, ln in enumerate(indoc.lines)
              if ln.spec is not None and ln.spec.mode == "body"}
     assert after == before  # cada línea nombra el mismo cuerpo (por su etiqueta) que antes
@@ -114,7 +114,7 @@ def test_deleted_bodies_lose_their_lines(tmp_path):
     notes = follow_geometry(indoc, mapping, deleted_labels={"   1"})
     refs = _refs(indoc)
     assert ("DSMAX", None, 1) in refs and ("DSMAX", None, 2) in refs and len([r for r in refs if r[0] == "DSMAX"]) == 2
-    assert any("quitada" in n for n in notes)
+    assert any("removed the" in n for n in notes)  # the line(s) of the deleted body (not a whole detector)
 
 
 def test_label_references_follow_renames():
@@ -123,7 +123,7 @@ def test_label_references_follow_renames():
     indoc = parse_in_text(text)
     notes = follow_geometry(indoc, {1: 1, 2: 2}, renames={"   2": "DISC"})
     assert [(r[0], r[1]) for r in _refs(indoc)] == [("SBODY", "DISC"), ("DSMAX", "   1")]
-    assert "etiqueta" in notes[0]
+    assert "reference by label changed" in notes[0]
     # Material (número negativo) y 0: no se tocan.
     indoc = parse_in_text("TITLE  x\nDSMAX  -1 0.1                   [KB, maximum step length in body KB]\n")
     assert follow_geometry(indoc, {1: 5}) == []

@@ -149,17 +149,17 @@ def test_what_differs_from_the_in_is_said():
     doc = caja_doc()
     sc.set_dose_grid(doc, sc.DoseGrid((-5.0, 5.0, 11), (-5.0, 5.0, 11), (0.0, 5.0, 50)))
     assert tally_differences(info, doc) == [
-        "rejilla de dosis: 11 × 11 × 25 vóxeles de 0,9091 × 0,9091 × 0,2 cm en el volcado y 11 × 11 × 50 vóxeles "
-        "de 0,9091 × 0,9091 × 0,1 cm en el .in"]
+        "dose grid: 11 × 11 × 25 voxels of 0.9091 × 0.9091 × 0.2 cm in the dump file and 11 × 11 × 50 voxels "
+        "of 0.9091 × 0.9091 × 0.1 cm in the .in"]
     sc.set_dose_grid(doc, sc.DoseGrid((-4.0, 6.0, 11), (-5.0, 5.0, 11), (0.0, 5.0, 25)))  # la misma, en otro sitio
-    assert "x −5…5, y −5…5, z 0…5 cm en el volcado y x −4…6" in tally_differences(info, doc)[0]
+    assert "x −5…5, y −5…5, z 0…5 cm in the dump file and x −4…6" in tally_differences(info, doc)[0]
     sc.set_dose_grid(doc, sc.DoseGrid((5.0, -5.0, 11), (-5.0, 5.0, 11), (0.0, 5.0, 25)))  # al revés: es la misma
     assert tally_differences(info, doc) == []
     sc.set_external_process(doc, None)  # EPROF necesita la rejilla
     sc.set_dose_grid(doc, sc.DoseGrid())
     out = tally_differences(info, doc)
-    assert "el volcado tiene una" in out[0] and "penhmain la seguirá calculando" in out[0]
-    assert out[-1] == "proceso externo (EPROF): el volcado lo tiene y el .in no"
+    assert "the dump file has one" in out[0] and "penhmain will go on calculating it" in out[0]
+    assert out[-1] == "external process (EPROF): the dump file has it and the .in does not"
     doc = caja_doc()
     dets = sc.impact_detectors(doc)
     dets[1].age = (0.0, 2e-9, 20)
@@ -173,17 +173,19 @@ def test_what_differs_from_the_in_is_said():
     a[1].theta2 = 20.0
     sc.set_angular_detectors(doc, a + [sc.AngularDetector()])
     out = tally_differences(info, doc)
-    assert out == ["detector de impacto 2: 50 intervalos de edad en el volcado y 20 intervalos en el .in",
-                   "detectores angulares: 2 en el volcado y 3 en el .in",
-                   "espectro de lo que sale (NBE): de 0 eV a 661,7 keV en el volcado y de 0 eV a 1 MeV en el .in",
-                   "ángulos de lo que sale (NBANGL): 30 × 4 intervalos en el volcado y 45 × 18 en el .in"]
+    assert out == ["impact detector 2: 50 age bins in the dump file and 20 age bins in the .in",
+                   "angular detectors: 2 in the dump file and 3 in the .in",
+                   "energy distribution of emerging particles (NBE): from 0 eV to 661.7 keV in the dump file and "
+                   "from 0 eV to 1 MeV in the .in",
+                   "angular distribution of emerging particles (NBANGL): 30 × 4 bins in the dump file and 45 × 18 in "
+                   "the .in"]
     sc.set_angular_detectors(doc, a)
-    assert "θ de 0 a 30°, φ de 0 a 360° en el volcado y θ de 0 a 20°" in tally_differences(info, doc)[1]
+    assert "θ from 0 to 30°, φ from 0 to 360° in the dump file and θ from 0 to 20°" in tally_differences(info, doc)[1]
     # Un volcado sin rejilla ni EPROF frente al .in que los pide.
     info = parse_dump_text(full_dump(grid=None, epro=False))
     out = tally_differences(info, caja_doc())
-    assert out[0].startswith("rejilla de dosis: el .in tiene una") and "penhmain no calculará la dosis" in out[0]
-    assert out[-1] == "proceso externo (EPROF): el .in lo pide y el volcado no lo tiene"
+    assert out[0].startswith("dose grid: the .in has one") and "penhmain will not calculate the dose" in out[0]
+    assert out[-1] == "external process (EPROF): the .in requests it and the dump file does not have it"
 
 
 def test_a_dump_that_cannot_be_read_further_is_damaged():
@@ -197,7 +199,7 @@ def test_a_dump_that_cannot_be_read_further_is_damaged():
     broken[30] = "  no es un número"
     info = parse_dump_text("\n".join(broken))
     assert not info.usable and (info.problem, info.problem_in) == ("format", "results")
-    assert "«no»" in info.message and "línea 31" in info.message and tally_differences(info, caja_doc()) == []
+    assert "“no”" in info.message and "line 31" in info.message and tally_differences(info, caja_doc()) == []
 
 
 def _resume_case(tmp_path: Path, grid_z=(0.0, 5.0, 50)) -> tuple[Path, object]:
@@ -221,10 +223,10 @@ def test_resume_with_another_grid_is_warned_everywhere(tmp_path):
 
     in_path, doc = _resume_case(tmp_path)
     msgs = [d.message for d in validate_case(doc, None, in_path.parent)]
-    hit = [m for m in msgs if "toma del volcado las rejillas" in m]
-    assert hit and "11 × 11 × 25 vóxeles" in hit[0] and "empiece sin RESUME" in hit[0], msgs
+    hit = [m for m in msgs if "takes the grids" in m and "from the dump file" in m]
+    assert hit and "11 × 11 × 25 voxels" in hit[0] and "start without RESUME" in hit[0], msgs
     plan = rn.plan_run(in_path, doc, penhmain=None)
-    assert plan.resume == "dump.dmp" and plan.resume_diffs and plan.resume_diffs[0].startswith("rejilla de dosis")
+    assert plan.resume == "dump.dmp" and plan.resume_diffs and plan.resume_diffs[0].startswith("dose grid")
     assert read_dump(in_path.parent / "dump.dmp").tallies is not None
 
 
@@ -237,18 +239,18 @@ def test_the_dose_card_and_the_dialog_say_it(qtbot, tmp_path):
     s = DoseSection()
     qtbot.addWidget(s)
     s.set_context(doc, None, in_path.parent)
-    assert not s.resume_note.isHidden() and "sigue con la rejilla del volcado" in s.resume_note.text()
+    assert not s.resume_note.isHidden() and "continues with the grid of the dump file" in s.resume_note.text()
     note = resume_note(doc, in_path.parent)
-    assert "Se reanuda la simulación de dump.dmp" in note and "Ahora no coinciden: rejilla de dosis" in note
+    assert "Resuming the simulation of dump.dmp" in note and "Differences: dose grid" in note
     job = JobSection()
     qtbot.addWidget(job)
     job.set_context(doc, None, in_path.parent)
-    assert "rejilla de dosis" in job.resume_state.text()
+    assert "dose grid" in job.resume_state.text()
     # Con la rejilla del volcado no hay nota en la tarjeta (sí en el diálogo: lo de aquí no cuenta al reanudar).
     in_path2, doc2 = _resume_case(tmp_path / "b", grid_z=(0.0, 5.0, 25))
     s.set_context(doc2, None, in_path2.parent)
     assert s.resume_note.isHidden()
-    assert "Ahora no coinciden" not in resume_note(doc2, in_path2.parent)
+    assert "Differences" not in resume_note(doc2, in_path2.parent)
 
 
 REAL = os.environ.get("ARGUS_PENHMAIN")
@@ -291,7 +293,8 @@ def test_with_a_real_penhmain_resume_keeps_the_grid_of_the_dump(tmp_path):
     sc.set_dose_grid(doc, sc.DoseGrid((-5.0, 5.0, 11), (-5.0, 5.0, 11), (0.0, 5.0, 50)))
     (d / "caja.in").write_bytes(write_in_text(doc).encode("latin-1"))
     doc = parse_in_file(d / "caja.in")
-    assert any("toma del volcado las rejillas" in m.message for m in validate_case(doc, None, d))
+    assert any("takes the grids" in m.message and "from the dump file" in m.message
+               for m in validate_case(doc, None, d))
     run()
     from argus.results.summary import read_summary
 
@@ -352,7 +355,7 @@ def test_an_empty_angular_window_is_warned(tmp_path, adener, empty):
     doc = _caja_with({"ADENER 1e3 7e5 70                     [Energy window and no. of bins]\nADKPAR":
                       adener + "\nADKPAR"})
     msgs = [d.message for d in validate_case(doc, None, CAJA)]
-    hit = [m for m in msgs if "Detector angular 2" in m and "está vacía" in m]
+    hit = [m for m in msgs if "Angular detector 2" in m and "is empty" in m]
     assert bool(hit) == empty, msgs
 
 
@@ -361,7 +364,7 @@ def test_too_many_age_bins_are_an_error():
 
     doc = _caja_with({"IDAGEL 0 2e-9 50": "IDAGEL 0 2e-9 2000"})
     msgs = [d.message for d in validate_case(doc, None, CAJA) if d.severity == 2]
-    assert any("2000 intervalos de edad" in m and "admite 1000" in m for m in msgs), msgs
+    assert any("2,000 age bins" in m and "allows at most 1,000" in m for m in msgs), msgs
 
 
 def test_the_editors_mark_what_penhmain_would_not_use(qtbot):
@@ -379,19 +382,20 @@ def test_the_editors_mark_what_penhmain_would_not_use(qtbot):
     qtbot.addWidget(a)
     a.set_context(doc, None, CAJA)
     a._on_select(1)
-    assert a.eu.text() == "" and a.eu.placeholderText() == "E máx."
+    assert a.eu.text() == "" and a.eu.placeholderText() == "E max"
     doc2 = _caja_with({"ADENER 1e3 7e5 70                     [Energy window and no. of bins]\nADKPAR":
                        "ADENER 7e5 1e3 70\nADKPAR"})
     a.set_context(doc2, None, CAJA)
     a._on_select(1)
-    assert "vacía" in a.el.toolTip() and "background" in a.eu.styleSheet()
+    assert "window is empty" in a.el.toolTip() and "background" in a.eu.styleSheet()
     a._on_select(0)
-    assert a.el.styleSheet() == "" and "vacía" not in a.el.toolTip()
+    assert a.el.styleSheet() == "" and "window is empty" not in a.el.toolTip()
     imp = ImpactSection()
     qtbot.addWidget(imp)
     imp.set_context(doc, None, CAJA)
     imp._on_select(1)
-    assert "background" in imp.age_bins.spin.styleSheet() and "2000" in imp.age_bins.spin.toolTip()
+    assert "background" in imp.age_bins.spin.styleSheet()
+    assert "says 2,000: penhmain accepts at most 1,000" in imp.age_bins.spin.toolTip()
     dose = DoseSection()
     qtbot.addWidget(dose)
     dose.set_context(doc, None, CAJA)
@@ -406,11 +410,11 @@ def test_the_editors_mark_what_penhmain_would_not_use(qtbot):
 # «Seguir la simulación» y las trayectorias: lo que hará penhmain (MX12)
 # ---------------------------------------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("dumpp, text", [(None, ""), ("60", "cada 60 s en dump.dmp"),
-                                         ("10", "cada 30 s (penhmain no baja de 30 s) en dump.dmp"),
-                                         ("0", "cada 30 s (penhmain no baja de 30 s) en dump.dmp"),
-                                         ("-5", "cada 30 s (penhmain no baja de 30 s) en dump.dmp"),
-                                         ("1e5", "cada 24 h (penhmain no pasa de un día) en dump.dmp"),
+@pytest.mark.parametrize("dumpp, text", [(None, ""), ("60", "every 60 s, dump file dump.dmp"),
+                                         ("10", "every 30 s (penhmain raises it to 30 s), dump file dump.dmp"),
+                                         ("0", "every 30 s (penhmain raises it to 30 s), dump file dump.dmp"),
+                                         ("-5", "every 30 s (penhmain raises it to 30 s), dump file dump.dmp"),
+                                         ("1e5", "every 24 h (penhmain caps it at one day), dump file dump.dmp"),
                                          ("1e12", "")])
 def test_follow_status_says_what_penhmain_will_do(dumpp, text):
     from argus.penhan import goals as gl
@@ -421,7 +425,7 @@ def test_follow_status_says_what_penhmain_will_do(dumpp, text):
     assert gl.status(doc, "seguir") == text
     if not text:  # marcarlo lo pide de verdad (con 1e12, antes no cambiaba nada y la casilla no se marcaba)
         gl.apply(doc, "seguir")
-        assert gl.status(doc, "seguir") == "cada 60 s en dump.dmp"
+        assert gl.status(doc, "seguir") == "every 60 s, dump file dump.dmp"
 
 
 def test_unchecking_follow_undoes_what_checking_did():
@@ -449,9 +453,9 @@ def test_track_status_says_penhmain_keeps_50():
     from argus.penhan import goals as gl
 
     doc = _caja_with({"LTRACK 5": "LTRACK 100"})
-    assert gl.status(doc, "trayectorias") == "51 lluvias (LTRACK 100: penhmain guarda como mucho 51)"
+    assert gl.status(doc, "trayectorias") == "51 showers (LTRACK 100: penhmain keeps at most 51)"
     doc = _caja_with({"LTRACK 5": "LTRACK 1"})
-    assert gl.status(doc, "trayectorias") == "2 lluvias (LTRACK 1: penhmain escribe también la siguiente)"
+    assert gl.status(doc, "trayectorias") == "2 showers (LTRACK 1: penhmain also writes the next one)"
 
 
 def test_typing_zero_in_dumpp_removes_the_line(qtbot):
@@ -466,14 +470,14 @@ def test_typing_zero_in_dumpp_removes_the_line(qtbot):
     edits = []
     job.apply.connect(lambda text, fn: edits.append(fn))
     job.set_context(doc, None, CAJA)
-    assert job.dumpp_text.text() == "penhmain no baja de 30 s"
+    assert job.dumpp_text.text() == "penhmain raises it to 30 s"
     job.dumpp.setText("0")
     job.dumpp.setModified(True)
     job.dumpp._commit()
     edits[-1](doc)
     assert sc.value(doc, "DUMPP") is None
     job.set_context(doc, None, CAJA)
-    assert job.dumpp_text.text().startswith("sin DUMPP")
+    assert job.dumpp_text.text().startswith("no DUMPP")
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -534,7 +538,7 @@ def test_the_voxel_note_goes_away_when_the_grid_changes(qtbot):
     s.set_context(doc, None, CAJA)
     before = sc.dose_grid(doc)
     s._on_size("y", 0.05)  # 200 intervalos: no caben (101)
-    assert s.size_note.text().startswith("Como mucho 101 intervalos") and "0,099" in s.size_note.text()
+    assert s.size_note.text().startswith("At most 101 bins") and "0.099" in s.size_note.text()
     sc.set_dose_grid(doc, sc.DoseGrid(before.x, (-4.0, 4.0, 11), before.z))  # «deshacer» o el panel: otra rejilla
     s.set_context(doc, None, CAJA)
     assert s.size_note.text() == ""
@@ -543,11 +547,11 @@ def test_the_voxel_note_goes_away_when_the_grid_changes(qtbot):
 def test_numbers_in_the_dose_texts():
     from argus.ui.sim_outputs import DoseSection, _bytes
 
-    assert _bytes(999_600) == "1 MB" and _bytes(4_147_200) == "4,15 MB" and _bytes(512) == "512 B"
+    assert _bytes(999_600) == "1 MB" and _bytes(4_147_200) == "4.15 MB" and _bytes(512) == "512 B"
     t = DoseSection._voxel_text(sc.DoseGrid((-6.0, 6.0, 24), (-6.0, 6.0, 24), (0.0, 15.0, 75)))
-    assert t == ("Vóxel de 0,5 × 0,5 × 0,2 cm: 24 × 24 × 75 = 43\u202f200 vóxeles (3d-dose-map.dat de unos 4,15 MB)."
-                 " Número par de intervalos en X y en Y.")
-    assert sc.grid_text(sc.DoseGrid(z=(0.0, 10.0, 1), r=(5.0, 1))) == "r = 5 cm en 1 anillo, z 0…10 cm en 1 capa"
+    assert t == ("Voxel of 0.5 × 0.5 × 0.2 cm: 24 × 24 × 75 = 43,200 voxels (3d-dose-map.dat of about 4.15 MB)."
+                 " Even number of bins in X and in Y.")
+    assert sc.grid_text(sc.DoseGrid(z=(0.0, 10.0, 1), r=(5.0, 1))) == "r = 5 cm in 1 ring, z 0…10 cm in 1 layer"
 
 
 # ---------------------------------------------------------------------------------------------------------------------

@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ...core.numfmt import comma_number, plural
 from ...results import spectro as sp
 from ...results.data import Curves, Series
 from ...results.display import ENERGY_SCALE, DisplayOptions, auto_energy
@@ -43,12 +44,12 @@ def _hint(text: str) -> QLabel:
 def parse_windows(text: str) -> list[tuple[float, float]]:
     """«650-680; 30 40» → [(650, 680), (30, 40)] (en la unidad que se ve)."""
     out = []
-    for part in text.replace(",", ".").split(";"):
+    for part in text.split(";"):
         nums = part.replace("–", " ").replace("-", " ").split()
         if len(nums) != 2:
             continue
         try:
-            a, b = float(nums[0]), float(nums[1])
+            a, b = float(comma_number(nums[0])), float(comma_number(nums[1]))
         except ValueError:
             continue
         if b > a:
@@ -68,13 +69,13 @@ class SpectroPanel(QWidget):
         self.source.setWordWrap(True)
         self.source.setStyleSheet(f"color: {INK_2};")
         lay.addWidget(self.source)
-        g = QGroupBox("Resolución del detector")
+        g = QGroupBox("Detector resolution")
         f = QFormLayout(g)
         self.det = QComboBox()
-        self.det.addItem("ninguna (el espectro de penhmain)", "")
+        self.det.addItem("none (the penhmain spectrum)", "")
         for k, (name, _fn, _e0) in sp.DETECTORS.items():
             self.det.addItem(name, k)
-        self.det.addItem("gaussiana a medida", "custom")
+        self.det.addItem("custom Gaussian", "custom")
         self.det.currentIndexChanged.connect(self._det_changed)
         f.addRow(self.det)
         self.coef_row = QWidget()
@@ -89,36 +90,36 @@ class SpectroPanel(QWidget):
             cr.addWidget(QLabel(lab))
             cr.addWidget(w)
         f.addRow(self.coef_row)
-        self.coef_hint = _hint("FWHM = a + b·√E + c·E, con E y FWHM en eV.")
+        self.coef_hint = _hint("FWHM = a + b·√E + c·E, with E and FWHM in eV.")
         f.addRow(self.coef_hint)
         self.tail = QDoubleSpinBox()
         self.tail.setRange(0.0, 1e6)
         self.tail.setDecimals(1)
         self.tail.setSuffix(" eV")
-        self.tail.setToolTip("Cola exponencial hacia energías bajas (E0); 0: sin cola")
+        self.tail.setToolTip("Exponential tail towards low energies (E0); 0: no tail")
         self.tail.valueChanged.connect(self._emit)
-        f.addRow("Cola (E0):", self.tail)
+        f.addRow("Tail (E0):", self.tail)
         self.channel = QDoubleSpinBox()
         self.channel.setRange(0.0, 1e7)
         self.channel.setDecimals(1)
         self.channel.setSuffix(" eV")
-        self.channel.setSpecialValueText("la de los intervalos")
-        self.channel.setToolTip("Anchura de los canales del espectro convolucionado")
+        self.channel.setSpecialValueText("same as the bins")
+        self.channel.setToolTip("Channel width of the convolved spectrum")
         self.channel.valueChanged.connect(self._emit)
-        f.addRow("Canal:", self.channel)
+        f.addRow("Channel:", self.channel)
         self.det_info = QLabel("")
         self.det_info.setWordWrap(True)
         f.addRow(self.det_info)
-        f.addRow(_hint("Como el programa mcdet de penhan: gaussiana de anchura FWHM(E) − ΔE integrada en cada "
-                       "intervalo del espectro de energía depositada."))
+        f.addRow(_hint("Like the penhan program mcdet: a Gaussian of width FWHM(E) − ΔE integrated over each bin "
+                       "of the deposited-energy spectrum."))
         lay.addWidget(g)
-        g2 = QGroupBox("Ventanas de energía")
+        g2 = QGroupBox("Energy windows")
         f2 = QVBoxLayout(g2)
         self.windows = QLineEdit("")
-        self.windows.setPlaceholderText("p. ej. 640-680; 30-40")
+        self.windows.setPlaceholderText("e.g. 640-680; 30-40")
         self.windows.editingFinished.connect(self.recompute)
         f2.addWidget(self.windows)
-        self.bg = QCheckBox("Restar el fondo lineal (3 intervalos a cada lado)")
+        self.bg = QCheckBox("Subtract the linear background (3 bins on each side)")
         self.bg.setChecked(True)
         self.bg.toggled.connect(self.recompute)
         f2.addWidget(self.bg)
@@ -128,16 +129,16 @@ class SpectroPanel(QWidget):
         self.win_out.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         f2.addWidget(self.win_out)
         lay.addWidget(g2)
-        g3 = QGroupBox("Coeficientes de conversión")
+        g3 = QGroupBox("Conversion coefficients")
         f3 = QFormLayout(g3)
         row = QHBoxLayout()
-        self.coef_btn = QPushButton("Cargar tabla…")
-        self.coef_btn.setToolTip("Texto o CSV: energía y coeficiente (p. ej. fluencia → kerma o dosis ambiental)")
+        self.coef_btn = QPushButton("Load table…")
+        self.coef_btn.setToolTip("Text or CSV: energy and coefficient (e.g. fluence → kerma or ambient dose)")
         self.coef_btn.clicked.connect(self._load_coefficients)
         row.addWidget(self.coef_btn)
         self.coef_unit = QComboBox()
         for u in ("eV", "keV", "MeV"):
-            self.coef_unit.addItem(f"energía en {u}", u)
+            self.coef_unit.addItem(f"energy in {u}", u)
         self.coef_unit.setCurrentIndex(2)
         self.coef_unit.currentIndexChanged.connect(self.recompute)
         row.addWidget(self.coef_unit)
@@ -166,7 +167,7 @@ class SpectroPanel(QWidget):
         self._series = None
         self._x_unit = None
         self.convolved = None
-        self.source.setText("Elija un espectro (una curva con la energía en el eje x).")
+        self.source.setText("Choose a spectrum (a curve with energy on the x axis).")
         self.win_out.setText("")
         self.coef_out.setText("")
         self.det_info.setText("")
@@ -244,7 +245,7 @@ class SpectroPanel(QWidget):
             return sp.convolve(edges, s.y, s.err, fn, e0=self.tail.value(), channel=self.channel.value() or None)
         except (ValueError, ArithmeticError) as exc:  # lo que no se puede calcular se dice aquí, no en un diálogo
             self.det_info.setText(str(exc) if isinstance(exc, ValueError) else
-                                  f"No se puede calcular con estos canales y esta resolución ({exc}).")
+                                  f"Cannot be computed with these channels and this resolution ({exc}).")
             return None
 
     def resolution_curves(self) -> Curves | None:
@@ -253,14 +254,14 @@ class SpectroPanel(QWidget):
         c, s = self._curves, self._series
         if cv is None or c is None or s is None:
             return None
-        return Curves(c.kind, f"{c.title} (con {self.detector_name()})", cv.x, c.x_name, c.x_unit, c.y_name, c.y_unit,
+        return Curves(c.kind, f"{c.title} (with {self.detector_name()})", cv.x, c.x_name, c.x_unit, c.y_name, c.y_unit,
                       [Series(s.name, cv.y, cv.err, s.particle)], edges=cv.edges, histogram=True, log_x=False)
 
     def _norm_factor(self) -> tuple[float, str]:
         n = self._opts.norm
         if n.mode in ("count", "activity"):
             return n.factor(np.zeros(0), np.zeros(0)), n.label(self._opts.per_decay)
-        return 1.0, "por desintegración" if self._opts.per_decay else "por partícula primaria"
+        return 1.0, "per decay" if self._opts.per_decay else "per primary particle"
 
     def recompute(self, *_args) -> None:
         c, s = self._curves, self._series
@@ -274,7 +275,7 @@ class SpectroPanel(QWidget):
         if self.convolved is not None:
             fw = self.convolved.fwhm_at
             pk = float(c.x[int(np.argmax(s.y))]) if len(s.y) else emax
-            self.det_info.setText(f"FWHM en el máximo del espectro ({pk * ef:.4g} {eu}): {fw(pk) * ef:.4g} {eu}")
+            self.det_info.setText(f"FWHM at the spectrum maximum ({pk * ef:.4g} {eu}): {fw(pk) * ef:.4g} {eu}")
         elif self.det.currentData():
             pass
         else:
@@ -283,12 +284,12 @@ class SpectroPanel(QWidget):
         f, per = self._norm_factor()
         if self.convolved is not None:
             we, wy, werr = self.convolved.edges, self.convolved.y, self.convolved.err
-            where = f"con {self.detector_name()}"
+            where = f"with {self.detector_name()}"
         else:
             we, wy, werr = edges, s.y, s.err
-            where = "sin resolución"
+            where = "without resolution"
         rows = []
-        what = "cuentas" if f != 1.0 else "probabilidad"
+        what = "counts" if f != 1.0 else "probability"
         for lo, hi in parse_windows(self.windows.text()):
             try:
                 w = sp.window(we, wy, werr, lo / ef, hi / ef, subtract=self.bg.isChecked())
@@ -297,19 +298,19 @@ class SpectroPanel(QWidget):
             net = f"{w.net * f:.4g} ± {w.net_err * f:.2g}"
             extra = []
             if self.bg.isChecked():
-                extra.append(f"bruto {w.gross * f:.4g}, fondo {w.background * f:.3g}")
+                extra.append(f"gross {w.gross * f:.4g}, background {w.background * f:.3g}")
             if w.centroid is not None:
-                extra.append(f"centroide {w.centroid * ef:.5g} {eu}")
+                extra.append(f"centroid {w.centroid * ef:.5g} {eu}")
             if w.fwhm is not None:
                 extra.append(f"FWHM {w.fwhm * ef:.3g} {eu}")
             rows.append(f"<b>{lo:g}–{hi:g} {eu}</b>: {net}<br><span style='color:{MUTED}'>{'; '.join(extra)}</span>")
         if rows:
-            note = (" Las incertidumbres de un espectro convolucionado son aproximadas (sus canales están "
-                    "correlacionados).") if self.convolved is not None else ""
-            self.win_out.setText(f"Área neta ({what} {per}, {where}):<br>" + "<br>".join(rows)
+            note = (" The uncertainties of a convolved spectrum are approximate (its channels are "
+                    "correlated).") if self.convolved is not None else ""
+            self.win_out.setText(f"Net area ({what} {per}, {where}):<br>" + "<br>".join(rows)
                                  + (f"<br><span style='color:{MUTED}'>{note}</span>" if note else ""))
         else:
-            self.win_out.setText(f"<span style='color:{MUTED}'>Escriba las ventanas en {eu}.</span>")
+            self.win_out.setText(f"<span style='color:{MUTED}'>Enter the windows in {eu}.</span>")
         self._conversion(edges, s, f, per)
 
     def _conversion(self, edges, s: Series, f: float, per: str) -> None:
@@ -320,19 +321,20 @@ class SpectroPanel(QWidget):
         scale = 1.0 / ENERGY_SCALE[self.coef_unit.currentData()]  # energía de la tabla → eV
         val, sig, out = sp.conversion(edges, s.y, s.err, ce * scale, cv)
         c = self._curves
-        unit = c.y_unit.replace("/(eV·", "/(").replace("1/(partícula)", "1/partícula") if c else ""
+        unit = c.y_unit.replace("/(eV·", "/(") if c else ""
+        unit = unit.replace("1/(partícula)", "1/partícula").replace("1/(particle)", "1/particle")
         txt = f"∫ y(E)·c(E) dE = <b>{val * f:.5g} ± {sig * f:.2g}</b> × [c]"
         if unit:
-            txt += f" <span style='color:{MUTED}'>(y en {html.escape(unit)} tras integrar en E; {per})</span>"
+            txt += f" <span style='color:{MUTED}'>(y in {html.escape(unit)} after integrating over E; {per})</span>"
         if out > 0.001:
-            txt += (f"<br><span style='color:{MUTED}'>El {100 * out:.3g} % del espectro está fuera de la tabla y "
-                    "no se cuenta.</span>")
+            txt += (f"<br><span style='color:{MUTED}'>{100 * out:.3g}% of the spectrum is outside the table and "
+                    "is not counted.</span>")
         self.coef_out.setText(txt)
 
     def _load_coefficients(self) -> None:
         start = str(self.settings.value("resultados/coeficientes", "") or "") if self.settings is not None else ""
-        path, _ = QFileDialog.getOpenFileName(self, "Tabla de coeficientes de conversión", start,
-                                              "Texto o CSV (*.txt *.csv *.dat *.tsv);;Todos (*)")
+        path, _ = QFileDialog.getOpenFileName(self, "Conversion coefficient table", start,
+                                              "Text or CSV files (*.txt *.csv *.dat *.tsv);;All files (*)")
         if path:
             self.load_coefficients(path)
 
@@ -340,7 +342,7 @@ class SpectroPanel(QWidget):
         try:
             ce, cv, cols = sp.load_coefficients(path)
         except (OSError, ValueError) as exc:
-            self.coef_name.setText(f"No se puede leer: {exc}")
+            self.coef_name.setText(f"Cannot read the table: {exc}")
             self._coef = None
             self.recompute()
             return
@@ -348,7 +350,8 @@ class SpectroPanel(QWidget):
             self.settings.setValue("resultados/coeficientes", str(Path(path).parent))
         self._coef = (ce, cv)
         label = " / ".join(cols[:2]) if cols else ""
-        self.coef_name.setText(f"{Path(path).name}: {len(ce)} filas" + (f" ({html.escape(label)})" if label else ""))
+        self.coef_name.setText(f"{Path(path).name}: {plural(len(ce), 'row')}"
+                               + (f" ({html.escape(label)})" if label else ""))
         self.recompute()
 
 

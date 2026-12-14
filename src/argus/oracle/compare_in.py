@@ -25,12 +25,12 @@ def compare_reader(doc: InDocument, res: ReaderResult) -> list[str]:
     a_err = errs[0] if errs else None
     if res.hang:
         if a_err is None or a_err.fortran_reason != "HANG":
-            diffs.append(f"penhmain se queda colgado; ARGUS: {a_err.message if a_err else 'sin error'}")
+            diffs.append(f"penhmain hangs; ARGUS: {a_err.message if a_err else 'no error'}")
         return diffs
     if res.crashed:
         if a_err is None or a_err.code is not None or a_err.fortran_reason == "HANG":
-            diffs.append(f"penhmain se detiene con un error de ejecución; ARGUS: "
-                         f"{a_err.code if a_err else 'sin error'}")
+            diffs.append(f"penhmain stops with a runtime error; ARGUS: "
+                         f"{a_err.code if a_err else 'no error'}")
         return diffs
     if res.iretrn != 0:
         if a_err is None or a_err.code != res.iretrn:
@@ -44,10 +44,10 @@ def compare_reader(doc: InDocument, res: ReaderResult) -> list[str]:
                 raw = (doc.stop_line.raw or "").rstrip("\r\n")
                 ours = raw[7:127].rstrip()
                 if pen_buf != ours:
-                    diffs.append(f"Línea de parada distinta: penhmain '{pen_buf}' ARGUS '{ours}'")
+                    diffs.append(f"Different stop line: penhmain '{pen_buf}' ARGUS '{ours}'")
         return diffs
     if a_err is not None:
-        diffs.append(f"penhmain lee el fichero sin error; ARGUS: {a_err.code} {a_err.message}")
+        diffs.append(f"penhmain reads the file without error; ARGUS: {a_err.code} {a_err.message}")
         return diffs
     m = doc.model
     v = res.values
@@ -57,19 +57,19 @@ def compare_reader(doc: InDocument, res: ReaderResult) -> list[str]:
     if _f(v["SE0"][0])[0] != src.energy:
         diffs.append(f"SE0 {v['SE0'][0]} != {src.energy}")
     if int(v["NISPEC"][0]) != len(src.spectrum):
-        diffs.append("NISPEC distinto")
+        diffs.append("NISPEC differs")
     else:
         for s, (e, p) in zip(v.get("SPECTR", []), src.spectrum, strict=False):
             if _f(s) != [e, p]:
                 diffs.append(f"SPECTR {s} != {(e, p)}")
     if int(v["NLINE"][0]) != len(src.lines):
-        diffs.append("NLINE distinto")
+        diffs.append("NLINE differs")
     if _f(v["SPOSIT"][0]) != list(src.position):
         diffs.append(f"SPOSIT {v['SPOSIT'][0]} != {src.position}")
     if _f(v["SBOX"][0]) != list(src.box):
         diffs.append(f"SBOX {v['SBOX'][0]} != {src.box}")
     if int(v["NKBS"][0]) != len(src.bodies):
-        diffs.append("NKBS distinto")
+        diffs.append("NKBS differs")
     else:
         for s, b in zip(v.get("SBODY", []), src.bodies, strict=False):
             kb = int(s.split()[0])
@@ -148,9 +148,9 @@ def mutations(text: str, rng: random.Random, n: int = 20) -> list[tuple[str, str
         elif kind == "ruler":
             new.insert(i, "....+....1....+....2....+....3....+....4....+....5" + nl)
         elif kind == "comment_c":
-            new.insert(i, "C comentario estilo PENGEOM" + nl)
+            new.insert(i, "C a comment in PENGEOM style" + nl)
         elif kind == "hash":
-            new.insert(i, "# comentario" + nl)
+            new.insert(i, "# a comment" + nl)
         elif kind == "label3":
             new.insert(i, "SBODY  'AB1'" + nl)
         elif kind == "label4":
@@ -228,15 +228,15 @@ def compare_sections(doc: InDocument, res) -> list[str]:
                        ("BFIELD", "NLB"), ("IBRSPL", "NBRS"), ("IXRSPL", "NXRS"), ("IFORCE", "NIFOR")):
         ours = sc.body_list(doc, key)
         if int(v[count][0]) != len(ours):
-            diffs.append(f"{key}: {v[count][0]} líneas en penhmain, {len(ours)} en ARGUS")
+            diffs.append(f"{key}: {v[count][0]} lines in penhmain, {len(ours)} in ARGUS")
             continue
         for s, e in zip(v.get(key, []), ours):
             kb, kbw = _body(s)
             if not _ref_matches(kb, kbw, e.label, e.kb):
-                diffs.append(f"{key} cuerpo {s} != {e.ref}")
+                diffs.append(f"{key} body {s} != {e.ref}")
             nums = _f(s.split("]", 1)[1])
             if not close(nums, [float(x) for x in e.values]):
-                diffs.append(f"{key} valores {s} != {e.values}")
+                diffs.append(f"{key} values {s} != {e.values}")
     if v.get("PFIELD"):
         want = sc.value(doc, "PFIELD") or list(sc.default("PFIELD"))
         if not close(_f(v["PFIELD"][0]), [float(x) for x in want]):
@@ -310,7 +310,7 @@ def compare_sections(doc: InDocument, res) -> list[str]:
         nums = _f(v[key][0])
         if t is None:
             if int(nums[2]) > 0:
-                diffs.append(f"{key}: penhmain {v[key][0]}, ARGUS sin rejilla")
+                diffs.append(f"{key}: penhmain {v[key][0]}, ARGUS has no grid")
         elif not close(nums, [t[0], t[1], t[2]]):
             diffs.append(f"{key} {v[key][0]} != {t}")
     nums = _f(v["GRIDR"][0])
@@ -403,7 +403,7 @@ def compare_checks(doc: InDocument, geo, folder, res) -> list[str]:
     diffs: list[str] = []
     if res.hang or res.crashed:
         if not errors:
-            diffs.append(f"penhmain se detiene con un error de ejecución ({res.stderr[:160]!r}); ARGUS no ve errores")
+            diffs.append(f"penhmain stops with a runtime error ({res.stderr[:160]!r}); ARGUS sees no errors")
         return diffs
     if res.iretrn != 0:
         if res.iretrn not in codes:
@@ -412,7 +412,7 @@ def compare_checks(doc: InDocument, geo, folder, res) -> list[str]:
         return diffs
     coded = [(x.code, x.message) for x in errors if x.code is not None]
     if coded:
-        diffs.append(f"penhmain no se detiene; ARGUS: {coded[:3]}")
+        diffs.append(f"penhmain does not stop; ARGUS: {coded[:3]}")
     got = parse_material_output(res.output)
     for n, vals in got.items():
         eff = sc.effective_material(doc, n)

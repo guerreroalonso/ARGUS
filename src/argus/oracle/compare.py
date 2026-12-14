@@ -44,16 +44,16 @@ def compare_tables(geo: CompiledGeometry, tab: ProbeTables, exact: bool = True,
         bad = np.nonzero((a != b).any(axis=1) if exact else (rel > rtol).any(axis=1))[0]
         res.n_coef_mismatch = int(bad.size)
         for i in bad[:10]:
-            res.add(f"Superficie {i + 1}: coeficientes distintos (dif. rel. máx. {rel[i].max():.3e})\n"
+            res.add(f"Surface {i + 1}: different coefficients (max. rel. diff. {rel[i].max():.3e})\n"
                     f"   ARGUS  ={a[i].tolist()}\n   PENGEOM={b[i].tolist()}")
         kp = geo.kplane_array()[:n]
         badk = np.nonzero(kp != tab.kplane[:n])[0]
         for i in badk[:10]:
-            res.add(f"Superficie {i + 1}: KPLANE ARGUS={kp[i]} PENGEOM={tab.kplane[i]}")
+            res.add(f"Surface {i + 1}: KPLANE ARGUS={kp[i]} PENGEOM={tab.kplane[i]}")
     for kb in range(1, min(geo.nbodys, tab.nbodys) + 1):
         g = geo.body(kb)
         t = tab.bodies[kb - 1]
-        where = f"Cuerpo {kb}"
+        where = f"Body {kb}"
         if g.material != t.material:
             res.add(f"{where}: MAT ARGUS={g.material} PENGEOM={t.material}")
         if g.mother != t.mother:

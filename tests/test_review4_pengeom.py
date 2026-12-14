@@ -57,7 +57,7 @@ def test_the_enclosure_sphere_overflowing_a_top_level_module_is_an_error(tmp_pat
     assert ok.ok and bad.ok
     assert not table_overflows(ok)
     msgs = [d.message for d in validate(bad).errors]
-    assert any("esfera de la envolvente" in m and "KSURF" in m for m in msgs), msgs
+    assert any("sphere of the enclosure" in m and "KSURF" in m for m in msgs), msgs
     assert new_overflows(ok, bad) and not new_overflows(bad, bad)
 
 
@@ -94,8 +94,8 @@ def _rays(n=300, seed=0, lo=(-8, -2, -2), hi=(8, 2, 2)):
 def test_a_module_wall_on_the_face_of_a_daughter_is_warned():
     _text, _doc, geo = _flush_daughter()
     warned = coincident_walls(geo)
-    assert len(warned) == 1 and "mismo sitio" in warned[0][0]
-    assert any("mismo sitio" in d.message for d in validate(geo) if d.severity.name == "WARNING")
+    assert len(warned) == 1 and "same place" in warned[0][0]
+    assert any("same place" in d.message for d in validate(geo) if d.severity.name == "WARNING")
 
 
 @pytest.mark.oracle

@@ -32,6 +32,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from ..core.numfmt import fmt_int, plural
 from .compiler import NB, NS, NXG, CompiledGeometry
 from .edit import (
     MAX_DESCRIPTION,
@@ -53,9 +54,11 @@ from .edit import (
 )
 from .model import BodyElement, ElementKind, GeoDocument, ModuleElement, RefLine, SurfaceElement
 
-CELL_SHAPES = {"prism4": "Cuadrado", "box": "Rectángulo", "cylinder": "Círculo", "prism3": "Triángulo",
-               "prism5": "Pentágono", "prism6": "Hexágono"}
-LAYOUTS = {"grid": "Cuadrícula", "offset": "Filas desplazadas"}
+CELL_SHAPES = {"prism4": "Square", "box": "Rectangle", "cylinder": "Circle", "prism3": "Triangle",
+               "prism5": "Pentagon", "prism6": "Hexagon"}
+LAYOUTS = {"grid": "Grid", "offset": "Offset rows"}
+# How the detectors are grouped in modules, for the messages (``CellPlan.structure`` keeps the internal keys).
+STRUCTURE_NAMES = {"plano": "none", "capas": "layers", "filas": "rows", "capas y filas": "layers and rows"}
 MAX_DAUGHTERS = NXG - 2  # KDGHT(KB,NXG) cuenta el propio módulo: 249 en total
 MAX_MODULE_SURFACES = NXG - 1  # KSURF(KB,NXG): 249
 MAX_ROWS = 200
@@ -86,34 +89,34 @@ class CellSpec:
     def problems(self) -> list[str]:
         out = []
         if self.shape not in CELL_SHAPES:
-            out.append(f"Forma desconocida: {self.shape}.")
+            out.append(f"Unknown shape: {self.shape}.")
         if self.layout not in LAYOUTS:
-            out.append(f"Disposición desconocida: {self.layout}.")
+            out.append(f"Unknown layout: {self.layout}.")
         if self.axis not in ("x", "y", "z"):
-            out.append("El eje tiene que ser x, y o z.")
+            out.append("The axis must be x, y or z.")
         nums = [self.size, self.height, *self.sides, self.gap, self.layer_gap, self.margin, *self.center]
         if not all(isinstance(v, int | float) and math.isfinite(v) for v in nums):
-            out.append("Hay medidas que no son números.")
+            out.append("Some dimensions are not numbers.")
             return out
         small = f"{MIN_LENGTH:g} cm"
         if self.shape == "box" and not all(s >= MIN_LENGTH for s in self.sides):
-            out.append(f"Los lados de cada detector tienen que ser de al menos {small}.")
+            out.append(f"The sides of each detector must be at least {small}.")
         if self.shape != "box" and not self.size >= MIN_LENGTH:
-            out.append(f"El tamaño de cada detector tiene que ser de al menos {small}.")
+            out.append(f"The size of each detector must be at least {small}.")
         if not self.height >= MIN_LENGTH:
-            out.append(f"La altura de cada detector tiene que ser de al menos {small}.")
+            out.append(f"The height of each detector must be at least {small}.")
         if min(self.gap, self.layer_gap, self.margin) < 0:
-            out.append("Los huecos y la pared no pueden ser negativos.")
+            out.append("The gaps and the wall cannot be negative.")
         elif any(0 < v < MIN_LENGTH for v in (self.gap, self.layer_gap, self.margin)):
-            out.append(f"Los huecos y la pared tienen que ser 0 o de al menos {small} (PENGEOM no distinguiría "
-                       "caras tan cercanas).")
-        for name, n, top in (("filas", self.rows, MAX_ROWS), ("columnas", self.cols, MAX_ROWS),
-                             ("capas", self.layers, MAX_LAYERS)):
+            out.append(f"The gaps and the wall must be 0 or at least {small} (PENGEOM would not distinguish faces so "
+                       "close together).")
+        for name, n, top in (("rows", self.rows, MAX_ROWS), ("columns", self.cols, MAX_ROWS),
+                             ("layers", self.layers, MAX_LAYERS)):
             if not isinstance(n, int) or not 1 <= n <= top:
-                out.append(f"El número de {name} tiene que estar entre 1 y {top}.")
+                out.append(f"The number of {name} must be between 1 and {top}.")
         if not out and self.count > MAX_ELEMENTS:
-            out.append(f"Serían {self.count} detectores y PENGEOM admite {NB} cuerpos en toda la geometría: use "
-                       "menos filas, columnas o capas.")
+            out.append(f"That would be {fmt_int(self.count)} detectors and PENGEOM accepts {fmt_int(NB)} bodies in the "
+                       "whole geometry; use fewer rows, columns or layers.")
         return out
 
     @property
@@ -299,8 +302,8 @@ def _q(x) -> tuple:
 def _plane_text(n: np.ndarray, d: float) -> str:
     k = int(np.argmax(np.abs(n)))
     if abs(abs(float(n[k])) - 1.0) < 1e-12:
-        return f"plano {'xyz'[k]} = {_clean(d * float(np.sign(n[k])), 9):g}"
-    return f"plano n=({', '.join(f'{_clean(float(c), 4):g}' for c in n)}) a {_clean(d, 6):g}"
+        return f"plane {'xyz'[k]} = {_clean(d * float(np.sign(n[k])), 9):g}"
+    return f"plane n=({', '.join(f'{_clean(float(c), 4):g}' for c in n)}) at {_clean(d, 6):g}"
 
 
 class _Surfaces:
@@ -460,19 +463,19 @@ def _structure(plan: CellPlan, how: str, surf: _Surfaces, elem: list[set[int]], 
             ks |= d
         used.update(own)
         if len(ks) > most:
-            st.problems.append(f"{what} tendría {len(ks)} superficies")
+            st.problems.append(f"{what} would have {len(ks)} surfaces")
         if len(daughters) > MAX_DAUGHTERS:
-            st.problems.append(f"{what} tendría {len(daughters)} hijas")
+            st.problems.append(f"{what} would have {len(daughters)} daughters")
 
     if how == "plano":
-        check(cell, elem, "la caja", MAX_TOP_SURFACES)
+        check(cell, elem, "the box", MAX_TOP_SURFACES)
     elif how == "capas" or plan.spec.layers == 1:
         st.groups = _groups(plan, how)
         st.group_refs = [surf.refs(b) for b in _bands(plan, st.groups, how)]
         own = [keys(r) for r in st.group_refs]
         for g, o in zip(st.groups, own):
-            check(o, [elem[n] for n in g], "una capa" if how == "capas" else "una fila")
-        check(cell, own, "la caja", MAX_TOP_SURFACES)
+            check(o, [elem[n] for n in g], "a layer" if how == "capas" else "a row")
+        check(cell, own, "the box", MAX_TOP_SURFACES)
         st.modules = 1 + len(st.groups)
     else:  # filas dentro de capas
         st.layers = _groups(plan, "capas")
@@ -487,9 +490,9 @@ def _structure(plan: CellPlan, how: str, surf: _Surfaces, elem: list[set[int]], 
             st.group_refs.extend(refs)
             row_own = [keys(r) for r in refs]
             for g, o in zip(rows, row_own):
-                check(o, [elem[n] for n in g], "una fila")
-            check(lo_, row_own, "una capa")
-        check(cell, layer_own, "la caja", MAX_TOP_SURFACES)
+                check(o, [elem[n] for n in g], "a row")
+            check(lo_, row_own, "a layer")
+        check(cell, layer_own, "the box", MAX_TOP_SURFACES)
         st.modules = 1 + len(st.groups) + len(st.layers)
     st.surfaces = len(used)
     return st
@@ -521,15 +524,15 @@ def _choose_structure(plan: CellPlan) -> None:
             plan.structure = _structure_name(spec, how)
             plan.surfaces, plan.modules = st.surfaces, st.modules
             if how != "plano":
-                plan.notes.append(f"Los detectores se agrupan en módulos por {plan.structure} (PENGEOM admite 248 "
-                                  "hijas y 249 superficies por módulo).")
+                plan.notes.append(f"The detectors are grouped in modules by {STRUCTURE_NAMES[plan.structure]} "
+                                  "(PENGEOM accepts 248 daughters and 249 surfaces per module).")
             return
         last = st.problems
     why = "; ".join(dict.fromkeys(last))
-    tip = ("con esta disposición las filas encajan unas en otras y no se pueden separar en módulos: use menos "
-           "detectores por capa o la cuadrícula" if interlocks(spec) else "use menos detectores por capa o por fila")
-    plan.problems.append(f"PENGEOM no admitiría la celda ({why}; como mucho, 248 hijas y 249 superficies por "
-                         f"módulo, 248 en la caja): {tip}.")
+    tip = ("with this layout the rows interlock and cannot be separated into modules; use fewer detectors per layer or "
+           "the “Grid” layout" if interlocks(spec) else "use fewer detectors per layer or per row")
+    plan.problems.append(f"PENGEOM would not accept the cell ({why}; at most 248 daughters and 249 surfaces per "
+                         f"module, 248 in the box); {tip}.")
 
 
 # ---------------------------------------------------------------------------
@@ -549,19 +552,20 @@ def total_problem(geo: CompiledGeometry, plan: CellPlan) -> str | None:
     spare = 0 if geo.enclosure_added else 1
     bodies = geo.nbodys + len(plan.elements) + plan.modules
     if bodies > NB - spare:
-        return (f"La geometría tendría {bodies} cuerpos y módulos y PENGEOM admite {NB - spare} (NB"
-                + (", con la envolvente" if spare else "") + "): use menos detectores.")
+        return (f"The geometry would have {fmt_int(bodies)} bodies and modules and PENGEOM accepts "
+                f"{fmt_int(NB - spare)} (NB"
+                + (", with the enclosure" if spare else "") + "); use fewer detectors.")
     surfaces = geo.nsurf + plan.surfaces
     if surfaces > NS - spare:
-        return (f"La geometría tendría {surfaces} superficies y PENGEOM admite {NS - spare} (NS"
-                + (", con la envolvente" if spare else "") + "): use menos detectores.")
+        return (f"The geometry would have {fmt_int(surfaces)} surfaces and PENGEOM accepts {fmt_int(NS - spare)} (NS"
+                + (", with the enclosure" if spare else "") + "); use fewer detectors.")
     if geo.document is not None:
-        for kind, need, what in (("body", len(plan.elements) + plan.modules, "cuerpos y módulos"),
-                                 ("surface", plan.surfaces, "superficies")):
+        for kind, need, what in (("body", len(plan.elements) + plan.modules, "bodies and modules"),
+                                 ("surface", plan.surfaces, "surfaces")):
             free = LabelPool(geo.document, kind, geo).free()
             if need > free:
-                return (f"Harían falta {need} etiquetas de {what} y solo quedan {free} libres (de 1 a 9999): use "
-                        "menos detectores.")
+                return (f"It would take {fmt_int(need)} labels for {what}, and only {fmt_int(free)} of the labels "
+                        f"from 1 to 9999 {'is' if free == 1 else 'are'} free; use fewer detectors.")
     return None
 
 
@@ -580,11 +584,11 @@ def add_cell(doc: GeoDocument, geo: CompiledGeometry, plan: CellPlan, element_ma
     if not plan.ok:
         raise EditError(plan.problems[0])
     if geo.document is not doc:
-        raise ValueError("La geometría compilada no es la de este documento.")
+        raise ValueError("The compiled geometry does not belong to this document.")
     check_material(element_material)
     check_material(housing_material)
     if element_material == 0:
-        raise EditError("Los detectores no pueden ser de vacío (material 0): penhmain no los admite en un detector.")
+        raise EditError("The detectors cannot be void (material 0); penhmain does not accept them in a detector.")
     problem = total_problem(geo, plan)
     if problem:
         raise EditError(problem)
@@ -599,7 +603,7 @@ def add_cell(doc: GeoDocument, geo: CompiledGeometry, plan: CellPlan, element_ma
     how = {"plano": "plano", "capas": "capas", "filas": "filas", "capas y filas": "filas"}[plan.structure]
     st = _structure(plan, how, surf, [{k for k, _s in r} for r in elem_refs], {k for k, _s in cell_refs})
     if st.problems:
-        raise EditError(f"PENGEOM no admitiría la celda: {st.problems[0]}.")
+        raise EditError(f"PENGEOM would not accept the cell: {st.problems[0]}.")
     groups, band_refs, layer_groups, layer_refs = st.groups, st.group_refs, st.layers, st.layer_refs
     slabels = LabelPool(doc, "surface", geo)
     blabels = LabelPool(doc, "body", geo)
@@ -611,7 +615,7 @@ def add_cell(doc: GeoDocument, geo: CompiledGeometry, plan: CellPlan, element_ma
         set_description(s, desc)
         new_els.append(s)
     cell_label = blabels.next()
-    title = name.strip() or f"celda {cell_label.strip()}"
+    title = name.strip() or f"cell {cell_label.strip()}"
     spec = plan.spec
     multi = spec.layers > 1
 
@@ -623,7 +627,7 @@ def add_cell(doc: GeoDocument, geo: CompiledGeometry, plan: CellPlan, element_ma
         lab = blabels.next()
         body = BodyElement(ElementKind.BODY, label=lab, material=int(element_material), items=refs_of(pairs),
                            modified=True)
-        where = f"fila {e.row}, columna {e.col}" + (f", capa {e.layer}" if multi else "")
+        where = f"row {e.row}, column {e.col}" + (f", layer {e.layer}" if multi else "")
         set_description(body, _described(title, where))
         new_els.append(body)
         labels.append(lab)
@@ -634,7 +638,7 @@ def add_cell(doc: GeoDocument, geo: CompiledGeometry, plan: CellPlan, element_ma
         items = refs_of(pairs) + [RefLine("BODY", labels[n]) for n in g]
         mod = ModuleElement(ElementKind.MODULE, label=lab, material=int(housing_material), items=items, modified=True)
         e0 = plan.elements[g[0]]
-        what = f"capa {e0.layer}" if how == "capas" else (f"fila {e0.row}" + (f", capa {e0.layer}" if multi else ""))
+        what = f"layer {e0.layer}" if how == "capas" else (f"row {e0.row}" + (f", layer {e0.layer}" if multi else ""))
         set_description(mod, _described(title, what))
         new_els.append(mod)
         mids.append(lab)
@@ -648,7 +652,7 @@ def add_cell(doc: GeoDocument, geo: CompiledGeometry, plan: CellPlan, element_ma
             items = refs_of(pairs) + [RefLine("MODULE", r) for r in rows_here]
             mod = ModuleElement(ElementKind.MODULE, label=lab, material=int(housing_material), items=items,
                                 modified=True)
-            set_description(mod, _described(title, f"capa {plan.elements[g[0]].layer}"))
+            set_description(mod, _described(title, f"layer {plan.elements[g[0]].layer}"))
             new_els.append(mod)
             mids.append(lab)
             top_items.append(RefLine("MODULE", lab))
@@ -659,7 +663,7 @@ def add_cell(doc: GeoDocument, geo: CompiledGeometry, plan: CellPlan, element_ma
     cell = ModuleElement(ElementKind.MODULE, label=cell_label, material=int(housing_material),
                          items=refs_of(cell_refs) + top_items, modified=True)
     shape = CELL_SHAPES[spec.shape].lower()
-    default = (f"celda de detectores: {spec.rows}×{spec.cols}" + (f"×{spec.layers}" if multi else "")
+    default = (f"detector cell: {spec.rows}×{spec.cols}" + (f"×{spec.layers}" if multi else "")
                + f" {shape}s")
     set_description(cell, name.strip() or default)
     new_els.append(cell)
@@ -680,8 +684,8 @@ def add_cell(doc: GeoDocument, geo: CompiledGeometry, plan: CellPlan, element_ma
 # ---------------------------------------------------------------------------
 
 DETECTOR_LIMITS = {"energy": (5, 100), "impact": (5, 50)}  # detectores y cuerpos por detector (penhmain.f)
-GROUPINGS = {"cell": "Un detector con toda la celda", "rows": "Uno por fila", "cols": "Uno por columna",
-             "layers": "Uno por capa", "each": "Uno por cada detector de la celda", "none": "Ninguno"}
+GROUPINGS = {"cell": "One detector with the whole cell", "rows": "One per row", "cols": "One per column",
+             "layers": "One per layer", "each": "One per detector of the cell", "none": "None"}
 
 
 def detector_groups(plan: CellPlan, how: str) -> list[list[int]]:
@@ -705,16 +709,16 @@ def detector_problem(plan: CellPlan, how: str, kind: str, existing: int) -> str 
         return None
     max_det, max_bodies = DETECTOR_LIMITS[kind]
     groups = detector_groups(plan, how)
-    name = "de energía depositada" if kind == "energy" else "de impacto"
+    name = "energy-deposition" if kind == "energy" else "impact"
     free = max_det - existing
     if len(groups) > free:
-        have = f" y el .in ya tiene {existing}" if existing else ""
-        return (f"Harían falta {len(groups)} detectores {name} y penhmain admite {max_det}{have}: agrupe los "
-                "detectores de otra forma (por ejemplo, toda la celda en uno) o use menos.")
+        have = f" and the .in already has {existing}" if existing else ""
+        return (f"{plural(len(groups), name + ' detector')} would be needed and penhmain accepts {max_det}{have}; "
+                "group the detectors in another way (for example, the whole cell in one) or use fewer.")
     big = max((len(g) for g in groups), default=0)
     if big > max_bodies:
-        return (f"Un detector {name} tendría {big} cuerpos y penhmain admite {max_bodies} por detector: agrupe los "
-                "detectores de otra forma (por filas o por capas) o use menos.")
+        return (f"An {name} detector would have {fmt_int(big)} bodies and penhmain accepts {max_bodies} per detector; "
+                "group the detectors in another way (by rows or by layers) or use fewer.")
     return None
 
 

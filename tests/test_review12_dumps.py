@@ -91,20 +91,20 @@ def test_resume_of_a_file_that_is_not_a_dump_is_an_error(tmp_path, what):
             "  0 0 0 1 1\n"}.get(what)
     in_path, doc = case(tmp_path, resume=name, dump_text=text, name=name)
     info = read_dump(in_path.parent / name)
-    assert info.state == "foreign" and "empieza por" in info.message
+    assert info.state == "foreign" and "starts with" in info.message
     out = outcome(in_path, doc)
     assert out.action == "destroy"
     m = messages(doc, in_path.parent)
-    assert m and m[0].severity == Severity.ERROR and "escribiría «Empty.» encima" in m[0].message
+    assert m and m[0].severity == Severity.ERROR and "would write “Empty.” over it" in m[0].message
     plan = rn.plan_run(in_path, doc, penhmain=None)
-    assert any("escribiría «Empty.» encima" in p for p in plan.problems) and plan.previous == []
+    assert any("would write “Empty.” over it" in p for p in plan.problems) and plan.previous == []
     assert "Empty." in plan.resume_error
 
 
 def test_a_binary_file_is_not_read_line_by_line(tmp_path):
     (tmp_path / "foto.png").write_bytes(b"\x89PNG\r\n\x1a\n\0\0\0" + bytes(range(256)) * 100)
     info = read_dump(tmp_path / "foto.png")
-    assert info.state == "foreign" and "binario" in info.message
+    assert info.state == "foreign" and "binary" in info.message
 
 
 @pytest.mark.parametrize("text", ["", "   Empty.\n", "Empty file. Initialisation of MultiRuns.\n", "\n\n",
@@ -114,12 +114,12 @@ def test_what_penhmain_leaves_is_still_an_empty_dump(tmp_path, text):
     in_path, doc = case(tmp_path, dump_text=text)
     assert read_dump(in_path.parent / "dump.dmp").state == "empty"
     m = messages(doc, in_path.parent)
-    assert m and m[0].severity == Severity.INFO and "desde cero" in m[0].message
+    assert m and m[0].severity == Severity.INFO and "from scratch" in m[0].message
 
 
-@pytest.mark.parametrize("target, why", [("caja.geo", "lee penhmain"), ("mcs-null.mcs", "lee penhmain"),
-                                         ("penhmain-res.dat", "el resumen"), ("depth-dose.dat", "resultados"),
-                                         ("geometry.rep", "informe")])
+@pytest.mark.parametrize("target, why", [("caja.geo", "penhmain reads"), ("mcs-null.mcs", "penhmain reads"),
+                                         ("penhmain-res.dat", "the simulation summary"),
+                                         ("depth-dose.dat", "results"), ("geometry.rep", "report")])
 def test_dumpto_onto_an_input_or_a_result_is_an_error(tmp_path, target, why):
     """DUMPTO tanque.geo: penhmain sustituía la geometría por el volcado sin que ARGUS dijera nada; DUMPTO
     penhmain-res.dat: el resumen se escribe encima del volcado."""
@@ -128,7 +128,7 @@ def test_dumpto_onto_an_input_or_a_result_is_an_error(tmp_path, target, why):
             m.message]
     assert errs and why in errs[0].message, [m.message for m in validate_case(doc, None, in_path.parent)]
     plan = rn.plan_run(in_path, doc, penhmain=None)
-    assert any("DUMPTO" in p for p in plan.hard) == (why == "lee penhmain")
+    assert any("DUMPTO" in p for p in plan.hard) == (why == "penhmain reads")
 
 
 def test_dumpto_onto_another_file_that_is_not_a_dump_is_said(qtbot, tmp_path):
@@ -139,14 +139,14 @@ def test_dumpto_onto_another_file_that_is_not_a_dump_is_said(qtbot, tmp_path):
     sec = JobSection()
     qtbot.addWidget(sec)
     sec.set_context(doc, None, in_path.parent)
-    assert "no es un volcado de penhmain" in sec.dumpto_state.text()
+    assert "is not a penhmain dump file" in sec.dumpto_state.text()
 
 
 def test_dumpto_in_a_missing_folder_is_an_error(tmp_path):
     """penhmain simula entera la simulación y se detiene al escribir el primer volcado, sin ningún resultado."""
     in_path, doc = case(tmp_path, (("DUMPTO dump.dmp", "DUMPTO sub/dump.dmp"),), resume=None)
     errs = [m for m in validate_case(doc, None, in_path.parent) if "DUMPTO" in m.message]
-    assert errs and errs[0].severity == Severity.ERROR and "sin escribir ningún resultado" in errs[0].message
+    assert errs and errs[0].severity == Severity.ERROR and "without writing any results" in errs[0].message
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -180,13 +180,13 @@ def test_a_dump_that_stops_penhmain_is_said_the_same_in_ejecutar(tmp_path, kind)
     if kind == "titulo":
         assert m[0].code == 3112
     if kind == "formato":
-        assert m[0].code == 3113 and "«abc»" in text_m
+        assert m[0].code == 3113 and "“abc”" in text_m
     if kind == "carpeta":
-        assert "es una carpeta" in text_m and "no es un volcado" not in text_m
+        assert "is a folder" in text_m and "is not a penhmain dump" not in text_m
     if kind == "una-linea":
-        assert "se acaba tras la primera línea" in text_m and "End of file" in text_m
+        assert "it ends after the first line" in text_m and "End of file" in text_m
     plan = rn.plan_run(in_path, doc, penhmain=None)
-    assert plan.resume is None and plan.resume_missing is None and "se detendría" in plan.resume_error
+    assert plan.resume is None and plan.resume_missing is None and "would stop" in plan.resume_error
     assert plan.previous == []  # penhmain no simula: no hay nada que guardar
 
 
@@ -196,19 +196,20 @@ def test_resume_in_a_missing_folder_is_in_the_simulation_folder_plan(tmp_path):
     in_path, doc = case(tmp_path, resume="falta/dump.dmp")
     plan = plan_folder(in_path, doc, tmp_path / "sim")
     it = next(i for i in plan.items if i.kind == "dump")
-    assert it.status == "missing" and "se detendría" in it.note
+    assert it.status == "missing" and "would stop" in it.note
     assert any("falta/dump.dmp" in n for n in plan.notes)
     in_path2, doc2 = case(tmp_path / "otra", resume="dump.dmp")
     it2 = next(i for i in plan_folder(in_path2, doc2, tmp_path / "sim2").items if i.kind == "dump")
-    assert it2.note == "no está: penhmain empezará desde cero"
+    assert it2.note == "not there: penhmain will start from scratch"
 
 
 def test_python_text_does_not_reach_the_messages():
     info = parse_dump_text(dump().replace("   123456789", "   abc", 1))
-    assert info.problem == "format" and "«abc»" in info.message and "línea 3" in info.message
+    assert info.problem == "format" and "“abc”" in info.message and "line 3" in info.message
     assert "invalid literal" not in info.message and "could not convert" not in info.message
     info = parse_dump_text(dump().replace("           2 F T", "           2 F T /", 1))
-    assert "barra" not in info.message or "una barra «/»" in info.message
+    # "barra" is the internal text of the exception: the message says "a slash “/”".
+    assert "barra" not in info.message and ("slash" not in info.message or "a slash “/”" in info.message)
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -254,7 +255,7 @@ def test_resume_with_a_phase_space_detector_cannot_go_on(tmp_path):
     m = messages(doc, in_path.parent)
     assert m[0].severity == Severity.ERROR and "Sequential READ or WRITE" in m[0].message, m[0].message
     plan = rn.plan_run(in_path, doc, penhmain=None)
-    assert "se detendría" in plan.resume_error and plan.resume is None
+    assert "would stop" in plan.resume_error and plan.resume is None
     out = outcome(in_path, doc)
     assert out.action == "stop" and "IPSF 1" in out.why and "IPSF 0" in out.detail
     # Con IPSF 0 en ese detector, sí sigue (el espacio de fases se queda como estaba).
@@ -282,15 +283,15 @@ def test_phase_space_sources_and_the_dump(tmp_path):
     volcado con IPSFN y .in sin ellos, también la da por terminada (ARGUS decía «continuará» en los tres)."""
     in_path, doc = case(tmp_path / "a", PSF_IN, dump_text=dump(psf=(3, True)))
     m = messages(doc, in_path.parent)
-    assert "ya está terminada" in m[0].message and "continuará" not in m[0].message, m[0].message
+    assert "is already finished" in m[0].message and "will continue" not in m[0].message, m[0].message
     out = outcome(in_path, doc)
-    assert out.action == "done" and "espacios de fases" in out.why
+    assert out.action == "done" and "phase-space files" in out.why
     in2, doc2 = case(tmp_path / "b", PSF_IN, dump_text=dump(psf=(0, False)))
     out2 = outcome(in2, doc2)
     assert out2.action == "stop" and "Segmentation fault" in out2.detail
     in3, doc3 = case(tmp_path / "c", dump_text=dump(psf=(1, True)))
     out3 = outcome(in3, doc3)
-    assert out3.action == "done" and "el .in no tiene ninguno" in out3.why
+    assert out3.action == "done" and "the .in has none" in out3.why
     # A medias (NPSN 2 de 2): sigue, y la energía (EINITIAL de un volcado de espacio de fases) no se compara.
     in4, doc4 = case(tmp_path / "d", PSF_IN, dump_text=dump(psf=(2, True)))
     out4 = outcome(in4, doc4)
@@ -302,19 +303,20 @@ def test_phase_space_sources_and_the_dump(tmp_path):
 # ---------------------------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("edit, expected", [
-    (("IMPDET 1e3 7e5 -50 0 2", "IMPDET 1e3 7e5 -50 0 1"), "IDCUT 2 en el volcado y 1 en el .in"),
-    (("IMPDET 1e3 7e5 70 1 1", "IMPDET 1e3 7e5 70 0 2"), "no la escribiría"),
-    (("IDAGEL 0 2e-9 50", "IDAGEL 0 5e-9 50"), "edades de 0 a 2e-09 s"),
-    (("IDAGEL 0 2e-9 50", "IDAGEL 1e-12 2e-9 -50"), "escala logarítmica"),
-    (("ADKPAR 2", "ADKPAR 1"), "cuenta fotones en el volcado y electrones en el .in"),
-    (("IDBODY 'PLAN'", "IDSPC  impacto.dat\nIDBODY 'PLAN'"), "«spc-impdet-01.dat» y no «impacto.dat»"),
-    (("ADKPAR 2", "ADKPAR 2\nADSPC  angular.dat"), "«spc-angdet-02.dat» y no «angular.dat»"),
+    (("IMPDET 1e3 7e5 -50 0 2", "IMPDET 1e3 7e5 -50 0 1"), "IDCUT 2 in the dump file and 1 in the .in"),
+    (("IMPDET 1e3 7e5 70 1 1", "IMPDET 1e3 7e5 70 0 2"), "and not write it"),
+    (("IDAGEL 0 2e-9 50", "IDAGEL 0 5e-9 50"), "ages from 0 to 2e-09 s"),
+    (("IDAGEL 0 2e-9 50", "IDAGEL 1e-12 2e-9 -50"), "logarithmic scale"),
+    (("ADKPAR 2", "ADKPAR 1"), "counts photons in the dump file and electrons in the .in"),
+    (("IDBODY 'PLAN'", "IDSPC  impacto.dat\nIDBODY 'PLAN'"), "“spc-impdet-01.dat” and not “impacto.dat”"),
+    (("ADKPAR 2", "ADKPAR 2\nADSPC  angular.dat"), "“spc-angdet-02.dat” and not “angular.dat”"),
 ])
 def test_what_penhmain_takes_from_the_dump_is_compared(tmp_path, edit, expected):
     """penhmain sigue con el IDCUT, la ventana y la escala de las edades, las partículas del detector angular y los
     nombres de los ficheros del volcado (comprobado con el penhmain real); antes no se comparaban."""
     in_path, doc = case(tmp_path, (edit,), dump_text=dump(rwrite=0.0))
-    m = [x.message for x in messages(doc, in_path.parent) if "toma del volcado" in x.message]
+    m = [x.message for x in messages(doc, in_path.parent)
+         if "penhmain takes the grids, bins and detectors" in x.message]
     assert m and expected in m[0], m
     out = outcome(in_path, doc)
     assert out.action == "continue"
@@ -337,22 +339,23 @@ def test_a_finished_simulation_is_rewritten_with_the_time_at_zero(tmp_path):
     otra fuente, además, «mezclaría las dos simulaciones»)."""
     in_path, doc = case(tmp_path, (("SKPAR  2", "SKPAR  1"),), dump_text=dump(showers=2.0e4))
     m = messages(doc, in_path.parent)
-    assert "tiempo de cálculo a 0" in m[0].message and "mezclaría" not in m[0].message, m[0].message
+    assert "simulation time at 0" in m[0].message and "would mix" not in m[0].message, m[0].message
     assert outcome(in_path, doc).action == "done"
     plan = rn.plan_run(in_path, doc, penhmain=None)
     assert plan.resume == "dump.dmp" and plan.resume_done
 
 
 @pytest.mark.parametrize("edits, text", [
-    ((("SKPAR  2", "SKPAR  1"),), "seguirá simulando fotones, la del volcado"),
-    ((("SLINES 3.2E4 0.07", "SLINES 3.2E4 0.07\nSLINES 1.2E5 0.02"),), "sortearía un espectro que no es ninguno"),
+    ((("SKPAR  2", "SKPAR  1"),), "will go on simulating the photons of the dump file"),
+    ((("SLINES 3.2E4 0.07", "SLINES 3.2E4 0.07\nSLINES 1.2E5 0.02"),),
+     "would sample a spectrum that is neither of the two"),
 ])
 def test_each_source_difference_says_what_penhmain_will_do(tmp_path, edits, text):
     """penhmain toma del volcado la partícula y el número de intervalos y del .in las energías (comprobado: sigue con
     fotones; con otro número de intervalos sortea un tercer espectro). Antes, para todo, «mezclaría las dos»."""
     in_path, doc = case(tmp_path, edits, dump_text=dump())
     m = messages(doc, in_path.parent)
-    assert "continuará" in m[0].message and text in m[0].message, m[0].message
+    assert "will continue" in m[0].message and text in m[0].message, m[0].message
 
 
 def test_another_single_energy_mixes_the_two(tmp_path):
@@ -364,7 +367,7 @@ def test_another_single_energy_mixes_the_two(tmp_path):
     diffs = source_diffs(read_dump(in_path.parent / "dump.dmp"), doc)
     assert [k for k, _ in diffs] == ["energy"]
     m = messages(doc, in_path.parent)
-    assert "saldrán con la del .in: mezclaría las dos" in m[0].message
+    assert "will be emitted with the energy of the .in: the simulation would mix the two" in m[0].message
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -374,27 +377,27 @@ def test_another_single_energy_mixes_the_two(tmp_path):
 def test_one_particle_and_the_decays_of_a_radioactive_source(tmp_path):
     in_path, doc = case(tmp_path, dump_text=dump(showers=1.0))
     m = messages(doc, in_path.parent)
-    assert "(1 partícula ya simulada)" in m[0].message
+    assert "(1 primary particle already simulated)" in m[0].message
 
 
 def test_dumpto_with_a_dump_of_this_simulation_and_no_resume_is_said(tmp_path):
     """Sin RESUME, penhmain empieza desde cero y lo sustituye en el primer volcado: antes, en verde «con esta
     configuración» y sin ningún mensaje."""
     in_path, doc = case(tmp_path, resume=None, dump_text=dump())
-    infos = [m for m in validate_case(doc, None, in_path.parent) if "sin RESUME" in m.message]
-    assert infos and "la sustituirá en el primer volcado" in infos[0].message
+    infos = [m for m in validate_case(doc, None, in_path.parent) if "without RESUME" in m.message]
+    assert infos and "will replace it at the first dump" in infos[0].message
     in2, doc2 = case(tmp_path / "b", resume=None, dump_text=dump(title="Otro caso"))
-    other = [m.message for m in validate_case(doc2, None, in2.parent) if m.message.startswith("El volcado")]
+    other = [m.message for m in validate_case(doc2, None, in2.parent) if m.message.startswith("The dump file")]
     from argus.core.numfmt import fmt_count
 
-    assert other and other[0].startswith(f"El volcado dump.dmp ({fmt_count(1e4)} partículas) no es de este .in "
-                                         "(otro título)")
+    assert other and other[0].startswith(f"The dump file dump.dmp ({fmt_count(1e4)} primary particles) is not from "
+                                         "this .in (another title)")
 
 
 def test_resume_with_ltrack_is_warned(tmp_path):
     """Al reanudar (N ≠ 0), penhmain no escribe trayectorias: LTRACK no hace nada (penhmain.f 1275-1281)."""
     in_path, doc = case(tmp_path, dump_text=dump())
-    assert any("no escribe trayectorias" in m.message for m in validate_case(doc, None, in_path.parent))
+    assert any("does not write particle tracks" in m.message for m in validate_case(doc, None, in_path.parent))
     assert outcome(in_path, doc).ltrack
 
 
@@ -410,7 +413,7 @@ def test_a_seed_pair_with_a_zero_second_seed_is_not_warned():
 
 def test_the_minimum_period_has_its_unit():
     doc = parse_in_text((CAJA / "caja.in").read_text(encoding="latin-1").replace("DUMPP  30", "DUMPP  5"))
-    assert any("(penhmain usa 30 s)" in m.message for m in validate_case(doc, None, None))
+    assert any("(penhmain uses 30 s)" in m.message for m in validate_case(doc, None, None))
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -422,7 +425,7 @@ def test_resume_with_a_leading_blank_says_the_same_everywhere(tmp_path):
     decía, y a la vez «continuará la simulación guardada»."""
     in_path, doc = case(tmp_path, resume=" dump.dmp", dump_text=dump())
     msgs = [m.message for m in validate_case(doc, None, in_path.parent)]
-    assert not any("continuará" in m for m in msgs) and any("empieza por un espacio" in m for m in msgs), msgs
+    assert not any("will continue" in m for m in msgs) and any("starts with a space" in m for m in msgs), msgs
     out = outcome(in_path, doc)
     assert out.blank and out.action == "fresh"
     # Escribir el nombre sin el blanco arregla la línea (antes, se comparaban sin blancos y no cambiaba nada).
@@ -432,8 +435,8 @@ def test_resume_with_a_leading_blank_says_the_same_everywhere(tmp_path):
 
 def test_an_output_name_with_a_leading_blank_says_what_penhmain_writes():
     doc = parse_in_text("TITLE  t\nDUMPTO  dump.dmp\nRESUME  dump.dmp\n")
-    assert "escribirá « dump.dmp»" in doc.first("DUMPTO").warning
-    assert "no encontrará el fichero" in doc.first("RESUME").warning
+    assert "will write “ dump.dmp”" in doc.first("DUMPTO").warning
+    assert "will not find the file" in doc.first("RESUME").warning
 
 
 def test_new_lines_go_after_the_header_of_their_section():
@@ -470,10 +473,10 @@ def test_the_launcher_says_when_penhmain_stopped_with_iretrn(tmp_path):
     (tmp_path / "caso.in").write_text("TITLE  t\n")
     script = rn.write_launcher(tmp_path, "sh", "caso.in", "penhmain.x")
     res = subprocess.run(["sh", str(script)], input="\n", capture_output=True, text=True, timeout=60)
-    assert "se ha detenido" in res.stdout and "los resultados estan" not in res.stdout, res.stdout
+    assert "has stopped" in res.stdout and "the results are" not in res.stdout, res.stdout
     exe.write_text("#!/bin/sh\ncat > /dev/null\necho '   *** END ***'\nexit 0\n")
     res = subprocess.run(["sh", str(script)], input="\n", capture_output=True, text=True, timeout=60)
-    assert "los resultados estan en esta carpeta" in res.stdout and "detenido" not in res.stdout
+    assert "the results are in this folder" in res.stdout and "stopped" not in res.stdout
     bat = rn.launcher_text("bat", "caso.in", "penhmain.exe")
     assert 'findstr /c:"IRETRN =" penhmain.dat' in bat and ":argus_stopped" in bat
 
@@ -481,7 +484,7 @@ def test_the_launcher_says_when_penhmain_stopped_with_iretrn(tmp_path):
 def test_an_old_launcher_of_argus_is_replaced_without_a_backup(tmp_path):
     """El guion de 0.17.3 (sin la comprobación de IRETRN) es de ARGUS sin retocar: se sustituye sin dejar un .bak."""
     old = rn.launcher_text("sh", "caso.in", "penhmain.x", iretrn=False)
-    (tmp_path / "argus-ejecutar.sh").write_text(old)
+    (tmp_path / "argus-run.sh").write_text(old)
     path = rn.write_launcher(tmp_path, "sh", "caso.in", "penhmain.x")
     assert path.read_text() == rn.launcher_text("sh", "caso.in", "penhmain.x")
     assert not list(tmp_path.glob("*.bak*"))
@@ -492,7 +495,7 @@ def _parallel(tmp_path: Path):
 
     doc = parse_in_file(CAJA / "caja.in")
     b = bt.make_parallel(doc, CAJA / "caja.in", tmp_path / "par", 2, total_showers=100)
-    return bt.combine_scripts(b)["combinar.sh"]
+    return bt.combine_scripts(b)["combine.sh"]
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="guion de sh")
@@ -502,7 +505,7 @@ def test_combine_says_when_penhmain_sum_failed(tmp_path, how):
     volcado que falta: combinar.sh decía «Combinadas en suma» y luego se negaba a repetir («Ya existe suma»)."""
     folder = tmp_path / "par"
     folder.mkdir()
-    (folder / "combinar.sh").write_text(_parallel(tmp_path / "x"))
+    (folder / "combine.sh").write_text(_parallel(tmp_path / "x"))
     for r in ("run-01", "run-02"):
         (folder / r).mkdir()
         if not (how == "missing" and r == "run-02"):
@@ -513,15 +516,15 @@ def test_combine_says_when_penhmain_sum_failed(tmp_path, how):
     else:
         fake.write_text("#!/bin/sh\ncat > /dev/null\necho '  ***  Inconsistent dump file format.'\n")
     fake.chmod(0o755)
-    res = subprocess.run(["sh", str(folder / "combinar.sh"), str(fake)], capture_output=True, text=True, timeout=60)
+    res = subprocess.run(["sh", str(folder / "combine.sh"), str(fake)], capture_output=True, text=True, timeout=60)
     assert res.returncode == (0 if how == "ok" else 1)
     if how == "ok":
-        assert "Combinadas en suma" in res.stdout and (folder / "suma" / "penhmain-res.dat").is_file()
+        assert "Combined in sum" in res.stdout and (folder / "sum" / "penhmain-res.dat").is_file()
     elif how == "inconsistent":
-        assert "penhmain-sum ha fallado" in res.stdout and "Combinadas" not in res.stdout, res.stdout
-        assert not (folder / "suma").exists() and list(folder.glob("suma-fallida-*"))  # se puede volver a combinar
+        assert "penhmain-sum has failed" in res.stdout and "Combined" not in res.stdout, res.stdout
+        assert not (folder / "sum").exists() and list(folder.glob("sum-failed-*"))  # se puede volver a combinar
     else:
-        assert "Aun no hay un volcado completo en run-02/dump.dmp" in res.stdout and not (folder / "suma").exists()
+        assert "There is no complete dump file yet in run-02/dump.dmp" in res.stdout and not (folder / "sum").exists()
         assert not (folder / "run-02" / "dump.dmp").exists()  # penhmain-sum no lo ha creado vacío
 
 
@@ -560,7 +563,7 @@ def test_a_resumed_run_before_its_first_dump_is_starting(tmp_path):
     os.utime(folder / "penhmain-res.dat", (old, old))
     _log(folder / "penhmain.dat", "19th Oct 2026. 12:00:00")  # la ejecución de ahora, que aún no ha volcado
     st = ResultsFolder(folder, in_path).state()
-    assert st.status == "empezando" and "reanudando" in st.text, st.text
+    assert st.status == "empezando" and "resuming" in st.text, st.text
     assert rn.running_state(folder, in_path=in_path) is not None
     # Recién abierto, el registro aún está vacío o solo tiene la cabecera, sin la fecha (gfortran no lo escribe al disco
     # hasta llenar su búfer): también es la de ahora (comprobado con el penhmain real).
@@ -602,7 +605,7 @@ def test_with_resume_the_time_left_is_bounded_by_time(tmp_path):
         assert st.status == "simulando" and st.eta is not None and st.eta <= 31, (st.text, st.eta)
 
 
-@pytest.mark.parametrize("period, text", [(90.0, "90 s"), (150.0, "150 s"), (7200.0, "2 h"), (86400.0, "1 día")])
+@pytest.mark.parametrize("period, text", [(90.0, "90 s"), (150.0, "150 s"), (7200.0, "2 h"), (86400.0, "1 day")])
 def test_the_dump_period_is_written_exactly(period, text):
     from argus.results.folder import _fmt_period
 
@@ -667,7 +670,7 @@ def test_texts_about_dumps_in_campaigns_and_runs():
     from argus.penhan import batch as bt
 
     doc = parse_in_file(CAJA / "caja.in")
-    with pytest.raises(ValueError, match="lo decide ARGUS en cada ejecución .*su propio volcado"):
+    with pytest.raises(ValueError, match="is set by ARGUS in each run .*its own dump file"):
         bt.Param("keyword", [1.0, 2.0], keyword="RESUME").apply(doc, 1.0)
 
 def test_runs_that_differ_say_the_dumps_do_not_count(tmp_path):
@@ -677,7 +680,7 @@ def test_runs_that_differ_say_the_dumps_do_not_count(tmp_path):
     for k, z in enumerate(("-5", "-4"), start=1):
         in_path, _doc = case(tmp_path / f"run-0{k}", (("SPOSIT 0 0 -5", f"SPOSIT 0 0 {z}"),), resume=None)
         runs.append(ResultsFolder(in_path.parent, in_path))
-    assert "las partículas, el tiempo y los volcados" in (replica_problem(runs) or "")
+    assert "the number of primary particles, the time and the dumps" in (replica_problem(runs) or "")
 
 
 def test_dump_tallies_record_what_penhmain_keeps():

@@ -76,14 +76,14 @@ def test_wrap_refuses_overlaps_and_mixed_containers():
     exts = [_extent(geo, k) for k in (cube, a)]
     big = fitted_primitive(exts, "sphere", margin=150.0)  # la esfera que contiene a las dos toca la tercera caja
     chk = check_wrap(geo, Locator(geo), [cube, a], big, geo.find_body("2").index, exts, SCENE)
-    assert not chk.ok and "«4»" in chk.message
+    assert not chk.ok and "“4”" in chk.message
     small = Primitive("box", center=(0.0, 0, 250), sides=(400.0, 400.0, 400.0))
     chk = check_wrap(geo, Locator(geo), [cube], small, geo.find_body("2").index, exts[:1], SCENE)
-    assert not chk.ok and "sobresale" in chk.message
+    assert not chk.ok and "sticks out" in chk.message
     # Elementos de contenedores distintos.
     add_primitive(doc, geo, Primitive("sphere", center=(0.0, 0, 250), radius=10.0), 5, cube)
     _, doc, geo = roundtrip(doc)
-    with pytest.raises(EditError, match="mismo contenedor"):
+    with pytest.raises(EditError, match="same container"):
         wrap(doc, geo, [geo.find_body("5").index, geo.find_body("3").index], small)
 
 

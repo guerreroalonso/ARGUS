@@ -30,15 +30,17 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from ..core.numfmt import fmt_count, fmt_num
+from ..core.numfmt import fmt_count, fmt_num, plural, plural_word
 from .catalog import KINDS, Identified, identify
 from .data import PARTICLE_NAMES
 from .formats import read_head
 
-MANIFEST_NAMES = ("argus-paralelo.json", "argus-campana.json")
+MANIFEST_NAMES = ("argus-parallel.json", "argus-campaign.json",
+                  "argus-paralelo.json", "argus-campana.json")  # the last two: their names before 0.18.0
 STALE_MARGIN = 120.0  # s: margen sobre DUMPP para dar por parada una simulación
 PENHMAIN_DUMPP = 2.0e9  # DUMPP de penhmain si el .in no lo dice
 NO_DUMPS = 1.0e10  # con DUMPP de 1e10 o más, penhmain solo escribe los resultados al acabar
+LEGACY_ERROR_MARK = "ARGUS: penhmain ha terminado con el codigo de salida"  # written by the scripts before 0.18.0
 # Palabras clave que cambian de una ejecución a otra del mismo caso (simulaciones en paralelo).
 RUN_KEYWORDS = frozenset({"RSEED", "NSIMSH", "TIME", "DUMPP", "DUMPTO", "RESUME"})
 _ID_CACHE: dict[tuple[str, int, int], Identified | None] = {}
@@ -100,14 +102,14 @@ class OutputFile:
         kind = KINDS[self.kind]
         det, kp = self.ident.detector, self.ident.particle
         if self.kind == "trk":
-            return f"Trayectorias de {PARTICLE_NAMES.get(kp, 'partículas (tipo desconocido)')}"
+            return f"Tracks of {PARTICLE_NAMES.get(kp, 'particles of unknown type')}"
         if self.kind == "polar-angle":
-            return f"Ángulo polar de los {PARTICLE_NAMES.get(kp, 'partículas')} que salen"
+            return f"Polar angle of emerging {PARTICLE_NAMES.get(kp, 'particles')}"
         if self.kind == "energy-equivalence":
-            return "Equivalencias de energía de " + ("protones" if kp == 4 else "alfas")
+            return "Energy equivalences of " + ("protons" if kp == 4 else "alphas")
         if det is not None and self.kind in ("spc-impdet", "fln-impdet", "age-impdet", "spc-angdet", "spc-enddet",
                                              "psf"):
-            return f"{kind.title} n.º {det}"
+            return f"{kind.title} #{det}"
         return kind.title
 
     @property
@@ -137,6 +139,7 @@ class InputInfo:
     geomfn: str | None = None
     ltrack: int | None = None
     ok: bool = True
+    beam_cos: float | None = None  # coseno z del eje del haz (0.22.2, para las medidas en profundidad; None: no hay)
 
 
 def read_input_info(path: str | os.PathLike) -> InputInfo | None:
@@ -167,6 +170,9 @@ def read_input_info(path: str | os.PathLike) -> InputInfo | None:
     info.ltrack = int(lt) if lt is not None else None
     if sc.psf_files(doc):
         info.kparp = None
+    from .metrics import beam_cosine
+
+    info.beam_cos = beam_cosine(doc.model.source) if doc.model is not None else None
     return info
 
 
@@ -282,8 +288,8 @@ def replica_problem(runs: list[ResultsFolder]) -> str | None:
     else:
         sigs = [_cached(r.input.path, _in_case) if r.input is not None else None for r in runs]
         if any(x is None for x in sigs):
-            return ("no se puede comprobar que sean el mismo caso: a alguna le falta el .in o el registro de penhmain "
-                    "(penhmain.dat)")
+            return ("cannot check that they are the same case: the .in or the penhmain log (penhmain.dat) is "
+                    "missing in one of them")
     geos = []
     for r, s in zip(runs, sigs):
         name = s[2]
@@ -292,13 +298,13 @@ def replica_problem(runs: list[ResultsFolder]) -> str | None:
             path = r.path / "geometry.rep"
         geos.append(_cached(path, _file_hash) if path.is_file() else None)
     if len({s[0] for s in sigs}) > 1:
-        return ("no simulan el mismo caso (sus .in no son iguales, aparte de las semillas, las partículas, el tiempo y "
-                "los volcados)")
+        return ("they do not simulate the same case (their .in files differ, apart from the seeds, the number of "
+                "primary particles, the time and the dumps)")
     if len(set(geos)) > 1:
-        return "no simulan el mismo caso (sus geometrías no son iguales)"
+        return "they do not simulate the same case (their geometries differ)"
     seeds = [s[1] for s in sigs]
     if len(set(seeds)) < len(seeds):
-        return "varias empiezan con las mismas semillas: son la misma simulación repetida, no independientes"
+        return "several start with the same seeds; they are the same simulation repeated, not independent runs"
     return None
 
 
@@ -319,8 +325,8 @@ class RunState:
 def count_text(n: float, decays: bool = False) -> str:
     """«1 partícula», «300 desintegraciones»… (con una fuente radiactiva, penhmain cuenta desintegraciones)."""
     if decays:
-        return f"{fmt_count(n)} {'desintegración' if n == 1 else 'desintegraciones'}"
-    return f"{fmt_count(n)} {'partícula' if n == 1 else 'partículas'}"
+        return f"{fmt_count(n)} {plural_word(n, 'decay')}"
+    return f"{fmt_count(n)} {plural_word(n, 'primary particle')}"
 
 
 # Los volcados del resumen que se han visto (de cualquier ResultsFolder de esta sesión): con dos de la misma
@@ -389,9 +395,9 @@ def _fmt_duration(t: float) -> str:
     """«2 min», «1,5 h», «6,8 días» (con coma decimal, como el resto de la interfaz)."""
     if t >= 86400:
         v = round(t / 86400, 1)
-        return f"{v:.1f}".replace(".", ",").removesuffix(",0") + (" día" if v == 1 else " días")
+        return f"{v:.1f}".removesuffix(".0") + (" day" if v == 1 else " days")
     if t >= 3600:
-        return f"{t / 3600:.1f}".replace(".", ",").removesuffix(",0") + " h"
+        return f"{t / 3600:.1f}".removesuffix(".0") + " h"
     if t >= 60:
         return f"{t / 60:.0f} min"
     return f"{t:.0f} s"
@@ -413,24 +419,26 @@ def log_error(text: str) -> str | None:
     if m:
         return m.group(1).strip()
     if "segmentation fault" in low or "sigsegv" in low:
-        return "penhmain se ha detenido por un fallo de memoria (segmentation fault)"
+        return "penhmain stopped because of a memory fault (segmentation fault)"
     # penhmain no ha llegado a empezar (lo dice el cargador del sistema o la orden del guion).
     m = re.search(r"error while loading shared libraries: ([^:\s]+)", text, re.I)
     if m:
-        return (f"penhmain no arranca: falta la biblioteca {m.group(1)} (en Linux o WSL, instálela en la distribución: "
-                "«sudo apt install libgfortran5» si es la de gfortran)")
+        return (f"penhmain does not start: the library {m.group(1)} is missing (on Linux or WSL, install it in the "
+                "distribution: “sudo apt install libgfortran5” if it is the gfortran one)")
     if "exec format error" in low or "cannot execute binary file" in low:
-        return "penhmain no arranca: no es un ejecutable de este sistema (compílelo en este ordenador)"
+        return "penhmain does not start: it is not an executable for this system (compile it on this computer)"
     if "illegal instruction" in low or "sigill" in low:
-        return ("penhmain se ha detenido: instrucción no válida (compilado para otro procesador: compílelo en este "
-                "ordenador)")
+        return ("penhmain stopped: illegal instruction (compiled for another processor; compile it on this "
+                "computer)")
     from ..penhan.run import ERROR_MARK
 
-    m = re.search(re.escape(ERROR_MARK) + r" (-?\d+)", text)
+    # The mark that the run scripts write before the exit code (also the one of the scripts made before 0.18.0).
+    marks = dict.fromkeys((ERROR_MARK, LEGACY_ERROR_MARK))
+    m = re.search("(?:" + "|".join(re.escape(k) for k in marks) + r") (-?\d+)", text)
     if m:
         if "permission denied" in low:
-            return "penhmain no arranca: no tiene permiso de ejecución"
-        return f"penhmain ha terminado con el código de salida {m.group(1)}"
+            return "penhmain does not start: it has no execute permission"
+        return f"penhmain ended with exit code {m.group(1)}"
     return None
 
 
@@ -535,14 +543,14 @@ class ResultsFolder:
                 if isinstance(folder, str) and folder and ".." not in Path(folder).parts:
                     out.append((self.path / folder, label or Path(folder).name))
             return out
-        from ..penhan.run import STASH_NOTE
+        from ..penhan.run import is_stash
 
         out = []
         for d in subdirs:
             res = d / "penhmain-res.dat"
             if res.is_file() and "penhmain-sum" in read_head(res, 600):
                 continue  # resultados ya combinados con penhmain-sum: no son otra ejecución
-            if (d / STASH_NOTE).is_file():
+            if is_stash(d):
                 continue  # resultados anteriores que ARGUS guardó al volver a ejecutar: no son otra ejecución
             if res.is_file() or (d / "penhmain.dat").is_file():
                 out.append((d, d.name))
@@ -672,6 +680,9 @@ class ResultsFolder:
                 log_text = ""
         err = log_error(log_text) if log_text else None
         ended = bool(log_text) and "*** end ***" in log_text.lower()
+        from ..penhan.execution import STOP_MARK
+
+        killed = bool(log_text) and STOP_MARK in log_text  # stopped from ARGUS (0.19.0)
         pen_log = self.find("log")
         if pen_log is not None and not ended:
             try:
@@ -682,16 +693,19 @@ class ResultsFolder:
                 pass
         res = self.find("res")
         if res is None:
-            if err:
-                return RunState("error", f"penhmain se ha detenido: {err}", error=err)
-            if pen_log is not None or run_log is not None:
-                return RunState("empezando", "penhmain se está inicializando o no ha volcado todavía resultados.",
+            if killed:
+                return RunState("parada", "penhmain was stopped from ARGUS before it wrote any results.",
                                 target=target)
-            return RunState("vacia", "No hay resultados de penhmain en esta carpeta.", target=target)
+            if err:
+                return RunState("error", f"penhmain has stopped: {err}", error=err)
+            if pen_log is not None or run_log is not None:
+                return RunState("empezando", "penhmain is initializing or has not written any results yet.",
+                                target=target)
+            return RunState("vacia", "There are no penhmain results in this folder.", target=target)
         try:
             s = read_summary(res.path)
         except (OSError, ValueError):
-            return RunState("simulando", "El resumen se está escribiendo.", target=target, updated=res.mtime)
+            return RunState("simulando", "The summary is being written.", target=target, updated=res.mtime)
         n = s.showers
         decays = (info is not None and info.kparp == 0) or s.kparp == 0
         # Lo que cuenta para TIME es el tiempo desde que acabó la inicialización, no el «Calculation time».
@@ -718,7 +732,7 @@ class ResultsFolder:
                 eta = left
         base = dict(showers=n, target=target, progress=progress, eta=eta, speed=s.speed or None,
                     updated=res.mtime, decays=decays)
-        count = count_text(n, decays) + (f" de {fmt_count(target)}" if info and info.nsimsh else "")
+        count = count_text(n, decays) + (f" of {fmt_count(target)}" if info and info.nsimsh else "")
         # ¿Lo escribió penhmain al acabar? Los volcados parciales solo se escriben pasados DUMPP segundos desde el
         # principio (TSECAD = 0 al empezar a simular) y mientras no se ha acabado el tiempo de TIME (el de CPU de la
         # simulación nunca pasa del de reloj): sin volcados, o con un tiempo total que no llega a DUMPP o uno de CPU
@@ -726,39 +740,43 @@ class ResultsFolder:
         final = period is None or s.time_total <= period or s.time_cpu >= tlimit
         by_time = math.isfinite(tlimit) and n < target and (s.time_cpu >= tlimit or (final and s.time_total >= tlimit))
         if self.is_sum:
-            return RunState("terminada", f"Resultados combinados con penhmain-sum: {count}.",
+            return RunState("terminada", f"Results combined with penhmain-sum: {count}.",
                             **{**base, "progress": None, "eta": None, "target": None})
         if not known and not ended:
             fresh = now - res.mtime <= STALE_MARGIN or not s.complete
-            text = (f"{count}; no se sabe cuántas se pedían (no se ha encontrado el .in)."
-                    + (" Se ha escrito hace poco: puede que siga simulando." if fresh else ""))
+            text = (f"{count}; the number requested is unknown (the .in was not found)."
+                    + (" It was written recently; penhmain may still be simulating." if fresh else ""))
             return RunState("simulando" if fresh else "resultados", text,
                             **{**base, "progress": None, "eta": None, "target": None})
         if n >= target or by_time or ended:
-            why = "" if n >= target else (" (se acabó el tiempo de TIME)"
+            why = "" if n >= target else (" (the allotted time, TIME, ran out)"
                                           if by_time or (math.isfinite(tlimit) and s.time_total >= tlimit) else "")
-            return RunState("terminada", f"Terminada: {count}{why}.", **{**base, "progress": 1.0, "eta": None})
+            return RunState("terminada", f"Finished: {count}{why}.", **{**base, "progress": 1.0, "eta": None})
+        if killed:
+            return RunState("parada", f"Stopped from ARGUS after {count} (the results of its last dump).",
+                            **{**base, "eta": None})
         if err:
-            return RunState("error", f"penhmain se ha detenido tras {count}: {err}", error=err, **base)
+            return RunState("error", f"penhmain stopped after {count}: {err}", error=err, **base)
         if new_run and now - pen_log.mtime <= (period or PENHMAIN_DUMPP) + STALE_MARGIN:
             # El registro es de otra ejecución, posterior al resumen: penhmain ha vuelto a empezar (con RESUME siempre
             # hay resultados de antes) y aún no ha escrito el primer volcado (DUMPP segundos tras el arranque, contando
             # la inicialización). Duodécima revisión: decía «parada».
-            what = ("reanudando la simulación" if info and info.resume else "ha vuelto a empezar")
-            return RunState("empezando", f"penhmain está {what} y aún no ha escrito resultados nuevos: los que hay "
-                            f"son de antes ({count}).", **{**base, "eta": None})
+            what = ("is resuming the simulation" if info and info.resume else "has started again")
+            return RunState("empezando", f"penhmain {what} and has not written new results yet; the ones here "
+                            f"are from before ({count}).", **{**base, "eta": None})
         age = now - res.mtime
         if not s.complete or period is None or age <= period + STALE_MARGIN:
-            text = f"Simulando: {count}"
+            text = f"Simulating: {count}"
             if eta is not None:
-                text += f"; faltan unos {_fmt_duration(eta)}"
+                text += f"; about {_fmt_duration(eta)} left"
             if period is not None:
-                text += f" (resultados cada {_fmt_period(period)})"
+                text += f" (results every {_fmt_period(period)})"
             return RunState("simulando", text + ".", **base)
         # Sin el registro de penhmain no se sabe si acabó por TIME (el tiempo total incluye la inicialización).
-        maybe = " o ha terminado por el tiempo de TIME" if math.isfinite(tlimit) and s.time_total >= tlimit else ""
-        return RunState("parada", f"Sin cambios desde hace {_fmt_duration(age)}: {count}. ¿Se ha detenido "
-                                  f"penhmain{maybe}?", **base)
+        maybe = (" or finished because the allotted time (TIME) ran out"
+                 if math.isfinite(tlimit) and s.time_total >= tlimit else "")
+        return RunState("parada", f"No changes for {_fmt_duration(age)}: {count}. Has penhmain "
+                                  f"stopped{maybe}?", **base)
 
 
 def aggregate_state(folder: ResultsFolder, now: float | None = None) -> RunState:
@@ -772,22 +790,21 @@ def aggregate_state(folder: ResultsFolder, now: float | None = None) -> RunState
         counts[st.status] = counts.get(st.status, 0) + 1
     showers = sum(st.showers for st in states)
     target = sum(st.target or 0 for st in states)
-    what = "variantes" if folder.is_campaign else "casos" if folder.is_group else "ejecuciones"
-    words = _STATUS_WORDS_M if folder.is_group else _STATUS_WORDS
-    parts = ", ".join(f"{n} {words.get(k, k)}" for k, n in counts.items())
-    n_var = f"{len(folder.runs)} {what}" + (f" ({len(leaves)} ejecuciones)" if folder.is_campaign and
+    what = "variant" if folder.is_campaign else "case" if folder.is_group else "run"
+    parts = ", ".join(f"{n} {_STATUS_WORDS.get(k, k)}" for k, n in counts.items())
+    n_var = plural(len(folder.runs), what) + (f" ({plural(len(leaves), 'run')})" if folder.is_campaign and
                                               len(leaves) != len(folder.runs) else "")
     decays = bool(states) and all(st.decays for st in states if st.showers) and any(st.showers for st in states)
-    text = f"{n_var}: {parts}; {count_text(showers, decays)}" + (f" de {fmt_count(target)}" if target else "")
+    text = f"{n_var}: {parts}; {count_text(showers, decays)}" + (f" of {fmt_count(target)}" if target else "")
     etas = [st.eta for st in states if st.eta]
     running = counts.get("simulando", 0) + counts.get("empezando", 0)
     if etas and running:
-        text += f"; faltan unos {_fmt_duration(max(etas))}"
+        text += f"; about {_fmt_duration(max(etas))} left"
     err = next((st for st in states if st.status == "error"), None)
     if err is not None:
-        text += f". Error en una ejecución: {err.error}"
+        text += f". Error in a run: {err.error}"
     if folder.is_group:
-        text += f". No se combinan: {folder.not_replicas}"
+        text += f". Not combined: {folder.not_replicas}"
     status = "simulando" if running else ("error" if err is not None else
                                           "terminada" if counts.get("terminada") == len(states) else "parada"
                                           if counts.get("parada") else "resultados")
@@ -796,9 +813,8 @@ def aggregate_state(folder: ResultsFolder, now: float | None = None) -> RunState
                     error=err.error if err is not None else None, decays=decays)
 
 
-_STATUS_WORDS = {"vacia": "sin empezar", "empezando": "empezando", "simulando": "simulando", "terminada": "terminadas",
-                 "parada": "paradas", "error": "con error", "resultados": "con resultados"}
-_STATUS_WORDS_M = {**_STATUS_WORDS, "terminada": "terminados", "parada": "parados"}
+_STATUS_WORDS = {"vacia": "not started", "empezando": "starting", "simulando": "simulating", "terminada": "finished",
+                 "parada": "stopped", "error": "with errors", "resultados": "with results"}
 
 __all__ = ["InputInfo", "MANIFEST_NAMES", "OutputFile", "RUN_KEYWORDS", "ResultsFolder", "RunState", "aggregate_state",
            "count_text", "dump_period", "kind_of", "log_error", "read_input_info", "replica_problem",

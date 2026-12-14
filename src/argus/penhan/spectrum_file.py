@@ -1,34 +1,34 @@
-"""Espectro de energía de la fuente desde un fichero: el formato de ARGUS, tablas y salidas de penhmain.
+"""Source energy spectrum from a file: the ARGUS format, tables and penhmain outputs.
 
-Lo que se lee se convierte en las filas SPECTR (espectro continuo) o SLINES
-(líneas) de penhmain: como mucho 250 (MISPEC, MLINE). Si hay más, se agrupan
-intervalos vecinos conservando la probabilidad de cada zona.
+What is read becomes the SPECTR (continuous spectrum) or SLINES (discrete lines) rows of penhmain: at most 250
+(MISPEC, MLINE). If there are more, neighboring bins are merged, keeping the probability of each region.
 
-**Formato de ARGUS** (texto; las líneas que empiezan por «#» son comentarios y
-las de la forma «# clave: valor» dicen cómo leer los números)::
+**ARGUS format** (text, written by :func:`format_spectrum`; lines starting with "#" are comments, and those of the
+form "# key: value" say how to read the numbers; only the first word of the value counts)::
 
-    # Espectro de la fuente (ARGUS)
-    # unidad: MeV          eV, keV, MeV o GeV
-    # tipo: continuo       continuo (SPECTR) o líneas (SLINES)
-    # energía: borde       borde inferior de cada intervalo (como SPECTR), centro, o bordes (tres columnas)
-    # valor: probabilidad  probabilidad de cada intervalo, densidad (por unidad de energía) o cuentas
+    # Source energy spectrum for penhmain (ARGUS)
+    # unit: MeV               eV, keV, MeV or GeV
+    # type: continuous        continuous (SPECTR) or lines (SLINES)
+    # energy: lower end       lower end of each bin (as in SPECTR), center, or edges (three columns: Emin, Emax, value)
+    # value: probability      probability of each bin, density (per unit energy) or counts
+    # E (MeV)  P
     90      0.10
     95      0.25
-    100     -1             en un espectro continuo, la última fila es la energía máxima (su valor no se usa)
+    100     -1                in a continuous spectrum, the last row is the upper end (its value is not used)
 
-**También se leen**, sin esa cabecera:
+Files written before 0.18.0, with Spanish keys and values ("# unidad:", "# tipo: continuo|líneas",
+"# energía: borde|centro|bordes", "# valor: probabilidad|densidad|cuentas"), are still read.
 
-* tablas de dos columnas (energía y valor) o de tres con los dos bordes de cada
-  intervalo y su valor («Emin Emax P»), de una hoja de cálculo o de texto
-  (tabuladores, «;», comas o blancos; coma o punto decimal). La unidad se busca
-  en los títulos de las columnas («E (keV)», «Energy [MeV]»…); si el de la
-  segunda es por unidad de energía («/keV», «keV^-1», «por MeV», «densidad»),
-  se toma como densidad, en los centros de los intervalos;
-* líneas SPECTR o SLINES de otro .in (en eV);
-* salidas de penhmain con un espectro de energía (``spc-impdet``,
-  ``spc-angdet``, ``energy-up``/``energy-down``, ``psource``, ``usource``…), de
-  la partícula que se elija: así el espectro que llega a un detector en una
-  simulación puede ser la fuente de otra.
+**Also read**, without that header:
+
+* tables of two columns (energy and value) or of three with both ends of each bin and its value ("Emin Emax P"),
+  from a spreadsheet or text (tabs, ";", commas or blanks; decimal point or comma). The unit is looked for in the
+  column titles ("E (keV)", "Energy [MeV]"…); if the title of the second column is per unit energy ("/keV",
+  "keV^-1", "per MeV", "density"), the values are densities, at the centers of the bins;
+* SPECTR or SLINES lines of another .in (in eV);
+* penhmain outputs with an energy spectrum (``spc-impdet``, ``spc-angdet``, ``energy-up``/``energy-down``,
+  ``psource``, ``usource``…), for the chosen particle: the spectrum that reaches a detector in one simulation can
+  be the source of another.
 """
 
 from __future__ import annotations
@@ -43,16 +43,16 @@ from pathlib import Path
 
 import numpy as np
 
-from ..core.numfmt import plural
+from ..core.numfmt import fmt_int, lower_first, plural
 from .sections import MAX_SPECTRUM
 
 UNITS = {"eV": 1.0, "keV": 1e3, "MeV": 1e6, "GeV": 1e9}
-KIND_NAMES = {"continuous": "continuo (SPECTR)", "lines": "líneas (SLINES)"}
-POSITION_NAMES = {"edge": "borde inferior de cada intervalo", "center": "centro de cada intervalo",
-                  "edges": "los dos bordes (columnas 1 y 2)"}
-VALUE_NAMES = {"probability": "probabilidad de cada intervalo", "density": "densidad (por unidad de energía)",
-               "counts": "cuentas o pesos de cada intervalo"}
-PARTICLE_NAMES = {1: "electrones", 2: "fotones", 3: "positrones", 4: "protones", 5: "alfas", 6: "neutrones"}
+KIND_NAMES = {"continuous": "continuous (SPECTR)", "lines": "discrete lines (SLINES)"}
+POSITION_NAMES = {"edge": "lower end of each bin", "center": "center of each bin",
+                  "edges": "both ends (columns 1 and 2)"}
+VALUE_NAMES = {"probability": "probability of each bin", "density": "density (per unit energy)",
+               "counts": "counts or weights of each bin"}
+PARTICLE_NAMES = {1: "electrons", 2: "photons", 3: "positrons", 4: "protons", 5: "alphas", 6: "neutrons"}
 EDGE_TOL = 1e-6  # bordes que coinciden (relativo a la energía más alta)
 
 
@@ -135,7 +135,7 @@ def read_spectrum_file(path: str | Path) -> SpectrumData:
         return data
     raw = p.read_bytes()
     if b"\x00" in raw[:4096] and not raw.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
-        raise ValueError(f"{p.name} no es un fichero de texto (¿una hoja de Excel? Guárdela como CSV o texto)")
+        raise ValueError(f"{p.name} is not a text file (an Excel workbook? Save it as CSV or text)")
     return parse_table_text(decode_text(raw), p.name)
 
 
@@ -151,33 +151,34 @@ def _from_penhmain(p: Path) -> SpectrumData | None:
     try:
         c = read_output(p, ident)
     except IncompleteFile as exc:
-        raise ValueError(f"penhmain todavía está escribiendo {p.name}: vuelva a intentarlo cuando termine") from exc
+        raise ValueError(f"penhmain is still writing {p.name}; try again when it finishes") from exc
     except (OSError, ValueError) as exc:  # FormatError es un ValueError
-        raise ValueError(f"No se puede leer {p.name}: {exc}") from exc
+        raise ValueError(f"Cannot read {p.name}: {exc}") from exc
     if isinstance(c, Curves) and c.kind == "psource" and c.discrete and c.series:
         # La fuente de líneas (SLINES) que simuló penhmain: la probabilidad de cada línea.
         y = np.asarray(c.series[0].y, dtype=np.float64)
-        return SpectrumData(p.name, "Salida de penhmain: espectro de la fuente (líneas)",
+        return SpectrumData(p.name, "penhmain output: source spectrum (discrete lines)",
                             [np.asarray(c.x, dtype=np.float64), y], unit="eV", kind="lines", position="edge",
                             value="probability")
     if not isinstance(c, Curves) or c.x_unit != "eV" or c.edges is None or not c.series \
             or len(c.edges) != len(c.x) + 1:
-        raise ValueError(f"{p.name} es un resultado de penhmain, pero no un espectro de energía")
+        raise ValueError(f"{p.name} is a penhmain output, but not an energy spectrum")
     edges = np.asarray(c.edges, dtype=np.float64)
     if not np.all(np.isfinite(edges)) or edges[0] < 0 or np.any(np.diff(edges) < 0):
-        raise ValueError(f"{p.name}: las energías no van en orden o son negativas (¿está dañado?)")
+        raise ValueError(f"{p.name}: the energies are not in increasing order or are negative (is the file damaged?)")
     kind = KINDS.get(c.kind)
     title = kind.title if kind is not None else c.title
     series = [(s.name, s.particle, np.asarray(s.y, dtype=np.float64)) for s in c.series
               if s.unit is None or s.unit == c.y_unit]
-    data = SpectrumData(p.name, f"Salida de penhmain: {title.lower() if title else c.kind}", edges=np.asarray(c.edges,
+    data = SpectrumData(p.name, f"penhmain output: {lower_first(title) if title else c.kind}", edges=np.asarray(c.edges,
                         dtype=np.float64), series=series, value_unit=c.y_unit, kind="continuous", value="density",
                         unit="eV")
     if c.kind == "fln-impdet":
-        data.notes.append("Es la fluencia por energía (recorrido de las partículas), no el número de partículas que "
-                          "entran: como espectro de una fuente, no es lo mismo.")
+        data.notes.append("This is the energy distribution of particle fluence (track length of the particles), not "
+                          "the number of particles that enter; as the spectrum of a source, it is not the same.")
     elif c.kind == "spc-enddet":
-        data.notes.append("Es el espectro de energía depositada en el detector, no el de las partículas.")
+        data.notes.append("This is the deposited-energy spectrum (pulse height) of the detector, not the spectrum of "
+                          "the particles.")
     return data
 
 
@@ -349,14 +350,15 @@ def parse_table_text(text: str, name: str = "") -> SpectrumData:
     unread = sum(1 for v in values if not v or not math.isfinite(v[0]))
     values = [v for v in values if v and math.isfinite(v[0])]
     if not values:
-        raise ValueError(f"{name or 'El texto'} no tiene filas que empiecen por un número (energía y valor)")
-    notes = [f"{plural(unread, 'fila')} cuya energía no se puede leer: no se {'usa' if unread == 1 else 'usan'}."] \
+        raise ValueError(f"{name or 'The text'} has no rows that start with a number (energy and value)")
+    notes = [f"{plural(unread, 'row')} whose energy cannot be read: not used."] \
         if unread else []
     if info.get("mixed"):
         first = "SLINES" if info["kind"] == "lines" else "SPECTR"
         other = "SPECTR" if first == "SLINES" else "SLINES"
-        notes.append(f"Tiene líneas {first} y {other}: penhmain no las admite juntas (las {other} de después no "
-                     f"las leería y se detendría con un error). Se usan las {first}, las primeras.")
+        notes.append(f"The file has both {first} and {other} lines: penhmain does not accept both (it would not read "
+                     f"the {other} lines that come later and would stop with an error). The {first} lines, which come "
+                     "first, are used.")
     ncols = max(len(v) for v in values)
     # Columnas que de verdad tienen números (una tercera columna de comentarios no cuenta).
     cols = [np.array([v[i] if i < len(v) else math.nan for v in values], dtype=np.float64) for i in range(ncols)]
@@ -400,11 +402,11 @@ def parse_table_text(text: str, name: str = "") -> SpectrumData:
         info["position"] = "center"
     argus = any("argus" in h.lower() for h in header)
     if argus:
-        what = "Espectro de ARGUS"
+        what = "ARGUS spectrum"
     elif keyword_rows:
-        what = "Líneas SPECTR/SLINES de un .in"
+        what = "SPECTR/SLINES lines of a .in"
     else:
-        what = f"Tabla de {len(cols)} columna{'s' if len(cols) > 1 else ''}"
+        what = f"Table with {plural(len(cols), 'column')}"
     data = SpectrumData(name, what, cols, info.get("unit"), info.get("kind"), info.get("position"),
                         info.get("value"), notes=notes)
     data.last_is_max = keyword_rows or argus or info.get("position") == "edge"
@@ -461,9 +463,10 @@ def default_series(data: SpectrumData, particle: int | None) -> int:
     for i, (_n, p, _y) in enumerate(data.series):
         if particle is not None and p == particle and tot[i] > 0:
             return i
-    for want in ("total", "definido", "muestreado"):  # en psource.dat, el definido (el muestreado tiene ruido)
+    # In psource.dat, the defined spectrum (the sampled one is noisy); series names of the readers, Spanish or English.
+    for want in (("total",), ("definido", "defined"), ("muestreado", "sampled")):
         for i, (n, p, _y) in enumerate(data.series):
-            if p is None and tot[i] > 0 and n == want:
+            if p is None and tot[i] > 0 and n in want:
                 return i
     return int(np.argmax(tot))
 
@@ -493,7 +496,7 @@ def convert(data: SpectrumData, opt: ImportOptions) -> Converted:
     try:
         if data.from_penhmain:
             if not data.series:
-                raise ValueError("La salida no tiene ninguna serie")
+                raise ValueError("The output has no series")
             i = min(max(int(opt.series), 0), len(data.series) - 1)
             name, particle, y = data.series[i]
             # penhmain divide entre la anchura de cada intervalo, o entre 1e-15 si es menor (la energía exacta de un
@@ -506,34 +509,34 @@ def convert(data: SpectrumData, opt: ImportOptions) -> Converted:
         cols = data.columns
         if opt.kind == "lines":
             if data.ncols < 2:
-                raise ValueError("Hacen falta dos columnas: la energía de cada línea y su probabilidad")
+                raise ValueError("Two columns are needed: the energy of each line and its probability")
             if opt.value == "density":
-                notes.append("En un espectro de líneas, la segunda columna es la probabilidad de cada línea (no "
-                             "una densidad).")
+                notes.append("In a spectrum of discrete lines, the second column is the probability of each line (not "
+                             "a density).")
             return Converted(_line_rows(cols[0] * f, cols[1], opt.max_rows, notes), True, notes)
         if opt.position == "edges":
             if data.ncols < 3:
-                raise ValueError("Con los dos bordes de cada intervalo hacen falta tres columnas: Emin, Emax y valor")
+                raise ValueError("With both ends of each bin, three columns are needed: Emin, Emax and value")
             lo, hi, v = cols[0] * f, cols[1] * f, cols[2]
             lo, hi, v = _with_gaps(lo, hi, v, notes)
             p = _bin_values(v, hi - lo, opt.value, notes)
         elif opt.position == "center":
             if data.ncols < 2:
-                raise ValueError("Hacen falta dos columnas: energía y valor")
+                raise ValueError("Two columns are needed: energy and value")
             e, v = _sorted_pairs(cols[0] * f, cols[1], notes)
             if len(e) < 2:
-                raise ValueError("Con los centros de los intervalos hacen falta al menos dos filas")
+                raise ValueError("With the centers of the bins, at least two rows are needed")
             if e[0] < 0:  # (con todos los centros >= 0, solo el primer borde puede salir negativo)
-                raise ValueError(f"Hay energías negativas (la primera es {_fmt_e(float(e[0]))})")
+                raise ValueError(f"There are negative energies (the first one is {_fmt_e(float(e[0]))})")
             edges = edges_from_centers(e)
             lo, hi = edges[:-1], edges[1:]
             if lo[0] < 0:
                 lo[0] = 0.0
-                notes.append("El primer intervalo empezaría en una energía negativa: empieza en 0.")
+                notes.append("The first bin would start at a negative energy; it starts at 0.")
             p = _bin_values(v, hi - lo, opt.value, notes)
         else:  # borde inferior, como SPECTR
             if data.ncols < 2:
-                raise ValueError("Hacen falta dos columnas: energía y valor (la de la última fila puede faltar)")
+                raise ValueError("Two columns are needed: energy and value (the value of the last row may be missing)")
             lo, hi, v = _lower_edges(cols[0] * f, cols[1], notes, data.last_is_max)
             p = _bin_values(v, hi - lo, opt.value, notes)
         rows = _continuous_rows(lo, hi, p, opt.max_rows, notes)
@@ -566,11 +569,11 @@ def _sorted_pairs(e: np.ndarray, v: np.ndarray, notes: list[str]) -> tuple[np.nd
     ok = np.isfinite(e)
     e, v = e[ok], v[ok]
     if np.any(np.diff(e) < 0):
-        notes.append("Las energías no estaban en orden: se han ordenado.")
+        notes.append("The energies were not in increasing order; they have been sorted.")
     order = np.argsort(e, kind="stable")
     e, v = e[order], v[order]
     if np.any(np.diff(e) == 0):
-        raise ValueError("Hay energías repetidas: con los centros de los intervalos cada energía va una vez")
+        raise ValueError("There are repeated energies; with the centers of the bins, each energy must appear only once")
     return e, v
 
 
@@ -582,28 +585,29 @@ def _lower_edges(e: np.ndarray, v: np.ndarray, notes: list[str], last_is_max: bo
     ok = np.isfinite(e)
     e, v = e[ok], v[ok]
     if len(e) == 0:
-        raise ValueError("No hay energías")
+        raise ValueError("There are no energies")
     if np.any(np.diff(e) < 0):
-        notes.append("Las energías no estaban en orden: se han ordenado (penhmain también lo hace).")
+        notes.append("The energies were not in increasing order; they have been sorted (penhmain also sorts them).")
     order = np.argsort(e, kind="stable")
     e, v = e[order], v[order]
     if last_is_max or not math.isfinite(v[-1]) or v[-1] < 0:
         hi_end = e[-1]
         if math.isfinite(v[-1]) and v[-1] >= 0 and len(e) > 1:
-            notes.append(f"La última fila ({_fmt_e(hi_end)}) es la energía máxima del espectro, como en SPECTR: su "
-                         f"valor ({v[-1]:g}) no cuenta (penhmain tampoco lo usa).")
+            notes.append(f"The last row ({_fmt_e(hi_end)}) is the upper end of the spectrum, as in SPECTR: its value "
+                         f"({v[-1]:g}) does not count (penhmain does not use it either).")
         e, v = e[:-1], v[:-1]
         if len(e) == 0:
-            raise ValueError("Solo hay la energía máxima: hace falta al menos un intervalo")
+            raise ValueError("There is only the upper end of the spectrum; at least one bin is needed")
     else:
         if len(e) < 2:
-            raise ValueError("Con una sola energía y su valor no hay intervalo: use una energía única o una línea")
+            raise ValueError("A single energy with its value gives no bin; use a monoenergetic source (SENERG) or a "
+                             "discrete line")
         width = e[-1] - e[-2]
         if width <= 0:
-            raise ValueError("Las dos energías más altas son iguales: falta la energía máxima del espectro")
+            raise ValueError("The two highest energies are equal; the upper end of the spectrum is missing")
         hi_end = e[-1] + width
-        notes.append(f"La última fila tenía valor: se ha supuesto que su intervalo mide lo mismo que el anterior "
-                     f"(el espectro acaba en {_fmt_e(hi_end)}). En SPECTR la última fila es la energía máxima.")
+        notes.append("The last row had a value: its bin is assumed to be as wide as the previous one (the spectrum "
+                     f"ends at {_fmt_e(hi_end)}). In SPECTR, the last row is the upper end of the spectrum.")
     hi = np.append(e[1:], hi_end)
     return e, hi, v
 
@@ -614,10 +618,10 @@ def _with_gaps(lo: np.ndarray, hi: np.ndarray, v: np.ndarray, notes: list[str]
     ok = np.isfinite(lo) & np.isfinite(hi)
     lo, hi, v = lo[ok], hi[ok], v[ok]
     if len(lo) == 0:
-        raise ValueError("No hay intervalos")
+        raise ValueError("There are no bins")
     bad = np.nonzero(hi <= lo)[0]
     if len(bad):
-        raise ValueError(f"En la fila {int(bad[0]) + 1} el segundo borde no es mayor que el primero")
+        raise ValueError(f"Row {int(bad[0]) + 1}: the upper end is not greater than the lower end")
     order = np.argsort(lo, kind="stable")
     lo, hi, v = lo[order], hi[order], v[order]
     scale = max(float(np.max(np.abs(hi))), 1e-30)
@@ -626,8 +630,8 @@ def _with_gaps(lo: np.ndarray, hi: np.ndarray, v: np.ndarray, notes: list[str]
     gaps = 0
     for a, b, x in zip(lo[1:], hi[1:], v[1:]):
         if a < out_hi[-1] - tol:
-            raise ValueError(f"Los intervalos se solapan (uno empieza en {_fmt_e(a)} antes de que acabe el anterior, "
-                             f"en {_fmt_e(out_hi[-1])})")
+            raise ValueError(f"The bins overlap (one starts at {_fmt_e(a)}, before the previous one ends at "
+                             f"{_fmt_e(out_hi[-1])})")
         if a > out_hi[-1] + tol:
             out_lo.append(out_hi[-1])
             out_hi.append(a)
@@ -637,8 +641,7 @@ def _with_gaps(lo: np.ndarray, hi: np.ndarray, v: np.ndarray, notes: list[str]
         out_hi.append(b)
         out_v.append(x)
     if gaps:
-        notes.append(f"Había {plural(gaps, 'hueco')} entre intervalos: {'va' if gaps == 1 else 'van'} con "
-                     "probabilidad 0.")
+        notes.append(f"{plural(gaps, 'gap')} between bins (given probability 0).")
     return np.array(out_lo), np.array(out_hi), np.array(out_v, dtype=np.float64)
 
 
@@ -646,12 +649,10 @@ def _bin_values(v: np.ndarray, width: np.ndarray, what: str, notes: list[str]) -
     v = np.asarray(v, dtype=np.float64).copy()
     missing = ~np.isfinite(v)
     if missing.any():
-        notes.append(f"{plural(int(missing.sum()), 'intervalo')} sin valor: "
-                     f"{'va' if int(missing.sum()) == 1 else 'van'} con probabilidad 0.")
+        notes.append(f"{plural(int(missing.sum()), 'bin')} without a value (given probability 0).")
         v[missing] = 0.0
     if np.any(v < 0):
-        notes.append(f"{plural(int(np.sum(v < 0)), 'valor negativo', 'valores negativos')}: penhmain "
-                     f"{'lo' if int(np.sum(v < 0)) == 1 else 'los'} toma como 0.")
+        notes.append(f"{plural(int(np.sum(v < 0)), 'negative value')}: penhmain takes negative values as 0.")
         v = np.clip(v, 0.0, None)
     if what != "density":
         return v
@@ -665,23 +666,24 @@ def _continuous_rows(lo: np.ndarray, hi: np.ndarray, p: np.ndarray, max_rows: in
                      notes: list[str]) -> list[tuple[float, float]]:
     p = np.clip(np.where(np.isfinite(p), p, 0.0), 0.0, None)
     if not np.any(p > 0):
-        raise ValueError("Todas las probabilidades son cero")
+        raise ValueError("All the probabilities are zero")
     nz = np.nonzero(p > 0)[0]
     first, last = int(nz[0]), int(nz[-1])
     if first > 0 or last < len(p) - 1:
         parts = []
         if first:
-            parts.append(f"{first} al principio")
+            parts.append(f"{first} at the start")
         if last < len(p) - 1:
-            parts.append(f"{len(p) - 1 - last} al final")
-        notes.append("Se han quitado los intervalos vacíos de los extremos (" + " y ".join(parts) + ").")
+            parts.append(f"{len(p) - 1 - last} at the end")
+        notes.append("Empty bins at the ends have been removed (" + " and ".join(parts) + ").")
     lo, hi, p = lo[first:last + 1], hi[first:last + 1], p[first:last + 1]
     p = p / float(p.max())  # (solo importan las proporciones: así la suma no se desborda)
     n0 = len(p)
     lo, hi, p = regroup_bins(lo, hi, p, max(max_rows - 1, 1))
     if len(p) < n0:
-        notes.append(f"Había {n0} intervalos y penhmain admite {max_rows} filas: se han juntado vecinos de poca "
-                     f"probabilidad hasta quedar {len(p)}, conservando la probabilidad de cada zona.")
+        notes.append(f"There were {fmt_int(n0)} bins and penhmain accepts at most {max_rows} rows; neighboring "
+                     f"low-probability bins have been merged until {len(p)} remain, keeping the probability of each "
+                     "region.")
     total = float(p.sum())
     rows = [(float(a), float(x / total)) for a, x in zip(lo, p)]
     rows.append((float(hi[-1]), -1.0))
@@ -693,19 +695,17 @@ def _line_rows(e: np.ndarray, v: np.ndarray, max_rows: int, notes: list[str]) ->
     e, v = e[ok], np.asarray(v, dtype=np.float64)[ok]
     missing = ~np.isfinite(v)
     if missing.any():
-        notes.append(f"{plural(int(missing.sum()), 'línea')} sin probabilidad: no se "
-                     f"{'usa' if int(missing.sum()) == 1 else 'usan'}.")
+        notes.append(f"{plural(int(missing.sum()), 'line')} without a probability: not used.")
         e, v = e[~missing], v[~missing]
     if np.any(v < 0):
-        notes.append(f"{plural(int(np.sum(v < 0)), 'probabilidad negativa', 'probabilidades negativas')}: penhmain "
-                     f"{'la' if int(np.sum(v < 0)) == 1 else 'las'} toma como 0.")
+        notes.append(f"{plural(int(np.sum(v < 0)), 'negative probability')}: penhmain takes negative "
+                     "probabilities as 0.")
         v = np.clip(v, 0.0, None)
     if len(e) == 0 or not np.any(v > 0):
-        raise ValueError("No hay ninguna línea con probabilidad")
+        raise ValueError("No line has a probability greater than 0")
     keep = v > 0
     if not keep.all():
-        notes.append(f"{plural(int((~keep).sum()), 'línea')} con probabilidad 0: se "
-                     f"{'quita' if int((~keep).sum()) == 1 else 'quitan'}.")
+        notes.append(f"{plural(int((~keep).sum()), 'line')} with probability 0: removed.")
         e, v = e[keep], v[keep]
     v = v / float(v.max())  # (solo importan las proporciones: así las sumas no se desbordan)
     order = np.argsort(e, kind="stable")
@@ -713,13 +713,13 @@ def _line_rows(e: np.ndarray, v: np.ndarray, max_rows: int, notes: list[str]) ->
     # Energías repetidas: una sola línea con la suma.
     ue, inv = np.unique(e, return_inverse=True)
     if len(ue) < len(e):
-        notes.append("Había energías repetidas: van juntas, con la suma de sus probabilidades.")
+        notes.append("Repeated energies have been merged into one line with the sum of their probabilities.")
         e, v = ue, np.bincount(inv, weights=v)
     n0 = len(e)
     e, v = merge_lines(e, v, max_rows)
     if len(e) < n0:
-        notes.append(f"Había {n0} líneas y penhmain admite {max_rows}: se han juntado las más próximas (en la energía "
-                     "media de las dos, con la suma de sus probabilidades).")
+        notes.append(f"There were {fmt_int(n0)} lines and penhmain accepts at most {max_rows}; the closest ones have "
+                     "been merged (at the mean energy of the two, with the sum of their probabilities).")
     total = float(v.sum())
     return [(float(a), float(x / total)) for a, x in zip(e, v)]
 
@@ -824,14 +824,14 @@ def format_spectrum(rows: list[tuple[float, float]], lines: bool, unit: str = "M
         # Como penhmain: en orden de energía (las iguales, en su orden) y la última, la energía máxima (P = -1).
         rows = sorted(rows, key=lambda r: r[0])
         rows = rows[:-1] + [(rows[-1][0], -1.0)]
-    out = ["# Espectro de la fuente para penhmain (ARGUS)"]
+    out = ["# Source energy spectrum for penhmain (ARGUS)"]
     if title.strip():
         out.append(f"# {' '.join(title.split())}")
-    out += [f"# unidad: {unit}",
-            f"# tipo: {'líneas' if lines else 'continuo'}",
-            "# energía: " + ("la de cada línea" if lines else
-                             "borde inferior de cada intervalo (la última fila es la energía máxima)"),
-            "# valor: probabilidad",
+    out += [f"# unit: {unit}",
+            f"# type: {'lines' if lines else 'continuous'}",
+            "# energy: " + ("the energy of each line" if lines else
+                            "lower end of each bin (the last row is the upper end of the spectrum)"),
+            "# value: probability",
             f"# E ({unit})\tP"]
     for e, p in rows:
         out.append(f"{_num(e / f)}\t{_num(p)}")

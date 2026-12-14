@@ -58,14 +58,14 @@ from .model import (
 from .quadric import rotation_matrix
 
 PRIMITIVES = {
-    "sphere": "Esfera",
-    "cylinder": "Cilindro",
-    "box": "Caja",
-    "prism3": "Prisma triangular",
-    "prism4": "Prisma cuadrado",
-    "prism5": "Prisma pentagonal",
-    "prism6": "Prisma hexagonal",
-    "slab": "Lámina",
+    "sphere": "Sphere",
+    "cylinder": "Cylinder",
+    "box": "Box",
+    "prism3": "Triangular prism",
+    "prism4": "Square prism",
+    "prism5": "Pentagonal prism",
+    "prism6": "Hexagonal prism",
+    "slab": "Slab",
 }
 # Prismas rectos de base un polígono regular (formas habituales de los detectores): número de lados.
 PRISM_SIDES = {"prism3": 3, "prism4": 4, "prism5": 5, "prism6": 6}
@@ -86,7 +86,7 @@ def prism_radius(n: int, measure: str, value: float) -> float:
         return float(value) / (2.0 * c) if n % 2 == 0 else float(value) / (1.0 + c)
     if measure == "corners":
         return 0.5 * float(value)
-    raise ValueError(f"Medida desconocida: {measure!r}.")
+    raise ValueError(f"Unknown measure: {measure!r}.")
 
 
 def prism_measure(n: int, measure: str, radius: float) -> float:
@@ -95,10 +95,10 @@ def prism_measure(n: int, measure: str, radius: float) -> float:
 
 
 def prism_measure_name(n: int, measure: str) -> str:
-    return {"side": "Lado", "corners": "Diámetro circunscrito",
-            "flats": "Entre caras" if n % 2 == 0 else "Altura (vértice a cara)"}[measure]
+    return {"side": "Side", "corners": "Circumscribed diameter",
+            "flats": "Between faces" if n % 2 == 0 else "Height (vertex to face)"}[measure]
 FACES = {"+x": (0, 1), "-x": (0, -1), "+y": (1, 1), "-y": (1, -1), "+z": (2, 1), "-z": (2, -1)}
-FACE_NAMES = {"+x": "+x", "-x": "−x", "+y": "+y", "-y": "−y", "+z": "+z (encima)", "-z": "−z (debajo)"}
+FACE_NAMES = {"+x": "+x", "-x": "−x", "+y": "+y", "-y": "−y", "+z": "+z (above)", "-z": "−z (below)"}
 AXES = ("x", "y", "z")
 REDUCED = ("X-SCALE", "Y-SCALE", "Z-SCALE", "OMEGA", "THETA", "PHI", "X-SHIFT", "Y-SHIFT", "Z-SHIFT")
 DEFAULTS = {"X-SCALE": 1.0, "Y-SCALE": 1.0, "Z-SCALE": 1.0, "OMEGA": 0.0, "THETA": 0.0, "PHI": 0.0,
@@ -198,7 +198,7 @@ class LabelPool:
             while n <= MAX_LABEL and str(n) in self.used:
                 n += 1
             if n > MAX_LABEL:
-                raise EditError(f"No quedan etiquetas numéricas libres (máximo {MAX_LABEL}).")
+                raise EditError(f"No free numeric labels left (maximum {MAX_LABEL}).")
             self.low = n
         self.used.add(str(n))
         return f"{n:4d}"
@@ -214,17 +214,17 @@ def new_label(doc: GeoDocument, kind: str, geo: CompiledGeometry | None = None, 
 def editable_body(geo: CompiledGeometry, kb: int) -> Element:
     """Elemento del fichero principal de un cuerpo o módulo, o EditError si no se puede editar."""
     if not 1 <= kb <= geo.nbodys:
-        raise EditError("No hay ningún cuerpo seleccionado.")
+        raise EditError("No body is selected.")
     b = geo.body(kb)
     if b.origin == "enclosure":
-        raise EditError("La envolvente la añade PENGEOM automáticamente: no es un elemento del fichero.")
+        raise EditError("PENGEOM adds the enclosure automatically; it is not an element of the file.")
     if b.origin == "clone":
-        raise EditError("Es un clon (CLONE): se edita el módulo original.")
+        raise EditError("This is a clone (CLONE); edit the original module.")
     if b.origin == "ct":
-        raise EditError("Es la caja de vóxeles del TAC (CTBOX): no se puede editar; para cambiarla, elimínela y "
-                        "vuelva a importar el TAC.")
+        raise EditError("This is the CT box (CTBOX); it cannot be edited. To change it, delete it and import the CT "
+                        "again.")
     if b.document is not geo.document or b.element is None:
-        raise EditError("Está definido en un fichero INCLUDE: ábralo para editarlo.")
+        raise EditError("It is defined in an included file (INCLUDE); open that file to edit it.")
     return b.element
 
 
@@ -272,15 +272,14 @@ MAX_BODY_MATERIAL = 9998  # 9999 es la marca de la caja CT de PENGEOM
 
 def check_material(material: int) -> None:
     if material == 9999:
-        raise EditError("El material 9999 es la marca de la caja CT de PENGEOM: no se puede usar en un cuerpo o "
-                        "módulo.")
+        raise EditError("Material 9999 is PENGEOM's mark of the CT box; it cannot be used in a body or module.")
     if material < 0 or material > MAX_BODY_MATERIAL:
-        raise EditError(f"El material tiene que estar entre 0 (vacío) y {MAX_BODY_MATERIAL}.")
+        raise EditError(f"The material must be between 0 (void) and {MAX_BODY_MATERIAL}.")
 
 
 def set_material(el: Element, material: int) -> None:
     if not isinstance(el, BodyElement | ModuleElement):
-        raise EditError("Solo los cuerpos y los módulos tienen material.")
+        raise EditError("Only bodies and modules have a material.")
     check_material(material)
     el.material = int(material)
     el.modified = True
@@ -293,11 +292,11 @@ def _set_params(params: list[ParamLine], values: dict[str, float], order: tuple[
         v = float(v)
         p = current.get(name)
         if p is not None and p.ipar > 0:
-            raise EditError(f"{name} lo fija el .in (PARINP {p.ipar}): cámbielo allí.")
+            raise EditError(f"{name} is set by the .in (PARINP {p.ipar}); change it there.")
         if not math.isfinite(v):
-            raise EditError(f"Valor no válido para {name}.")
+            raise EditError(f"Invalid value for {name}.")
         if name in ("X-SCALE", "Y-SCALE", "Z-SCALE") and not v >= 1e-15:
-            raise EditError(f"{name} tiene que ser mayor que 1e-15.")
+            raise EditError(f"{name} must be greater than 1e-15.")
         if p is None:
             current[name] = ParamLine(name, v)
         else:
@@ -310,7 +309,7 @@ def _set_params(params: list[ParamLine], values: dict[str, float], order: tuple[
 def set_surface_params(el: SurfaceElement, values: dict[str, float]) -> None:
     """Parámetros de una superficie en forma reducida (escalas, ángulos en grados, desplazamientos)."""
     if el.implicit:
-        raise EditError("Superficie en forma implícita: se editan sus coeficientes.")
+        raise EditError("Surface in implicit form; edit its coefficients.")
     el.params = _set_params(el.params, values, REDUCED)
     el.modified = True
 
@@ -446,21 +445,21 @@ class Primitive:
 
     def validate(self) -> None:
         if self.kind not in PRIMITIVES:
-            raise EditError(f"Tipo de cuerpo desconocido: {self.kind}.")
+            raise EditError(f"Unknown body shape: {self.kind}.")
         radial = ("sphere", "cylinder", *PRISM_SIDES)
         if self.kind in radial and not (math.isfinite(self.radius) and self.radius > 0):
-            raise EditError("El radio tiene que ser positivo." if self.kind in ("sphere", "cylinder") else
-                            "El tamaño del polígono tiene que ser positivo.")
+            raise EditError("The radius must be positive." if self.kind in ("sphere", "cylinder") else
+                            "The size of the polygon must be positive.")
         if self.kind in ("cylinder", "slab", *PRISM_SIDES) and not (math.isfinite(self.height) and self.height > 0):
-            raise EditError("La altura (o el espesor) tiene que ser positiva.")
+            raise EditError("The height (or thickness) must be positive.")
         if self.kind == "box" and not all(math.isfinite(s) and s > 0 for s in self.sides):
-            raise EditError("Los lados de la caja tienen que ser positivos.")
+            raise EditError("The sides of the box must be positive.")
         if self.axis not in AXES:
-            raise EditError("El eje tiene que ser x, y o z.")
+            raise EditError("The axis must be x, y or z.")
         if not all(math.isfinite(c) for c in self.center):
-            raise EditError("Centro no válido.")
+            raise EditError("Invalid center.")
         if not math.isfinite(self.angle):
-            raise EditError("Giro no válido.")
+            raise EditError("Invalid rotation.")
 
     # -- prismas ---------------------------------------------------------------------------
     @property
@@ -532,7 +531,7 @@ class Primitive:
             return 0.5 * float(self.sides[axis])
         if self.kind == "cylinder":
             return 0.5 * float(self.height) if axis == "xyz".index(self.axis) else float(self.radius)
-        raise EditError("Una lámina no tiene caras que pegar: es la parte de un cuerpo entre dos planos.")
+        raise EditError("A slab has no faces to attach to; it is the part of a body between two planes.")
 
     def box(self) -> tuple[np.ndarray, np.ndarray]:
         """La caja que lo contiene justo (la lámina, infinita)."""
@@ -549,17 +548,17 @@ class Primitive:
     def describe(self) -> str:
         c = ", ".join(f"{v:g}" for v in self.center)
         if self.kind == "sphere":
-            return f"Esfera r={self.radius:g} en ({c})"
+            return f"Sphere r={self.radius:g} at ({c})"
         if self.kind == "cylinder":
-            return f"Cilindro r={self.radius:g} h={self.height:g} eje {self.axis} en ({c})"
+            return f"Cylinder r={self.radius:g} h={self.height:g} axis {self.axis} at ({c})"
         if self.kind == "box":
-            return f"Caja {self.sides[0]:g}x{self.sides[1]:g}x{self.sides[2]:g} en ({c})"
+            return f"Box {self.sides[0]:g}x{self.sides[1]:g}x{self.sides[2]:g} at ({c})"
         if self.is_prism:
-            turn = f", girado {_clean(float(self.angle), 9):g}°" if _clean(float(self.angle) % 360.0, 9) else ""
-            return (f"{PRIMITIVES[self.kind]} lado={_clean(self.side, 9):g} h={self.height:g} eje {self.axis}{turn} "
-                    f"en ({c})")
+            turn = f", rotated {_clean(float(self.angle), 9):g}°" if _clean(float(self.angle) % 360.0, 9) else ""
+            return (f"{PRIMITIVES[self.kind]} side={_clean(self.side, 9):g} h={self.height:g} axis {self.axis}{turn} "
+                    f"at ({c})")
         k = "xyz".index(self.axis)
-        return f"Lámina de {self.height:g} cm en {self.axis}={self.center[k]:g}"
+        return f"Slab {self.height:g} cm thick at {self.axis}={self.center[k]:g}"
 
     # -- superficies (forma reducida de PENGEOM) ---------------------------------------
     def surfaces(self, frame: tuple[np.ndarray, np.ndarray] | None = None
@@ -580,7 +579,7 @@ class Primitive:
         axis_local = rot.T @ self.axis_vector
         if self.kind == "sphere":
             r = float(self.radius)
-            return [((1, 1, 1, 0, -1), {"X-SCALE": r, "Y-SCALE": r, "Z-SCALE": r, **pos}, -1, f"esfera r={r:g}")]
+            return [((1, 1, 1, 0, -1), {"X-SCALE": r, "Y-SCALE": r, "Z-SCALE": r, **pos}, -1, f"sphere r={r:g}")]
         if self.kind == "box":
             a, b, cc = (0.5 * float(v) for v in self.sides)
             ang = {}
@@ -588,14 +587,14 @@ class Primitive:
                 om, th, ph = euler_angles(rot.T)
                 ang = {n: _clean(v) for n, v in (("OMEGA", om), ("THETA", th), ("PHI", ph)) if abs(v) > 1e-12}
             g = c_glob
-            return [((1, 0, 0, 0, -1), {"X-SCALE": a, **ang, **pos}, -1, f"planos x = {g[0]:g} ± {a:g}"),
-                    ((0, 1, 0, 0, -1), {"Y-SCALE": b, **ang, **pos}, -1, f"planos y = {g[1]:g} ± {b:g}"),
-                    ((0, 0, 1, 0, -1), {"Z-SCALE": cc, **ang, **pos}, -1, f"planos z = {g[2]:g} ± {cc:g}")]
+            return [((1, 0, 0, 0, -1), {"X-SCALE": a, **ang, **pos}, -1, f"planes x = {g[0]:g} ± {a:g}"),
+                    ((0, 1, 0, 0, -1), {"Y-SCALE": b, **ang, **pos}, -1, f"planes y = {g[1]:g} ± {b:g}"),
+                    ((0, 0, 1, 0, -1), {"Z-SCALE": cc, **ang, **pos}, -1, f"planes z = {g[2]:g} ± {cc:g}")]
         if self.is_prism:
             return self._prism_surfaces(rot, c, c_glob)
         h = 0.5 * float(self.height)
         if self.kind == "slab":
-            desc = f"planos {self.axis} = {c_glob[k]:g} ± {h:g}"
+            desc = f"planes {self.axis} = {c_glob[k]:g} ± {h:g}"
             if identity:
                 idx = [0, 0, 0, 0, -1]
                 idx[k] = 1
@@ -612,9 +611,9 @@ class Primitive:
         def at(p):
             return {"X-SHIFT": _clean(float(p[0])), "Y-SHIFT": _clean(float(p[1])), "Z-SHIFT": _clean(float(p[2]))}
 
-        return [((1, 1, 0, 0, -1), {"X-SCALE": r, "Y-SCALE": r, **rot_ang, **pos}, -1, f"cilindro r={r:g}"),
-                ((0, 0, 0, 1, 0), {**rot_ang, **at(lo)}, +1, f"base del cilindro ({self.axis} = {glo[k]:g})"),
-                ((0, 0, 0, 1, 0), {**rot_ang, **at(hi)}, -1, f"tapa del cilindro ({self.axis} = {ghi[k]:g})")]
+        return [((1, 1, 0, 0, -1), {"X-SCALE": r, "Y-SCALE": r, **rot_ang, **pos}, -1, f"cylinder r={r:g}"),
+                ((0, 0, 0, 1, 0), {**rot_ang, **at(lo)}, +1, f"cylinder base ({self.axis} = {glo[k]:g})"),
+                ((0, 0, 0, 1, 0), {**rot_ang, **at(hi)}, -1, f"cylinder top ({self.axis} = {ghi[k]:g})")]
 
     def _prism_surfaces(self, rot: np.ndarray, c_local: np.ndarray, c_glob: np.ndarray):
         """Superficies de un prisma: las caras laterales (con un número par de lados, un par de planos paralelos
@@ -635,7 +634,7 @@ class Primitive:
                 n_l = rot.T @ normals[j]
                 m = np.column_stack([n_l, np.cross(a_l, n_l), a_l])
                 out.append(((1, 0, 0, 0, -1), {"X-SCALE": _clean(r), **_euler_params(m), **pos}, -1,
-                            f"caras laterales a ±{_clean(r, 9):g} (normal a {_clean(angles[j] % 180.0, 9):g}°)"))
+                            f"lateral faces at ±{_clean(r, 9):g} (normal at {_clean(angles[j] % 180.0, 9):g}°)"))
         else:
             for j in range(n):
                 n_l = rot.T @ normals[j]
@@ -643,7 +642,7 @@ class Primitive:
                 m = np.column_stack([a_l, np.cross(n_l, a_l), n_l])
                 out.append(((0, 0, 0, 1, 0), {**_euler_params(m), "X-SHIFT": _clean(float(q[0])),
                                                "Y-SHIFT": _clean(float(q[1])), "Z-SHIFT": _clean(float(q[2]))},
-                            -1, f"cara lateral (normal a {_clean(angles[j] % 360.0, 9):g}°)"))
+                            -1, f"lateral face (normal at {_clean(angles[j] % 360.0, 9):g}°)"))
         out.append(((0, 0, 1, 0, -1), {"Z-SCALE": _clean(h), **_direction_angles(a_l), **pos}, -1,
                     f"bases {self.axis} = {c_glob[k]:g} ± {h:g}"))
         return out
@@ -854,17 +853,17 @@ def element_name(geo: CompiledGeometry, kb: int, width: int = 36) -> str:
 
 def container_description(geo: CompiledGeometry, kb: int, module: bool = False) -> str:
     """«Módulo «2»: el nuevo será una hija suya», para el diálogo de añadir."""
-    what = "el módulo nuevo" if module else "el cuerpo nuevo"
+    what = "the new module" if module else "the new body"
     if geo.enclosure_added and kb == geo.nbodys:
-        return "la envolvente: " + what + " será de primer nivel, fuera de todos los demás"
+        return "the enclosure: " + what + " will be at the top level, outside all the others"
     if kb > geo.nbodys:
-        return ("el nivel superior: " + what + " irá al lado de lo que hay, fuera de todo (PENGEOM añadirá la "
-                "envolvente)")
+        return ("the top level: " + what + " will go next to what is there, outside everything (PENGEOM will add "
+                "the enclosure)")
     b = geo.body(kb)
     name = body_title(geo, kb)
     if b.is_module:
-        return f"{name}: {what} será una hija suya"
-    return f"{name}: lo excluirá de su volumen ({'módulo' if module else 'cuerpo'} limitante)"
+        return f"{name}: {what} will be one of its daughters"
+    return f"{name}: {what} will be excluded from its volume (limiting {'module' if module else 'body'})"
 
 
 def container_of(geo: CompiledGeometry, kb: int | None) -> int:
@@ -890,8 +889,9 @@ def outside_enclosure(geo: CompiledGeometry, container: int, reach: float) -> Pl
     if geo.enclosure_added or not is_top_level(geo, container) or (math.isfinite(reach) and
                                                                     reach < ENCLOSURE_RADIUS):
         return None
-    return PlacementCheck(False, "Quedaría fuera de la envolvente que PENGEOM añadirá al ponerlo en el nivel superior "
-                                 "(una esfera de 1e7 cm de radio alrededor del origen): acérquelo al origen.", 1.0)
+    return PlacementCheck(False, "It would be outside the enclosure that PENGEOM adds when it is placed at the top "
+                                 "level (a sphere of radius 1e7 cm around the origin); move it closer to the "
+                                 "origin.", 1.0)
 
 
 def check_placement(geo: CompiledGeometry, locator, prim: Primitive, container: int, bounds=None,
@@ -916,8 +916,8 @@ def check_placement(geo: CompiledGeometry, locator, prim: Primitive, container: 
         # La lámina es la parte del contenedor entre los dos planos: no puede salirse.
         inside = kb == container
         if not inside.any():
-            return PlacementCheck(False, "La lámina no corta al cuerpo elegido.", 1.0)
-        return PlacementCheck(True, "La lámina ocupará la parte del cuerpo entre los dos planos.")
+            return PlacementCheck(False, "The slab does not intersect the chosen body.", 1.0)
+        return PlacementCheck(True, "The slab will occupy the part of the body between the two planes.")
     inside = kb == container
     frac = 1.0 - float(inside.mean())
     if frac == 0.0:
@@ -926,26 +926,26 @@ def check_placement(geo: CompiledGeometry, locator, prim: Primitive, container: 
         met = enclosed_bodies(geo, locator, prim, {container}, rng)
         whole = [b for b, full in met.items() if full]
         if whole:
-            names = ", ".join(body_title(geo, b) for b in whole[:3]) + (" y otros" if len(whole) > 3 else "")
-            what = "está" if len(whole) == 1 else "están"
-            return PlacementCheck(False, f"Rodearía a {names}, que ya {what} en la geometría: el cuerpo nuevo tiene "
-                                         "que quedar en el espacio libre del contenedor (para meter en un módulo "
-                                         "elementos que ya existen, use «Envolver»).", 0.0, {b: 0.0 for b in whole})
+            names = ", ".join(body_title(geo, b) for b in whole[:3]) + (" and others" if len(whole) > 3 else "")
+            what = "is" if len(whole) == 1 else "are"
+            return PlacementCheck(False, f"It would enclose {names}, which {what} already in the geometry; the new "
+                                         "body must lie in the free space of the container (to put existing elements "
+                                         "in a module, use Edit → “Wrap in a module…”).", 0.0, {b: 0.0 for b in whole})
         thin = _thin_intruders(geo, prim, {container}, bounds)
         if thin:
             return thin
         if met:
             names = ", ".join(body_title(geo, b) for b in list(met)[:3])
-            return PlacementCheck(False, f"Cortaría a {names}: el cuerpo nuevo tiene que quedar en el espacio libre "
-                                         "del contenedor.", 0.0, {b: 0.0 for b in met})
-        return PlacementCheck(True, "Cabe entero en el contenedor.")
+            return PlacementCheck(False, f"It would cut {names}; the new body must lie in the free space of the "
+                                         "container.", 0.0, {b: 0.0 for b in met})
+        return PlacementCheck(True, "It fits entirely in the container.")
     offenders: dict[int, float] = {}
     for b in kb[~inside]:
         offenders[int(b)] = offenders.get(int(b), 0.0) + 1.0 / n
     worst = sorted(offenders.items(), key=lambda kv: -kv[1])[:3]
-    names = ", ".join(f"{body_title(geo, b) if b <= geo.nbodys else 'fuera de la envolvente'} "
-                      f"({100 * f:.1f} %)" for b, f in worst)
-    return PlacementCheck(False, f"Se sale del contenedor: {100 * frac:.1f} % del volumen está en {names}.",
+    names = ", ".join(f"{body_title(geo, b) if b <= geo.nbodys else 'outside the enclosure'} "
+                      f"({100 * f:.1f}%)" for b, f in worst)
+    return PlacementCheck(False, f"It sticks out of the container: {100 * frac:.1f}% of the volume is in {names}.",
                           frac, offenders)
 
 
@@ -1008,9 +1008,9 @@ def _thin_intruders(geo: CompiledGeometry, prim: Primitive, allowed: set[int], b
 def thin_message(geo: CompiledGeometry, found: dict[int, float]) -> PlacementCheck | None:
     if not found:
         return None
-    names = ", ".join(body_title(geo, b) if b <= geo.nbodys else "fuera de la geometría"
+    names = ", ".join(body_title(geo, b) if b <= geo.nbodys else "outside the geometry"
                       for b, _f in sorted(found.items(), key=lambda kv: -kv[1])[:3])
-    return PlacementCheck(False, f"Cortaría a {names} (muy fino: los puntos de muestra no lo ven, un rayo sí).",
+    return PlacementCheck(False, f"It would cut {names} (very thin: the sample points miss it, but a ray hits it).",
                           0.0, {b: 0.0 for b in found})
 
 
@@ -1048,11 +1048,10 @@ def add_primitive(doc: GeoDocument, geo: CompiledGeometry, prim: Primitive, mate
     """
     prim.validate()
     if geo.document is not doc:
-        raise ValueError("La geometría compilada no es la de este documento.")
+        raise ValueError("The compiled geometry does not belong to this document.")
     check_material(material)
     if module and prim.kind not in MODULE_KINDS:
-        raise EditError("Un módulo tiene que ser una esfera, un cilindro, una caja o un prisma (la lámina solo puede "
-                        "ser un cuerpo).")
+        raise EditError("A module must be a sphere, a cylinder, a box or a prism (a slab can only be a body).")
     enclosure = is_top_level(geo, container)
     anchor: Element | None = None
     cont_el: Element | None = None
@@ -1060,9 +1059,9 @@ def add_primitive(doc: GeoDocument, geo: CompiledGeometry, prim: Primitive, mate
         cont_el = editable_body(geo, container)
         anchor = cont_el
     elif prim.kind == "slab":
-        raise EditError("Una lámina tiene que ir dentro de un cuerpo (es infinita).")
+        raise EditError("A slab must go inside a body (it is infinite).")
     if prim.kind == "slab" and not isinstance(cont_el, BodyElement):
-        raise EditError("Una lámina tiene que ir dentro de un cuerpo, no de un módulo.")
+        raise EditError("A slab must go inside a body, not a module.")
     new_els: list[Element] = []
     taken: set[str] = set()
     refs: list[RefLine] = []
@@ -1089,7 +1088,7 @@ def add_primitive(doc: GeoDocument, geo: CompiledGeometry, prim: Primitive, mate
     if module:
         new: Element = ModuleElement(ElementKind.MODULE, label=blab, material=int(material), items=refs,
                                      modified=True)
-        default = f"módulo: {prim.describe()[0].lower()}{prim.describe()[1:]}, material {material}"
+        default = f"module: {prim.describe()[0].lower()}{prim.describe()[1:]}, material {material}"
     else:
         new = BodyElement(ElementKind.BODY, label=blab, material=int(material), items=refs, modified=True)
         default = f"{prim.describe()}, material {material}"
@@ -1115,7 +1114,7 @@ def delete_problem(doc: GeoDocument, geo: CompiledGeometry, kb: int) -> str | No
     INCLUDE o de un clon...
     """
     if not 1 <= kb <= geo.nbodys:
-        return "No hay ningún cuerpo seleccionado."
+        return "No body is selected."
     b = geo.body(kb)
     sole = _sole_top_module_after(geo, kb)
     if sole is not None:
@@ -1123,18 +1122,18 @@ def delete_problem(doc: GeoDocument, geo: CompiledGeometry, kb: int) -> str | No
         if out:
             names = ", ".join(body_title(geo, k) for k in out[:3])
             one = len(out) == 1
-            return (f"Al eliminarlo, {body_title(geo, sole)} quedaría solo arriba y PENGEOM no le añadiría la "
-                    f"envolvente: sería toda la geometría, y {names}, que {'asoma' if one else 'asoman'} fuera de "
-                    f"él, {'ocuparía' if one else 'ocuparían'} también lo de fuera (lejos de lo eliminado, donde no "
-                    f"había nada). Corrija antes {'esa hija' if one else 'esas hijas'} (Editar → «Buscar solapes "
-                    "en la geometría») o envuelva lo que queda en un módulo.")
+            return (f"After deleting it, {body_title(geo, sole)} would be alone at the top level and PENGEOM would not "
+                    f"add the enclosure; it would be the whole geometry, and {names}, which "
+                    f"{'sticks' if one else 'stick'} out of it, would also fill the space outside (far from what was "
+                    f"deleted, where there was nothing). Fix {'that daughter' if one else 'those daughters'} first "
+                    "(Edit → “Find overlaps in the geometry”) or wrap what remains in a module.")
     if kb == getattr(geo, "ct_body", None):
         if b.element is None or b.document is not geo.document:
-            return "La caja CT está definida en un fichero INCLUDE: quítela allí."
+            return "The CT box is defined in an included file (INCLUDE); remove it there."
         return None
     if b.origin == "clone" and isinstance(b.element, CloneElement) and b.element is b.clone_element:
         if b.document is not geo.document:
-            return "Está definido en un fichero INCLUDE: ábralo para editarlo."
+            return "It is defined in an included file (INCLUDE); open that file to edit it."
         el: Element = b.element
     else:
         try:
@@ -1144,14 +1143,14 @@ def delete_problem(doc: GeoDocument, geo: CompiledGeometry, kb: int) -> str | No
     lab = _lab(el.label)
     users = clone_users(doc, el.label)
     if users:
-        what = "el clon" if isinstance(el, CloneElement) else "el módulo"
-        names = ", ".join(f"«{_lab(u.label)}»" for u in users[:3])
+        what = "the clone" if isinstance(el, CloneElement) else "the module"
+        names = ", ".join(f"“{_lab(u.label)}”" for u in users[:3])
         one = len(users) == 1
-        return (f"{'El clon' if one else 'Los clones'} {names} {'copia' if one else 'copian'} {what} «{lab}»: "
-                f"{'quítelo' if one else 'quítelos'} antes (o {'conviértalo' if one else 'conviértalos'} en "
-                f"{'copia independiente' if one else 'copias independientes'}).")
+        return (f"{'Clone' if one else 'Clones'} {names} {'copies' if one else 'copy'} {what} “{lab}”; delete "
+                f"{'it' if one else 'them'} first (or convert {'it' if one else 'them'} into "
+                f"{'an independent copy' if one else 'independent copies'}).")
     if isinstance(el, ModuleElement) and any(not r.is_surface for r in el.items):
-        return "El módulo tiene cuerpos dentro: quítelos antes (o edite el fichero)."
+        return "The module has bodies inside; delete them first (or edit the file)."
     return None
 
 
@@ -1204,7 +1203,7 @@ def delete_body(doc: GeoDocument, geo: CompiledGeometry, kb: int) -> list[str]:
     usaba él. Devuelve una lista de cambios para el usuario.
     """
     if geo.document is not doc:
-        raise ValueError("La geometría compilada no es la de este documento.")
+        raise ValueError("The compiled geometry does not belong to this document.")
     el = editable_body(geo, kb)
     problem = delete_problem(doc, geo, kb)
     if problem:
@@ -1226,8 +1225,8 @@ def delete_body(doc: GeoDocument, geo: CompiledGeometry, kb: int) -> list[str]:
             new_items.append(r)
         user.items = new_items
         user.modified = True
-        what = "módulo" if isinstance(user, ModuleElement) else "cuerpo"
-        notes.append(f"El {what} «{_lab(user.label)}» ocupa ahora su volumen.")
+        what = "module" if isinstance(user, ModuleElement) else "body"
+        notes.append(f"The {what} “{_lab(user.label)}” now occupies its volume.")
     surfaces = [r.label for r in el.items if r.is_surface]
     doc.elements.remove(el)
     for s in surfaces:
@@ -1235,30 +1234,30 @@ def delete_body(doc: GeoDocument, geo: CompiledGeometry, kb: int) -> list[str]:
             sel = find_element(doc, "surface", s)
             if sel is not None:
                 doc.elements.remove(sel)
-                notes.append(f"Superficie «{_lab(s)}» borrada (no la usa nadie más).")
+                notes.append(f"Surface “{_lab(s)}” deleted (nothing else uses it).")
     return notes
 
 
 def delete_ct(doc: GeoDocument, geo: CompiledGeometry) -> list[str]:
     """Quita la caja CT (CTBOX); su volumen vuelve al cuerpo o módulo que la contenía. El .ct no se borra."""
     if geo.document is not doc:
-        raise ValueError("La geometría compilada no es la de este documento.")
+        raise ValueError("The compiled geometry does not belong to this document.")
     kb = getattr(geo, "ct_body", None)
     if not kb:
-        raise EditError("La geometría no tiene CT.")
+        raise EditError("The geometry has no CT.")
     b = geo.body(kb)
     el = b.element
     if el is None or b.document is not geo.document:
-        raise EditError("La caja CT está definida en un fichero INCLUDE: quítela allí.")
+        raise EditError("The CT box is defined in an included file (INCLUDE); remove it there.")
     lab = label_key(el.label)
     notes = []
     for user in body_users(doc, lab):
         user.items = [r for r in user.items if r.is_surface or label_key(r.label) != lab]
         user.modified = True
-        what = "módulo" if isinstance(user, ModuleElement) else "cuerpo"
-        notes.append(f"El {what} «{_lab(user.label)}» ocupa ahora su volumen.")
+        what = "module" if isinstance(user, ModuleElement) else "body"
+        notes.append(f"The {what} “{_lab(user.label)}” now occupies its volume.")
     doc.elements.remove(el)
-    notes.append(f"El fichero {getattr(el, 'filename', '') or '.ct'} no se borra.")
+    notes.append(f"The file {getattr(el, 'filename', '') or '.ct'} is not deleted.")
     return notes
 
 
@@ -1335,10 +1334,10 @@ def closure_problem(geo: CompiledGeometry, kb: int, closure: list[RefLine] | Non
     if not missing:
         return None
     one = len(missing) == 1
-    names = ", ".join(body_title(geo, k) for k in missing[:3]) + (" y otros" if len(missing) > 3 else "")
-    return (f"{names} {'está' if one else 'están'} dentro de {body_title(geo, kb)}, pero desde el fichero principal "
-            f"no se {'puede' if one else 'pueden'} declarar como {'hija' if one else 'hijas'} del módulo (LOCATE no "
-            f"{'lo' if one else 'los'} encontraría): edite el fichero.")
+    names = ", ".join(body_title(geo, k) for k in missing[:3]) + (" and others" if len(missing) > 3 else "")
+    return (f"{names} {'is' if one else 'are'} inside {body_title(geo, kb)}, but {'it' if one else 'they'} cannot be "
+            f"declared as {'a daughter' if one else 'daughters'} of the module from the main file (LOCATE would not "
+            f"find {'it' if one else 'them'}); edit the file.")
 
 
 def inside_own_surfaces(geo: CompiledGeometry, kb: int, pts: np.ndarray, tol: float = 1e-9) -> np.ndarray:
@@ -1377,18 +1376,18 @@ def check_convert(geo: CompiledGeometry, locator, kb: int, fallback, n: int = 60
         pts, missing = sample_members(geo, locator, lim, lo, hi, n, rng, (f_lo, f_hi))
         if missing:
             names = ", ".join(body_title(geo, k) for k in missing[:3])
-            return PlacementCheck(False, f"No se ha podido comprobar que {body_title(geo, lim)} quede entero dentro de "
-                                         f"{body_title(geo, kb)}: no se ha podido muestrear {names} (¿está vacío?).",
+            return PlacementCheck(False, f"Could not check that {body_title(geo, lim)} lies entirely inside "
+                                         f"{body_title(geo, kb)}; {names} could not be sampled (is it empty?).",
                                   1.0, {k: 1.0 for k in missing})
         if not len(pts):
             continue
         out = ~inside_own_surfaces(geo, kb, pts)
         if out.any():
             frac = float(out.mean())
-            return PlacementCheck(False, f"{body_title(geo, lim)} no está entero dentro de {body_title(geo, kb)} "
-                                         f"(sobresale un {100 * frac:.1f} %): en un módulo, las hijas tienen que "
-                                         "estar dentro.", frac, {lim: frac})
-    return PlacementCheck(True, "Todo lo que tiene dentro quedará como hijas del módulo.")
+            return PlacementCheck(False, f"{body_title(geo, lim)} is not entirely inside {body_title(geo, kb)} "
+                                         f"({100 * frac:.1f}% sticks out); in a module, the daughters must be "
+                                         "inside.", frac, {lim: frac})
+    return PlacementCheck(True, "Everything inside it will become daughters of the module.")
 
 
 def convert_to_module(doc: GeoDocument, geo: CompiledGeometry, kb: int) -> list[str]:
@@ -1400,10 +1399,10 @@ def convert_to_module(doc: GeoDocument, geo: CompiledGeometry, kb: int) -> list[
     Comprobado con PENGEOM real: LOCATE da los mismos cuerpos y materiales.
     """
     if geo.document is not doc:
-        raise ValueError("La geometría compilada no es la de este documento.")
+        raise ValueError("The compiled geometry does not belong to this document.")
     el = editable_body(geo, kb)
     if isinstance(el, ModuleElement):
-        raise EditError("Ya es un módulo.")
+        raise EditError("It is already a module.")
     lab = _lab(el.label)
     key = label_key(el.label)
     closure = _limiting_closure(doc, el)
@@ -1417,9 +1416,9 @@ def convert_to_module(doc: GeoDocument, geo: CompiledGeometry, kb: int) -> list[
                            items=[RefLine(r.keyword, r.label, r.side) for r in el.items if r.is_surface]
                            + [RefLine(r.keyword, r.label) for r in closure])
     doc.elements[doc.elements.index(el)] = module
-    notes = [f"«{lab}» es ahora un módulo."]
+    notes = [f"“{lab}” is now a module."]
     if closure:
-        notes.append("Sus hijas: " + ", ".join(f"«{_lab(r.label)}»" for r in closure) + ".")
+        notes.append("Its daughters: " + ", ".join(f"“{_lab(r.label)}”" for r in closure) + ".")
     for other in doc.elements:
         if other is module or not isinstance(other, BodyElement | ModuleElement):
             continue
@@ -1449,13 +1448,13 @@ def move_module(doc: GeoDocument, geo: CompiledGeometry, kb: int, delta, parinp=
     from .placement import move_element, translation
 
     if geo.document is not doc:
-        raise ValueError("La geometría compilada no es la de este documento.")
+        raise ValueError("The compiled geometry does not belong to this document.")
     el = editable_body(geo, kb)
     if not isinstance(el, ModuleElement):
-        raise EditError("Solo se pueden mover módulos (un cuerpo se puede convertir antes en módulo).")
+        raise EditError("Only modules can be moved (a body can be converted into a module first).")
     delta = np.asarray(delta, dtype=float)
     if not np.all(np.isfinite(delta)):
-        raise EditError("Desplazamiento no válido.")
+        raise EditError("Invalid translation.")
     move_element(doc, geo, kb, translation(delta), parinp)
 
 
@@ -1471,7 +1470,7 @@ def check_move(geo: CompiledGeometry, locator, kb: int, delta, extent, n: int = 
 
     delta = np.asarray(delta, dtype=float)
     if not np.all(np.isfinite(delta)):
-        return PlacementCheck(False, "Desplazamiento no válido.", 1.0)
+        return PlacementCheck(False, "Invalid translation.", 1.0)
     return check_motion(geo, locator, kb, translation(delta), extent, n, seed)
 
 
@@ -1576,6 +1575,6 @@ def compile_checked(doc: GeoDocument, parinp=None, base_dir=None) -> CompiledGeo
     """Compila y lanza EditError con el mensaje de GEOMIN si la geometría no es válida."""
     geo = compile_geometry(doc, parinp=parinp, base_dir=base_dir)
     if not geo.ok:
-        msgs = "; ".join(d.message for d in geo.diagnostics.errors) or "error desconocido"
-        raise EditError("PENGEOM no aceptaría la geometría: " + msgs)
+        msgs = "; ".join(d.message for d in geo.diagnostics.errors) or "unknown error"
+        raise EditError("PENGEOM would not accept the geometry: " + msgs)
     return geo

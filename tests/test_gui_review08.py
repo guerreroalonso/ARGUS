@@ -165,8 +165,8 @@ def test_inf_and_nan_in_the_in_open_with_a_warning(qtbot, window, case_dir, valu
     assert w.input is not None and "maniqui.in" in w.windowTitle()
     shown = w.source_panel.pos[0].text()
     assert shown in ("Inf", "NaN")
-    assert any("no es un número finito" in d.message for d in w.input.doc.diagnostics)
-    assert "no válida" in w.source_panel.emission_info.text()
+    assert any("not a finite number" in d.message for d in w.input.doc.diagnostics)
+    assert "Invalid direction" in w.source_panel.emission_info.text()
     w.view.grab()
     w.view3d.grab()
 

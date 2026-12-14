@@ -63,12 +63,12 @@ def test_everything_penhmain_needs_is_copied(case, tmp_path):
     assert names["pO17_TENDL.endf"].source.parent == db / "ENDF_data"
     assert not plan.missing and not plan.conflicts
     # El volcado de RESUME, que no está: sale en la lista, sin copiar (duodécima revisión: no salía).
-    assert names["dump1.dmp"].status == "missing" and "desde cero" in names["dump1.dmp"].note
+    assert names["dump1.dmp"].status == "missing" and "from scratch" in names["dump1.dmp"].note
     copied = execute(plan)
     assert {p.name for p in copied} == set(names) - {"dump1.dmp"}
     assert (dest / "pO16_ICRU63.endf").read_text().endswith("(copia local)\n")
     assert os.access(dest / "penhmain.x", os.X_OK)
-    assert "0 ya estaban" in summary(plan) or "copiados" in summary(plan)
+    assert "0 already there" in summary(plan) or "files copied" in summary(plan)
     # Preparar otra vez: ya está todo (no se copia nada) y la carpeta propuesta pasa a ser otra.
     again = _plan(in_path, db, exe, dest)
     assert not again.to_copy and len(again.by_status("same")) == len(again.items) - 1  # (sin el volcado)
@@ -84,7 +84,7 @@ def test_nothing_is_ever_overwritten(case, tmp_path):
     assert [i.name for i in plan.conflicts] == ["water.mat"]
     execute(plan)
     assert (dest / "water.mat").read_text() == "otro material del usuario\n"
-    assert "No se ha tocado water.mat" in summary(plan)
+    assert "water.mat was not touched" in summary(plan)
 
 
 def test_missing_files_and_particles_that_do_not_need_endf(case, tmp_path):
@@ -146,9 +146,10 @@ def test_include_and_ct_come_from_the_saved_geometry(case, tmp_path):
     (src / "tac.ct").unlink()
     plan = plan_folder(in_path, parse_in_file(in_path), tmp_path / "d", database=db, penhmain=exe)
     assert [i.name for i in plan.missing] == ["tac.ct"]
-    assert "FALTA TAC (vóxeles): tac.ct" in summary(plan)
+    assert "Missing CT (voxels): tac.ct" in summary(plan)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="needs a short absolute path (MFNAME is A20): it uses /tmp")
 def test_absolute_and_parent_paths(case, tmp_path):
     """Un .mat con ruta absoluta lo lee penhmain de allí (no se copia) pero sus ENDF sí hacen falta en la carpeta;
     uno con '..' apuntaría a otro sitio desde la carpeta nueva: no se copia y se avisa."""
@@ -184,7 +185,8 @@ def _check_absolute_and_parent(in_path, db, exe, tmp_path, bone_name):
     execute(plan)
     assert not (tmp_path / "grasa.mat.argus-tmp").exists() and (tmp_path / "grasa.mat").read_text().startswith(" PEN")
     text = summary(plan)
-    assert "..\\grasa.mat: la ruta sube de carpeta" in text and "ruta absoluta, penhmain lo leerá de allí" in text
+    assert ("..\\grasa.mat: the path goes up a folder" in text
+            and "absolute path; penhmain will read it from there" in text)
 
 
 @pytest.mark.parametrize("name,where", [
@@ -259,7 +261,7 @@ def test_cancel_stops_between_chunks_and_removes_the_partial_copy(case, tmp_path
     assert max(seen) >= 8192 and plan.cancelled
     assert not (dest / "psf.dat").exists() and not _tmp_left(dest)
     assert (dest / "maniqui.in").is_file()  # lo copiado antes se queda
-    assert "Cancelado" in summary(plan)
+    assert "Cancelled" in summary(plan)
 
 
 def test_copy_errors_are_reported_and_leave_no_temporaries(case, tmp_path):
@@ -270,7 +272,7 @@ def test_copy_errors_are_reported_and_leave_no_temporaries(case, tmp_path):
     copied = execute(plan)
     assert [i.name for i in plan.failed] == ["water.mat"] and plan.failed[0].note
     assert {p.name for p in copied} >= {"maniqui.in", "cubo-esfera.geo"}  # los demás sí
-    assert not _tmp_left(dest) and "No se ha podido copiar water.mat" in summary(plan)
+    assert not _tmp_left(dest) and "Could not copy water.mat" in summary(plan)
 
 
 def test_unreadable_or_odd_targets_are_conflicts(case, tmp_path, monkeypatch):
@@ -313,9 +315,9 @@ def test_phase_space_sources_need_no_endf(case, tmp_path):
     assert doc.model.ok and doc.model.source.psf == ["psf.dat"] and hadron_data_needed(doc) is False
     plan = _plan(in_path, db, exe, tmp_path / "d")
     assert not any(i.kind == "endf" for i in plan.items) and any(i.name == "psf.dat" for i in plan.items)
-    assert any("espacio de fases" in n for n in plan.notes)
+    assert any("phase-space files" in n for n in plan.notes)
     msgs = [d.message for d in validate_case(doc, None, in_path.parent)]
-    assert any("tiene protones o alfas" in m for m in msgs)
+    assert any("contains protons or alphas" in m for m in msgs)
 
 
 def test_publishing_on_windows_uses_rename_that_never_overwrites(tmp_path, monkeypatch):

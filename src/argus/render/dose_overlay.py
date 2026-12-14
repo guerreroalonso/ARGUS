@@ -77,13 +77,13 @@ class DoseOverlay:
             return pts
         if g == "ct":
             if self.frame is None:
-                raise ValueError("Para colocar la dosis del TAC hace falta la geometría con su TAC")
+                raise ValueError("The CT dose can only be placed on the geometry with its CT")
             return self.frame.to_local(pts)
         if g == "cylinder":
             return np.stack([np.hypot(pts[:, 0], pts[:, 1]), pts[:, 2]], axis=1)
         if g == "sphere":
             return np.linalg.norm(pts, axis=1)[:, None]
-        raise ValueError("Este mapa no está en el espacio de la geometría")
+        raise ValueError("This map is not in the coordinate system of the geometry")
 
     def sample(self, pts: np.ndarray, nearest: bool = True) -> np.ndarray:
         """Valor en cada punto (NaN fuera de la rejilla), en las unidades del mapa."""
@@ -101,15 +101,15 @@ class DoseOverlay:
         if self.grid.geometry != "ct":
             return None
         if ct is None or self.frame is None:
-            return "La geometría abierta no tiene TAC: no se puede colocar la dosis del TAC."
+            return "The open geometry has no CT: the CT dose cannot be placed."
         nx, ny, nz = self.grid.shape
         if tuple(ct.shape) != (nx, ny, nz):
-            return (f"El TAC de la geometría ({ct.shape[0]}×{ct.shape[1]}×{ct.shape[2]} vóxeles) no es el de "
-                    f"estos resultados ({nx}×{ny}×{nz}).")
+            return (f"The CT of the geometry ({ct.shape[0]}×{ct.shape[1]}×{ct.shape[2]} voxels) is not the one of "
+                    f"these results ({nx}×{ny}×{nz}).")
         return None
 
 
-def segment_profile(ov: DoseOverlay, p0, p1, n: int = 600, axis_name: str = "distancia", x0: float = 0.0):
+def segment_profile(ov: DoseOverlay, p0, p1, n: int = 600, axis_name: str = "distance", x0: float = 0.0):
     """Perfil del mapa a lo largo del segmento p0→p1 de la geometría (valores de cada vóxel, sin interpolar).
 
     El eje x es ``x0`` + la distancia desde p0 (así, en un corte XZ, un perfil horizontal va en x). Los extremos
@@ -121,7 +121,7 @@ def segment_profile(ov: DoseOverlay, p0, p1, n: int = 600, axis_name: str = "dis
     b = np.asarray(p1, dtype=np.float64)
     length = float(np.linalg.norm(b - a))
     if length <= 0:
-        raise ValueError("El segmento tiene longitud cero")
+        raise ValueError("The segment has zero length")
     t = np.linspace(0.0, length, max(int(n), 2))
     pts = a[None, :] + (b - a)[None, :] * (t / length)[:, None]
     c = ov.grid_coords(pts)
@@ -129,11 +129,11 @@ def segment_profile(ov: DoseOverlay, p0, p1, n: int = 600, axis_name: str = "dis
     e, _ = _interp_regular(ov.grid.edges, ov.errors(), c, True)
     ok = np.nonzero(inside & np.isfinite(v))[0]
     if len(ok) < 2:
-        raise ValueError("Esa recta no pasa por el mapa")
+        raise ValueError("That line does not cross the map")
     sl = slice(ok[0], ok[-1] + 1)
     _v, _e, qty, unit = layer(ov.grid, ov.layer)
     x = x0 + t[sl]
-    return Curves("profile", f"{qty} a lo largo de {axis_name}", x, axis_name, "cm", qty, unit,
+    return Curves("profile", f"{qty} along {axis_name}", x, axis_name, "cm", qty, unit,
                   [Series(qty.lower(), v[sl], e[sl])], histogram=False,
                   meta={"p0": tuple(pts[sl][0]), "p1": tuple(pts[sl][-1]), "source": ov.grid.kind})
 

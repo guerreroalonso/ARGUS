@@ -123,9 +123,9 @@ def _take(text: str, values: list[str], count: int, first: bool, kinds: tuple[st
         if tok.error:
             raise CtFormatError(tok.error)
         if tok.text is None:
-            raise CtFormatError("valor nulo («,,» o «r*»): PENGEOM dejaría el valor sin definir")
+            raise CtFormatError("null value (“,,” or “r*”); PENGEOM would leave the value undefined")
         if tok.quoted:
-            raise CtFormatError(f"'{tok.text}' está entre apóstrofos y aquí va un número")
+            raise CtFormatError(f"'{tok.text}' is between apostrophes; a number is expected here")
         take = min(tok.count, count - len(values))
         if kinds is not None:
             k0 = len(values)
@@ -136,8 +136,8 @@ def _take(text: str, values: list[str], count: int, first: bool, kinds: tuple[st
         if len(values) == count:
             return True
     if stop < len(text):
-        raise CtFormatError("«/» antes de leer todos los valores (PENGEOM dejaría los que faltan sin leer, con un "
-                            "valor indefinido).")
+        raise CtFormatError("“/” before all the values were read (PENGEOM would leave the missing ones unread, with an "
+                            "undefined value).")
     return False
 
 
@@ -156,11 +156,11 @@ def _list_directed(lines: list[str], start: int, count: int, kinds: tuple[str, .
     i = start
     while True:
         if i >= len(lines):
-            raise CtFormatError("Fin de fichero inesperado en el fichero CT.")
+            raise CtFormatError("Unexpected end of file in the CT file.")
         try:
             done = _take(lines[i], values, count, i == start, kinds)
         except CtFormatError as exc:
-            raise CtFormatError(f"Línea {i + 1}: {exc}") from None
+            raise CtFormatError(f"Line {i + 1}: {exc}") from None
         i += 1
         if done:
             return values, i
@@ -177,7 +177,7 @@ def _read_items(raw: bytes, pos: int, count: int) -> tuple[list[str], int]:
     n = len(raw)
     while True:
         if pos >= n:
-            raise CtFormatError("Fin de fichero inesperado en el fichero CT.")
+            raise CtFormatError("Unexpected end of file in the CT file.")
         k = raw.find(b"\n", pos)
         end = n if k < 0 else k + 1
         text = raw[pos:end].decode("latin-1").rstrip("\n")
@@ -198,7 +198,7 @@ def _title_end(raw: bytes) -> int:
 def _header(raw: bytes) -> tuple[str, tuple[float, float, float], tuple[int, int, int], int]:
     """Título, tamaño de la caja, número de vóxeles y byte donde empiezan los vóxeles."""
     if not raw:
-        raise CtFormatError("Fichero CT vacío.")
+        raise CtFormatError("Empty CT file.")
     pos = _title_end(raw)
     title = raw[:pos].decode("latin-1").rstrip("\n").removesuffix("\r")[:RECORD_LENGTH].rstrip()
     try:
@@ -207,11 +207,11 @@ def _header(raw: bytes) -> tuple[str, tuple[float, float, float], tuple[int, int
         vals, pos = _read_items(raw, pos, 3)
         nx, ny, nz = (to_int(v) for v in vals)
     except ValueError as exc:
-        raise CtFormatError(f"Cabecera del fichero CT no válida: {exc}") from None
+        raise CtFormatError(f"Invalid CT file header: {exc}") from None
     if nx <= 0 or ny <= 0 or nz <= 0:
-        raise CtFormatError("Número de vóxeles no válido en el fichero CT.")
+        raise CtFormatError("Invalid number of voxels in the CT file.")
     if not (xm > 0 and ym > 0 and zm > 0) or not all(math.isfinite(v) for v in (xm, ym, zm)):
-        raise CtFormatError("Las dimensiones de la caja CT tienen que ser positivas y finitas.")
+        raise CtFormatError("The dimensions of the CT box must be positive and finite.")
     return title, (xm, ym, zm), (nx, ny, nz), pos
 
 
@@ -225,11 +225,11 @@ def _slow_body(lines: list[str], start: int, n: int) -> tuple[np.ndarray, np.nda
         for k in range(n):
             vals, j = _list_directed(lines, j, 2, ("int", "real"))  # READ(IRJ,*) MC(IA),DC(IA)
             if not _INT.fullmatch(vals[0]):  # gfortran: «Bad integer» con 1.0 o 1e0
-                raise ValueError(f"el material '{vals[0]}' no es un número entero")
+                raise ValueError(f"the material '{vals[0]}' is not an integer")
             mat[k] = to_int(vals[0])  # INTEGER*4 (gfortran: «Integer overflow»)
             den[k] = to_real(vals[1])
     except ValueError as exc:  # también CtFormatError («/» antes de tiempo, fin de fichero)
-        raise CtFormatError(f"Vóxel {k + 1}: {exc}") from None
+        raise CtFormatError(f"Voxel {k + 1}: {exc}") from None
     return mat, den
 
 
@@ -273,17 +273,42 @@ def _sample_ok(raw: bytes, count: int = 2000) -> bool:
 _NULL_COMMA = re.compile(rb"(?m),[ \t\r]*,|^[ \t\r]*,")
 
 
+NUMBERS_CHUNK = 1 << 20  # bytes de texto por llamada a np.fromstring (véase ``_numbers``)
+
+
 def _numbers(data: bytes) -> np.ndarray | None:
-    """Los números de ``data`` (separados por blancos) con NumPy; None si hay algo que no es un número."""
+    """Los números de ``data`` (separados por blancos) con NumPy; None si hay algo que no es un número.
+
+    Por trozos de ``NUMBERS_CHUNK`` cortados en un fin de línea (0.22.1): ``np.fromstring`` hace crecer su resultado
+    de 4096 en 4096 números y en Windows eso lo copia entero cada vez. Medido en Windows con un .ct de 34 MB (2,4
+    millones de vóxeles): 8,8 s de una vez y 1,3 s por trozos, con el mismo resultado (en Linux, 0,4 s de las dos
+    maneras). Un trozo sin números se salta: de solo blancos, ``np.fromstring`` devuelve un -1."""
     data = data.replace(b"D", b"E").replace(b"d", b"e")
     import warnings
 
+    parts: list[np.ndarray] = []
     with warnings.catch_warnings():
         warnings.simplefilter("error")  # «string or file could not be read to its end»: hay algo que no es un número
         try:
-            return np.fromstring(data, dtype=np.float64, sep=" ")  # noqa: NPY201 - lectura de texto
+            if len(data) <= NUMBERS_CHUNK:
+                return np.fromstring(data, dtype=np.float64, sep=" ")  # noqa: NPY201 - lectura de texto
+            pos, total = 0, len(data)
+            while pos < total:
+                end = min(total, pos + NUMBERS_CHUNK)
+                if end < total:
+                    cut = data.rfind(b"\n", pos, end)
+                    if cut < 0:  # una línea más larga que el trozo: hasta donde acabe
+                        cut = data.find(b"\n", end)
+                    end = total if cut < 0 else cut + 1
+                piece = data[pos:end]
+                pos = end
+                if piece.strip():
+                    parts.append(np.fromstring(piece, dtype=np.float64, sep=" "))  # noqa: NPY201
         except (ValueError, DeprecationWarning):
             return None
+    if not parts:
+        return np.empty(0, dtype=np.float64)
+    return parts[0] if len(parts) == 1 else np.concatenate(parts)
 
 
 def _voxel_records_end(raw: bytes, n: int, chunk: int = 1 << 24) -> int | None:
@@ -362,8 +387,8 @@ def read_ct_bytes(raw: bytes) -> CtData:
     # Con menos, la cabecera no es la de este fichero; mejor decirlo que reservar memoria para lo que no hay
     # (décima revisión: con «8 6 120000000» en 8 kB, MemoryError de 21,5 GiB).
     if len(raw) - pos < 2 * n - 1:
-        raise CtFormatError(f"Fin de fichero inesperado en el fichero CT (la cabecera dice {nx} × {ny} × {nz} vóxeles "
-                            "y el fichero no los tiene).")
+        raise CtFormatError(f"Unexpected end of file in the CT file (the header says {nx} × {ny} × {nz} voxels "
+                            "and the file does not have them).")
     fast = _fast_body(raw[pos:], n)
     if fast is None:
         lines = text_records(raw[pos:].decode("latin-1"))
@@ -459,11 +484,11 @@ def voxel_lines(material: np.ndarray, density: np.ndarray, newline: bytes = b"\n
     d = np.asarray(density, dtype=np.float64).reshape(-1)
     n = m.size
     if d.size != n:
-        raise ValueError("material y densidad con distinto número de vóxeles")
+        raise ValueError("material and density with different numbers of voxels")
     if n and (m.min() < 0 or m.max() > MAX_CT_MATERIAL):
-        raise ValueError(f"los materiales de un CT van de 0 a {MAX_CT_MATERIAL}")
+        raise ValueError(f"the materials of a CT go from 0 to {MAX_CT_MATERIAL}")
     if n and (not np.all(np.isfinite(d)) or d.min() < 0.0):
-        raise ValueError("densidades negativas o no numéricas")
+        raise ValueError("negative or non-numeric densities")
     nl = len(newline)
     width = 13 + nl
     out = np.full((n, width), 32, dtype=np.uint8)
@@ -485,7 +510,7 @@ def voxel_lines(material: np.ndarray, density: np.ndarray, newline: bytes = b"\n
     mant[zero] = 0
     e[zero] = 0
     if n and (e.max() > 99 or e.min() < -99):
-        raise ValueError("densidad fuera del intervalo que admite el formato E11.4")
+        raise ValueError("density outside the range allowed by the E11.4 format")
     out[:, 3] = _digits(mant // 10000)
     out[:, 4] = ord(".")
     out[:, 5] = _digits((mant // 1000) % 10)
@@ -515,7 +540,7 @@ def format_ct(title: str, size, material: np.ndarray, density: np.ndarray, newli
     """Fichero .ct completo. ``material``/``density``: (NZ, NY, NX)."""
     mat = np.asarray(material)
     if mat.ndim != 3:
-        raise ValueError("material tiene que ser (NZ, NY, NX)")
+        raise ValueError("material must be (NZ, NY, NX)")
     return _ct_header(title, size, mat.shape, newline) + voxel_lines(mat, density, newline.encode("ascii"))
 
 
@@ -533,7 +558,7 @@ def write_ct_stream(fh, title: str, size, material: np.ndarray, density: np.ndar
     mat = np.asarray(material)
     den = np.asarray(density)
     if mat.ndim != 3 or den.shape != mat.shape:
-        raise ValueError("material y densidad tienen que ser (NZ, NY, NX) y del mismo tamaño")
+        raise ValueError("material and density must be (NZ, NY, NX) and of the same size")
     fh.write(_ct_header(title, size, mat.shape, newline))
     fm = mat.reshape(-1)
     fd = den.reshape(-1)
@@ -731,7 +756,7 @@ def penhmain_memory(shape) -> int:
 def human_size(n: float) -> str:
     for unit in ("B", "KB", "MB", "GB"):
         if abs(n) < 1024 or unit == "GB":
-            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}".replace(".", ",")
+            return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
         n /= 1024.0
     return f"{n:.1f} GB"  # pragma: no cover
 

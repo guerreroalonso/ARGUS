@@ -66,7 +66,7 @@ def test_materializing_a_clone_of_a_clone_keeps_the_in_line(window, tmp_path):
     w.materialize_clone(w.session.geo.find_body("   3").index)
     after = [(ln.raw or "").strip()[:8] or ln.kw for ln in w.input.doc.lines if ln.kw.startswith("EDBODY")]
     assert len(after) == len(before) and "EDBODY 5" in after
-    assert not any("quitad" in n for n in w.last_follow_notes)
+    assert not any("removed" in n for n in w.last_follow_notes)
 
 
 def test_the_material_of_a_left_aligned_label(window, tmp_path):
@@ -100,4 +100,4 @@ def test_duplicating_reports_the_parinp_values_that_become_numbers(window, tmp_p
 
     monkeypatch.setattr(w, "_exec_dialog", accept)
     w.duplicate_dialog(1)
-    assert "usaba PARINP(1); en la copia es un número" in w.statusBar().currentMessage()
+    assert "used PARINP(1); in the copy it is a number" in w.statusBar().currentMessage()

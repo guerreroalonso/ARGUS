@@ -101,10 +101,9 @@ def tokenize(buf: str, lead_null: bool = True) -> tuple[list[Token], int]:
         if m:
             count = int(m.group(1))
             if count == 0:
-                error = f"'{buf[start:_word_end(buf, i)]}': factor de repetición cero (gfortran: «Zero repeat count»)"
+                error = f"'{buf[start:_word_end(buf, i)]}': the repeat count is zero (gfortran: “Zero repeat count”)"
             elif count > MAX_REPEAT:
-                error = (f"'{m.group(0)}': factor de repetición mayor que {MAX_REPEAT} (gfortran: «Repeat count "
-                         "overflow»)")
+                error = f"'{m.group(0)}': repeat count larger than {MAX_REPEAT:,} (gfortran: “Repeat count overflow”)"
             i = m.end()
             if i >= n or buf[i] in SEPARATORS:  # «r*»: r valores nulos
                 toks.append(Token(None, start, i, count=count, error=error))
@@ -115,8 +114,8 @@ def tokenize(buf: str, lead_null: bool = True) -> tuple[list[Token], int]:
             bad = None
             if closed and j < n and buf[j] not in SEPARATORS:
                 k = _word_end(buf, j)
-                bad = (f"tras la cadena '{text}' viene «{buf[j:k]}» sin un blanco o una coma en medio (gfortran: "
-                       "«Invalid string input»)")
+                bad = (f"the string '{text}' is followed by “{buf[j:k]}” without a blank or a comma in between "
+                       "(gfortran: “Invalid string input”)")
                 j = k
             toks.append(Token(text, start, j, quoted=True, count=count, error=error, bad_string=bad))
             i = j
@@ -128,19 +127,19 @@ def tokenize(buf: str, lead_null: bool = True) -> tuple[list[Token], int]:
     return toks, n
 
 
-SEMICOLON_TEXT = ("el «;» no separa valores en la lectura de penhmain (con punto decimal, gfortran lo rechaza o lo "
-                  "lee mal según su versión): use blancos o comas")
+SEMICOLON_TEXT = ("“;” does not separate values in the list-directed read of penhmain (with a decimal point, gfortran "
+                  "rejects it or misreads it, depending on its version): separate the values with blanks or commas")
 
 
 def to_int(text: str) -> int:
     if ";" in text:
         raise ListReadError(f"'{text}': {SEMICOLON_TEXT}")
     if not _INT.match(text):
-        raise ListReadError(f"'{text}' no es un entero válido")
+        raise ListReadError(f"'{text}' is not a valid integer")
     v = int(text)
     if not -INT4_MAX - 1 <= v <= INT4_MAX:
-        raise ListReadError(f"'{text}' no cabe en un entero de 4 bytes (máximo {INT4_MAX}; gfortran: «Integer "
-                            "overflow»)")
+        raise ListReadError(f"'{text}' does not fit in a 4-byte integer (maximum {INT4_MAX:,}; gfortran: “Integer "
+                            "overflow”)")
     return v
 
 
@@ -157,7 +156,7 @@ def to_real(text: str) -> float:
             return float("nan")
         return float("-inf") if m.group(1) == "-" else float("inf")
     if not _REAL.match(t):
-        raise ListReadError(f"'{text}' no es un número real válido")
+        raise ListReadError(f"'{text}' is not a valid real number")
     t = re.sub(r"[DdQq]", "E", t)
     # Exponente sin letra (p. ej. 1.0+05): forma válida en Fortran.
     m = re.match(r"^([+-]?(?:\d+\.?\d*|\.\d+))([+-]\d+)$", t)
@@ -167,15 +166,15 @@ def to_real(text: str) -> float:
 
 
 _TYPE_NAME = {"int": "INTEGER", "real": "REAL", "str": "CHARACTER"}
-_TYPE_WORD = {"int": "un entero", "real": "un real", "str": "un texto"}
+_TYPE_WORD = {"int": "an integer", "real": "a real", "str": "a character string"}
 
 
 def repeat_type_error(count: int, first: str, kind: str, item: int) -> str:
     """Mensaje de gfortran cuando un factor de repetición ``r*c`` pasa a una variable de otro tipo (la lectura se
     detiene con un error)."""
-    return (f"el factor de repetición «{count}*» da el mismo valor a {_TYPE_WORD.get(first, first)} y a "
-            f"{_TYPE_WORD.get(kind, kind)} (gfortran: «Read type {_TYPE_NAME.get(first, first)} where "
-            f"{_TYPE_NAME.get(kind, kind)} was expected for item {item}»)")
+    return (f"the repeat count “{count}*” gives the same value to {_TYPE_WORD.get(first, first)} and to "
+            f"{_TYPE_WORD.get(kind, kind)} (gfortran: “Read type {_TYPE_NAME.get(first, first)} where "
+            f"{_TYPE_NAME.get(kind, kind)} was expected for item {item}”)")
 
 
 def read_list(buf: str, kinds: list[str], defaults: list | None = None,
@@ -207,8 +206,8 @@ def read_list(buf: str, kinds: list[str], defaults: list | None = None,
                 if nulls is not None:
                     nulls.append(k)
             elif tok.quoted and kind in ("int", "real"):
-                raise ListReadError(f"'{tok.text}' está entre apóstrofos y aquí va un número (gfortran: «Bad "
-                                    f"{'integer' if kind == 'int' else 'real'}»)")
+                raise ListReadError(f"'{tok.text}' is enclosed in apostrophes and a number is expected here (gfortran: "
+                                    f"“Bad {'integer' if kind == 'int' else 'real'}”)")
             elif tok.bad_string:
                 raise ListReadError(tok.bad_string)
             elif kind == "int":
@@ -221,7 +220,7 @@ def read_list(buf: str, kinds: list[str], defaults: list | None = None,
     if k < need:
         if stop >= len(buf):
             # Sin barra, faltan datos: el READ interno llega al final del registro.
-            raise ListReadError(f"faltan valores: se esperan {need} y hay {k}")
+            raise ListReadError(f"missing values: {need} expected and {k} found")
         if nulls is not None:
             nulls.extend(range(k, need))
     return vals, end
@@ -251,7 +250,7 @@ def read_pairs(text: str) -> tuple[int, float]:
             try:
                 for tok in toks:
                     if tok.error or tok.quoted or tok.bad_string:
-                        raise ListReadError(tok.error or "texto")
+                        raise ListReadError(tok.error or "text")
                     for _ in range(tok.count):
                         if len(vals) >= 2:
                             break

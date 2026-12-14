@@ -8,6 +8,10 @@ De dónde sale la composición de cada material (lo que usa «Generar .mat y
 ENDF…»): la lista de PENELOPE (el nombre elegido de la lista lleva su número,
 «… (PENELOPE 278)»), una composición propia (menú contextual →
 «Composición…») o un TAC importado. La ayuda emergente del nombre lo dice.
+
+O un .mat que el usuario ya tiene (0.22.3): al elegir en la tabla un material
+cuyo .mat falta, la línea de debajo ofrece generarlo con penhmat o usar uno
+que ya se tiene (también en el menú contextual); ver ``argus.ui.existing_mat``.
 """
 
 from __future__ import annotations
@@ -112,6 +116,8 @@ class MaterialsPanel(QWidget):
     compositionRequested = Signal(int)  # «Composición del material N…»: de la lista de PENELOPE o propia
     assignRequested = Signal()  # «Asignar materiales…»: los que ARGUS no ha identificado (0.16.0)
     libraryRequested = Signal()  # «Materiales personalizados…» (0.16.0)
+    # «Usar un .mat que ya tienes» (0.22.3): para el material N; 0, para uno nuevo; −1, para todos los que faltan.
+    existingRequested = Signal(int)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -126,15 +132,20 @@ class MaterialsPanel(QWidget):
         self._mlist: list[tuple[int, str]] = builtin_material_list()
         self._mlist_path = None
         self.unknown: list = []  # materiales que ARGUS no sabe de qué están hechos (para «Asignar materiales…»)
+        self._rows_by_n: dict = {}  # número -> MaterialRow de la tabla (para la línea del material elegido)
+        self._info_parts: list[str] = []
+        self._missing_line: str | None = None
+        self._missing_short = ""
+        self._help_line: str | None = None  # (0.22.3)
         self.library = None  # los materiales personalizados del usuario (argus.penhan.library.Library)
         self.database_fn = None  # () -> carpeta database de penhan del usuario (Opciones → Programas de penhan)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(4, 4, 4, 4)
         lay.setSpacing(4)
         self.table = QTableWidget(0, 4)
-        self.table.setHorizontalHeaderLabels(["N.º", "Fichero .mat", "Material", "3D"])
+        self.table.setHorizontalHeaderLabels(["M", ".mat file", "Material", "3D"])
         self.table.horizontalHeaderItem(COL_VIS).setToolTip(
-            "Cómo se ve el material en la vista 3D: opaco, translúcido u oculto (clic para cambiar)")
+            "How the material looks in the 3D view: opaque, translucent or hidden (click to change)")
         self.table.verticalHeader().setVisible(False)
         self.table.setWordWrap(False)
         self.table.setTextElideMode(Qt.TextElideMode.ElideRight)
@@ -152,6 +163,7 @@ class MaterialsPanel(QWidget):
         self.delegate = _NameDelegate(self.table)
         self.table.setItemDelegateForColumn(COL_NAME, self.delegate)
         self.table.itemChanged.connect(self._on_item_changed)
+        self.table.itemSelectionChanged.connect(self._update_info)
         self.table.cellDoubleClicked.connect(self._on_double_click)
         self.table.cellClicked.connect(self._on_click)
         self.table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -164,22 +176,22 @@ class MaterialsPanel(QWidget):
         self.info.linkActivated.connect(self._on_link)
         lay.addWidget(self.info)
         row = FlowLayout()  # los botones siguen en otra línea si no caben (pantallas al 125 o 150 %)
-        self.btn_txt = QPushButton("Escribir materiales.txt")
-        self.btn_txt.setToolTip("Lista de ficheros .mat que necesita el .in y cuáles faltan (se escribe también "
-                                "al guardar el .in).")
+        self.btn_txt = QPushButton("Write materials.txt")
+        self.btn_txt.setToolTip("The .mat files the .in needs and which of them are missing (it is also written when "
+                                "the .in is saved).")
         self.btn_txt.clicked.connect(self.writeTxtRequested)
-        self.btn_new = QPushButton("Crear .in")
+        self.btn_new = QPushButton("Create .in")
         self.btn_new.clicked.connect(self.newInputRequested)
-        self.btn_colors = QPushButton("Colores por defecto")
+        self.btn_colors = QPushButton("Default colors")
         self.btn_colors.clicked.connect(self._reset_colors)
         self.btn_add = QPushButton("＋ Material")
-        self.btn_add.setToolTip("Añadir un material (una línea MFNAME más en el .in), sin tener que crear antes "
-                                "un cuerpo")
+        self.btn_add.setToolTip("Add a material (one more MFNAME line in the .in) without having to create a body "
+                                "first")
         self.btn_add.clicked.connect(self.addMaterialRequested)
-        self.btn_gen = QPushButton("Generar .mat y ENDF…")
-        self.btn_gen.setToolTip("Genera con su penhmat los .mat que faltan (tejidos de un TAC y materiales de la lista "
-                                "de PENELOPE) y copia a la carpeta del .in los ficheros ENDF que necesitan; no "
-                                "sustituye ningún fichero")
+        self.btn_gen = QPushButton("Generate .mat and ENDF…")
+        self.btn_gen.setToolTip("Generate the missing .mat files with your penhmat (tissues of a CT and materials of "
+                                "the PENELOPE list) and copy the ENDF files they need to the folder of the .in; no "
+                                "file is replaced")
         self.btn_gen.clicked.connect(self.completeRequested)
         row.addWidget(self.btn_add)
         row.addWidget(self.btn_gen)
@@ -254,22 +266,22 @@ class MaterialsPanel(QWidget):
                            and not b.is_module]
         self.table.setRowCount(0)
         if void_bodies:
-            self._add_row(0, "—", "Vacío (MATERIAL 0)", "—", VOID_COLOR, False,
-                          f"Cuerpos sin material: {self._bodies(void_bodies)}")
+            self._add_row(0, "—", "Void (MATERIAL 0)", "—", VOID_COLOR, False,
+                          f"Bodies without material: {self._bodies(void_bodies)}")
         for r in rows:
             color = self.colors.get(r.number) or material_color(r.number)
             tip = []
             if r.bodies:
-                tip.append(f"Cuerpos con este material: {self._bodies(r.bodies)}")
+                tip.append(f"Bodies with this material: {self._bodies(r.bodies)}")
             elif geo is not None:
-                tip.append("Ningún cuerpo de la geometría usa este material.")
+                tip.append("No body of the geometry uses this material.")
             if r.header is not None:
                 dens = f", {r.header.density:.4g} g/cm³" if r.header.density else ""
                 tip.append(f"{r.fname}: {r.header.name}{dens} ({r.header.version})")
             if r.nuclear is not None and r.nuclear.nisot is not None:
-                tip.append(f"Isótopos con datos ENDF: {r.nuclear.nisot}" if r.nuclear.uses_endf else
-                           "Reacciones nucleares absorbentes, sin datos ENDF (NISOT < 0)" if r.nuclear.nisot < 0
-                           else "Sin reacciones nucleares (NISOT = 0)")
+                tip.append(f"Isotopes with ENDF data: {r.nuclear.nisot}" if r.nuclear.uses_endf else
+                           "Absorbing nuclear reactions, no ENDF data (NISOT < 0)" if r.nuclear.nisot < 0
+                           else "No nuclear reactions (NISOT = 0)")
             if r.declared:
                 from .add_material_dialog import describe_origin
 
@@ -281,9 +293,9 @@ class MaterialsPanel(QWidget):
             if r.declared and not r.used and geo is not None:
                 state += " · sin uso"
             placeholder = r.display_name if not r.description else ""
-            note = "leído del fichero .mat"
+            note = "read from the .mat file"
             if not r.description and r.recipe is not None:
-                placeholder, note = r.recipe.formula(), "su composición propia"
+                placeholder, note = r.recipe.formula(), "its custom composition"
             self._add_row(r.number, r.fname or "—", r.description, state, color, editable, "\n".join(tip),
                           placeholder=placeholder, placeholder_note=note)
         if geo is not None or self.ctrl is not None:
@@ -295,36 +307,49 @@ class MaterialsPanel(QWidget):
         broken = [r for r in rows if r.problems]
         parts = []
         if self.ctrl is None:
-            parts.append("Para dar nombre a los materiales hace falta un .in: el nombre del fichero .mat es el de "
-                         "su línea MFNAME.")
+            parts.append("To name the materials, a .in is needed: the .mat file name is the one in its MFNAME "
+                         "line.")
         else:
             if missing:
-                parts.append(f"<span style='color:#b42318'>{'Falta' if len(missing) == 1 else 'Faltan'} "
-                             f"{plural(len(missing), 'fichero')} .mat en la carpeta</span>"
-                             " (se anotan en materiales.txt al guardar).")
+                one = len(missing) == 1
+                head = f"<span style='color:#b42318'>{plural(len(missing), '.mat file')} missing from the folder</span>"
+                self._missing_short = head + "."  # (con el material elegido, su línea ya ofrece las dos cosas)
+                parts.append(head + f": <a href='generar'>generate {'it' if one else 'them'} with penhmat</a> or, if "
+                             f"you already have {'it' if one else 'them'}, <a href='usar'>use your .mat "
+                             f"{'file' if one else 'files'}</a>.")
             elif rows and not broken:
-                parts.append("<span style='color:#1a7f37'>Están todos los ficheros .mat.</span>")
+                parts.append("<span style='color:#1a7f37'>All the .mat files are in the folder.</span>")
             if broken:
                 names = ", ".join(r.fname for r in broken)
-                parts.append(f"<span style='color:#b42318'>Con problemas: {names}</span> (detalles en la ayuda "
-                             "emergente y en el panel de mensajes).")
+                parts.append(f"<span style='color:#b42318'>With problems: {names}</span> (details in the tooltips "
+                             "and in the Messages panel).")
             if self.unknown:
                 nums = ", ".join(f"{r.number} ({r.fname})" for r in self.unknown[:4]) + (
                     " …" if len(self.unknown) > 4 else "")
-                what = "está hecho el material" if len(self.unknown) == 1 else "están hechos los materiales"
-                parts.append(f"<span style='color:#b42318'>ARGUS no sabe de qué {what} {html.escape(nums)}: no "
-                             "puede generar su .mat.</span> <a href='asignar'>Asignar materiales…</a>")
+                one = len(self.unknown) == 1
+                parts.append(f"<span style='color:#b42318'>ARGUS does not know what material{'' if one else 's'} "
+                             f"{html.escape(nums)} {'is' if one else 'are'} made of, so it cannot generate "
+                             f"{'its .mat' if one else 'their .mat files'}.</span> "
+                             "<a href='asignar'>Assign materials…</a>")
             if undeclared:
                 nums = ", ".join(str(r.number) for r in undeclared)
-                parts.append(f"<span style='color:#b42318'>La geometría usa el material {nums} y el .in no tiene "
-                             "su línea MFNAME (IRETRN 3054): escriba su fichero en la tabla.</span>")
-            parts.append("Doble clic en el fichero o en el nombre para cambiarlos; en el color para elegir otro. "
-                         "Composición (lista de PENELOPE o propia) y <a href='biblioteca'>materiales "
-                         "personalizados</a>: menú contextual.")
+                one = len(undeclared) == 1
+                parts.append(f"<span style='color:#b42318'>The geometry uses material{'' if one else 's'} {nums} "
+                             f"and the .in has no MFNAME line for {'it' if one else 'them'} (IRETRN 3054): enter "
+                             f"{'its file' if one else 'their files'} in the table.</span>")
+            # 0.22.3: más corto (la tabla se veía con dos filas); lo demás, en el menú contextual. Con un material
+            # elegido no se enseña (su línea ya dice qué hacer con él).
+            self._help_line = ("<span style='color:#777'>Double-click to change a file, a name or a color; right-click "
+                               "for more (composition, your .mat files, <a href='biblioteca'>custom "
+                               "materials</a>).</span>")
+            parts.append(self._help_line)
         notice, self._notice = getattr(self, "_notice", None), None
         if notice:
             parts.insert(0, f"<span style='color:#b42318'>✖ {html.escape(notice)}</span>")
-        self.info.setText("<br>".join(parts))
+        self._rows_by_n = {r.number: r for r in rows}
+        self._info_parts = parts
+        self._missing_line = next((p for p in parts if "missing from the folder" in p), None)
+        self._update_info()
         self.btn_txt.setVisible(self.ctrl is not None)
         self.btn_gen.setVisible(self.ctrl is not None)
         wanted = bool(missing) or any(r.stale or r.missing_endf for r in rows)
@@ -334,20 +359,54 @@ class MaterialsPanel(QWidget):
         self.btn_add.setVisible(geo is not None or self.ctrl is not None)
         self.btn_colors.setEnabled(self.colors != self.default_colors)
 
+    def selected_number(self) -> int | None:
+        """El material de la fila elegida en la tabla (None si no hay ninguna o es la de «Añadir»)."""
+        rows = self.table.selectionModel().selectedRows() if self.table.selectionModel() is not None else []
+        if not rows:
+            return None
+        it = self.table.item(rows[0].row(), COL_N)
+        n = it.data(ROLE_NUMBER) if it is not None else None
+        return int(n) if n is not None and int(n) > 0 else None
+
+    def selection_text(self) -> str:
+        """La línea del material elegido (0.22.3): si su .mat falta, generarlo con penhmat o usar uno que ya se
+        tiene; si está, usar otro."""
+        n = self.selected_number()
+        r = self._rows_by_n.get(n) if n is not None else None
+        if r is None or not r.declared or self.ctrl is None:
+            return ""
+        who = f"<b>Material {n}</b> · <tt>{html.escape(r.fname or '—')}</tt>"
+        if not r.exists:
+            return (f"{who} is not in the folder of the .in: <a href='generar'>generate it with penhmat</a> or "
+                    f"<a href='usar:{n}'>use a .mat file you already have</a>.")
+        if r.problems and any(p.error for p in r.problems) or r.stale:
+            return (f"{who} is in the folder, but with problems (see its tooltip): <a href='usar:{n}'>use another "
+                    ".mat file you have</a>.")
+        return f"<span style='color:#666'>{who} is in the folder. <a href='usar:{n}'>Use another .mat file</a>.</span>"
+
+    def _update_info(self) -> None:
+        line = self.selection_text()
+        parts = list(self._info_parts)
+        if line and "is not in the folder" in line and self._missing_line in parts:
+            parts[parts.index(self._missing_line)] = self._missing_short  # (sin repetir los dos enlaces)
+        if line and self._help_line in parts:
+            parts.remove(self._help_line)
+        self.info.setText("<br>".join(([line] if line else []) + parts))
+
     def _bodies(self, kbs: list[int]) -> str:
         geo = self.geo
         if geo is None:
             return ", ".join(map(str, kbs))
         names = [body_title(geo, kb) for kb in kbs[:8]]
-        return ", ".join(names) + (f" y {len(kbs) - 8} más" if len(kbs) > 8 else "")
+        return ", ".join(names) + (f" and {len(kbs) - 8} more" if len(kbs) > 8 else "")
 
     def _add_row(self, number: int, fname: str, name: str, state: str, color: str, editable: bool,
-                 tip: str, placeholder: str = "", placeholder_note: str = "leído del fichero .mat") -> None:
+                 tip: str, placeholder: str = "", placeholder_note: str = "read from the .mat file") -> None:
         row = self.table.rowCount()
         self.table.insertRow(row)
         it_n = QTableWidgetItem(swatch(color, 14), str(number))
         it_n.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable)
-        it_n.setToolTip("Doble clic para cambiar el color en la vista" if number > 0 else tip)
+        it_n.setToolTip("Double-click to change the color in the view" if number > 0 else tip)
         it_f = QTableWidgetItem(fname)
         it_name = QTableWidgetItem(name or placeholder)
         if not name and placeholder:
@@ -361,13 +420,13 @@ class MaterialsPanel(QWidget):
                 f = it_f.font()
                 f.setBold(True)
                 it_f.setFont(f)
-        state_text = {"existe": "El fichero está en la carpeta.",
-                      "falta": "Falta el fichero en la carpeta: hay que generarlo con penhmat.",
-                      "sin línea MFNAME": "El .in no tiene línea MFNAME para este material (IRETRN 3054).",
-                      "con problemas": "El fichero está en la carpeta, pero penhmain no podría usarlo:"}
+        state_text = {"existe": "The file is in the folder.",
+                      "falta": "The file is missing from the folder: generate it with penhmat.",
+                      "sin línea MFNAME": "The .in has no MFNAME line for this material (IRETRN 3054).",
+                      "con problemas": "The file is in the folder, but penhmain could not use it:"}
         tip_f = state_text.get(key, "")
         if "sin uso" in state:
-            tip_f += " Ningún cuerpo lo usa."
+            tip_f += " No body uses it."
         for it in (it_n, it_f, it_name):
             it.setData(ROLE_NUMBER, number)
         it_f.setToolTip("\n".join(x for x in (tip_f.strip(), tip) if x))
@@ -385,25 +444,25 @@ class MaterialsPanel(QWidget):
         if number > 0:
             v = self.visibility.get(number, OPAQUE)
             it_v.setText(f"{VIS_GLYPH[v]} {VISIBILITY_NAMES[v]}")
-            it_v.setToolTip("Vista 3D: clic para pasar a " + VISIBILITY_NAMES[VIS_CYCLE[v]])
+            it_v.setToolTip("3D view: click to switch to " + VISIBILITY_NAMES[VIS_CYCLE[v]])
             if v != OPAQUE:
                 it_v.setForeground(QBrush(QColor("#8a5a00")))
         else:
             it_v.setText("—")
-            it_v.setToolTip("Los cuerpos sin material no se dibujan en 3D.")
+            it_v.setToolTip("Bodies without material are not drawn in 3D.")
         self.table.setItem(row, COL_VIS, it_v)
 
     def _add_new_row(self) -> None:
         row = self.table.rowCount()
         self.table.insertRow(row)
-        it = QTableWidgetItem("＋ Añadir un material…")
+        it = QTableWidgetItem("＋ Add a material…")
         it.setFlags(Qt.ItemFlag.ItemIsEnabled)
         it.setData(ROLE_NUMBER, ADD_ROW)
         it.setForeground(QBrush(QColor("#2f6db3")))
         f = it.font()
         f.setItalic(True)
         it.setFont(f)
-        it.setToolTip("Clic para declarar un material nuevo en el .in (no hace falta crear antes un cuerpo)")
+        it.setToolTip("Click to declare a new material in the .in (no need to create a body first)")
         self.table.setItem(row, 0, it)
         self.table.setSpan(row, 0, 1, self.table.columnCount())
 
@@ -412,6 +471,12 @@ class MaterialsPanel(QWidget):
             self.assignRequested.emit()
         elif href == "biblioteca":
             self.libraryRequested.emit()
+        elif href == "generar":
+            self.completeRequested.emit()
+        elif href == "usar":
+            self.existingRequested.emit(-1)
+        elif href.startswith("usar:"):
+            self.existingRequested.emit(int(href.split(":", 1)[1]))
 
     def declared_count(self) -> int:
         return len(self.ctrl.doc.find("MFNAME")) if self.ctrl is not None else 0
@@ -428,36 +493,43 @@ class MaterialsPanel(QWidget):
         item = self.table.itemAt(pos)
         n = item.data(ROLE_NUMBER) if item is not None else None
         menu = QMenu(self)
-        a = menu.addAction("Añadir un material…")
+        a = menu.addAction("Add a material…")
         a.triggered.connect(self.addMaterialRequested)
+        a = menu.addAction("Add a material from a .mat file you have…")
+        a.setToolTip("Declare one more material with a .mat file you already have (it is copied to the folder of the "
+                     ".in)")
+        a.triggered.connect(lambda: self.existingRequested.emit(0))
         geo = self.geo
         last = self.declared_count()
         if n and 0 < n <= last and self.ctrl is not None:
-            a = menu.addAction(f"Composición del material {n}…")
-            a.setToolTip("De la lista de PENELOPE o propia (fórmula o elementos, densidad y energía media de "
-                         "excitación)")
+            a = menu.addAction(f"Use a .mat file you already have for material {n}…")
+            a.setToolTip("A material data file made before (PENELOPE 2018): it is copied to the folder of the .in")
+            a.triggered.connect(lambda: self.existingRequested.emit(n))
+            a = menu.addAction(f"Composition of material {n}…")
+            a.setToolTip("From the PENELOPE list or custom (formula or elements, density and mean excitation "
+                         "energy)")
             a.triggered.connect(lambda: self.compositionRequested.emit(n))
         if self.unknown and self.ctrl is not None:
-            a = menu.addAction("Asignar materiales…")
-            a.setToolTip("Elegir de la lista de PENELOPE o de sus materiales personalizados los que ARGUS no sabe de "
-                         "qué están hechos (para generar su .mat)")
+            a = menu.addAction("Assign materials…")
+            a.setToolTip("For the materials ARGUS cannot identify, choose one from the PENELOPE list or from your "
+                         "custom materials (to generate their .mat files)")
             a.triggered.connect(self.assignRequested)
-        a = menu.addAction("Materiales personalizados…")
-        a.setToolTip("Sus materiales de composición propia, para usarlos en cualquier caso")
+        a = menu.addAction("Custom materials…")
+        a.setToolTip("Your materials with a custom composition, to use them in any case")
         a.triggered.connect(self.libraryRequested)
         if n and n > 0 and self.ctrl is not None:
             if n == last and last > 1 and (geo is None or n not in geo.used_materials()):
-                a = menu.addAction(f"Quitar el material {n}")
-                a.setToolTip("Quita su línea MFNAME (y sus parámetros) del .in")
+                a = menu.addAction(f"Remove material {n}")
+                a.setToolTip("Remove its MFNAME line (and its parameters) from the .in")
                 a.triggered.connect(lambda: self.removeMaterialRequested.emit(n))
             else:
-                a = menu.addAction(f"Quitar el material {n}")
+                a = menu.addAction(f"Remove material {n}")
                 a.setEnabled(False)
-                why = ("lo usa algún cuerpo o el CT" if geo is not None and n in geo.used_materials() else
-                       "solo se puede quitar el último (los demás cambiarían de número)" if n != last else
-                       "penhmain necesita al menos un material")
-                a.setToolTip(f"No se puede: {why}.")
-                a.setText(f"Quitar el material {n} (no se puede: {why})")
+                why = ("a body or the CT uses it" if geo is not None and n in geo.used_materials() else
+                       "only the last one can be removed; the others would change number" if n != last else
+                       "penhmain needs at least one material")
+                a.setToolTip(f"Not possible: {why}.")
+                a.setText(f"Remove material {n} (not possible: {why})")
         return menu
 
     # -- ediciones ----------------------------------------------------------------------------
@@ -476,10 +548,10 @@ class MaterialsPanel(QWidget):
             if problem:
                 # Se muestra en el próximo refresco (que vuelve a poner el nombre de antes en la tabla): si
                 # se escribía aquí directamente, ese refresco lo borraba sin que se llegase a ver.
-                self._notice = f"No se ha cambiado el fichero del material {n}: {problem}"
+                self._notice = f"The file of material {n} has not been changed: {problem}"
                 QTimer.singleShot(0, self.refresh)
                 return
-            self._defer_edit(f"Fichero del material {n}", lambda d: set_material(d, n, fname=text))
+            self._defer_edit(f".mat file of material {n}", lambda d: set_material(d, n, fname=text))
         elif item.column() == COL_NAME:
             listed = re.search(r"\(PENELOPE\s+\d+\)", text) is not None
             mine = self.library.find(text) if self.library is not None and not listed else None
@@ -500,9 +572,9 @@ class MaterialsPanel(QWidget):
                     set_material(d, n, description=text)
                     set_recipe(d, n, None)
 
-                self._defer_edit(f"Material {n} de la lista de PENELOPE", fn)
+                self._defer_edit(f"Material {n} from the PENELOPE list", fn)
             else:
-                self._defer_edit(f"Nombre del material {n}", lambda d: set_material(d, n, description=text))
+                self._defer_edit(f"Name of material {n}", lambda d: set_material(d, n, description=text))
 
     def _defer_edit(self, text: str, fn) -> None:
         ctrl = self.ctrl
@@ -553,7 +625,7 @@ class MaterialsPanel(QWidget):
         if not n or n < 0:
             return
         current = QColor(self.colors.get(n) or material_color(n))
-        c = QColorDialog.getColor(current, self, f"Color del material {n}")
+        c = QColorDialog.getColor(current, self, f"Color of material {n}")
         if c.isValid():
             self.colors[n] = c.name()
             self.refresh()

@@ -32,7 +32,7 @@ from pathlib import Path
 from ..core.diagnostics import DiagnosticList
 from ..core.fortran_io import display_record, lone_cr_record, newline_of, record_end, split_records
 from .keywords import KNOWN_TYPOS, ORDER, SPEC, KeywordSpec
-from .listdirected import ListReadError, read_list
+from .listdirected import SEMICOLON_TEXT, ListReadError, read_list
 
 BLANK_KW = "      "
 COMMENT_END = 69  # columna del «]» final en penhmain-layout.in
@@ -41,10 +41,10 @@ LINE_WIDTH = 127  # READ(5,'(A6,1X,A120)'): columnas que lee en el resto
 A20_WIDTH = 20  # READ(BUFFER,'(A20)'): columnas 8-27
 SRNUCL_WIDTH = 45  # SRNUCL_FNAME es CHARACTER*45
 NPINPM = 50  # penhmain: tabla PARINP(NPINPM) que se pasa a PENGEOM (PMRDR no comprueba el índice)
-LONE_CR_INFO = ("El fichero tiene retornos de carro (CR) sueltos, sin salto de línea detrás (el primero, en esta "
-                "línea). penhmain (gfortran) termina la línea en un CR que esté en las columnas que lee (72 en TITLE, "
-                "127 en el resto) y toma lo que sigue como la línea siguiente; más allá, lo ignora. ARGUS lo lee igual "
-                "y numera las líneas como penhmain (los CR que se ignoran se ven como «␍»).")
+LONE_CR_INFO = ("The file has lone carriage returns (CR) without a line feed after them (the first one is in this "
+                "line). penhmain (gfortran) ends the line at a CR within the columns it reads (72 in TITLE, 127 in "
+                "the other lines) and takes what follows as the next line; beyond those columns it ignores it. ARGUS "
+                "reads it the same way and numbers the lines as penhmain does (the ignored CRs are shown as “␍”).")
 
 
 def split_in_records(text: str) -> list[str]:
@@ -131,8 +131,8 @@ def format_line(line: InLine) -> str:
     """
     text = _format_line(line)
     if "\r" in text or "\n" in text:
-        raise ValueError(f"{line.kw.strip() or 'Comentario'}: el texto no puede tener saltos de línea (penhmain lo "
-                         "leería como otra línea).")
+        raise ValueError(f"{line.kw.strip() or 'Comment'}: the text cannot contain line breaks (penhmain would read "
+                         "them as another line).")
     return text
 
 
@@ -148,14 +148,14 @@ def _format_line(line: InLine) -> str:
     elif spec.mode == "a20":
         name = line.text.rstrip(" ")
         if len(name) > A20_WIDTH:
-            raise ValueError(f"{kw.strip()}: el nombre «{name.strip()}» tiene {len(name)} caracteres y penhmain solo "
-                             f"lee {A20_WIDTH} caracteres (columnas 8-27): use un nombre más corto.")
+            raise ValueError(f"{kw.strip()}: the name “{name.strip()}” has {len(name)} characters and penhmain only "
+                             f"reads {A20_WIDTH} characters (columns 8-27); use a shorter name.")
         body = name.ljust(A20_WIDTH)
     elif spec.mode == "token":
         body = line.text
         if len(body.rstrip(" ")) > SRNUCL_WIDTH:
-            raise ValueError(f"{kw.strip()}: el nombre «{body.strip()}» tiene más de {SRNUCL_WIDTH} caracteres y "
-                             f"penhmain solo lee {SRNUCL_WIDTH} (CHARACTER*45): use un nombre más corto.")
+            raise ValueError(f"{kw.strip()}: the name “{body.strip()}” has more than {SRNUCL_WIDTH} characters and "
+                             f"penhmain only reads {SRNUCL_WIDTH} (CHARACTER*45); use a shorter name.")
         # penhmain lo lee dirigido por lista: un blanco, una coma o una barra cortarían el nombre
         # («Co 60.nuc» se leería «Co»). Entre apóstrofos se lee entero.
         if body and (any(c in body for c in " ,/\t;") or body[0] in "'\"" or re.match(r"\d+\*", body)):
@@ -187,7 +187,7 @@ def _values_text(line: InLine, spec, kw: str, start: int) -> list[str]:
         texts = [_short_real(v, digits) if k == "real" else t for (v, k), t in zip(pairs, texts)]
     if start + len(" ".join(texts)) <= LINE_WIDTH:
         return texts
-    raise ValueError(f"{kw.strip()}: los valores no caben en las columnas que lee penhmain (8 a {LINE_WIDTH}).")
+    raise ValueError(f"{kw.strip()}: the values do not fit in the columns that penhmain reads (8 to {LINE_WIDTH}).")
 
 
 def _short_real(v, digits: int) -> str:
@@ -202,9 +202,9 @@ class FwordHang(Exception):
     """FWORD entra en un bucle infinito: penhmain se queda colgado."""
 
 
-HANG_MESSAGE = ("Tras la etiqueta entre apóstrofos no hay nada más en la línea: la subrutina FWORD de "
-                "penhmain entra en un bucle infinito y el programa se queda colgado sin mensaje. Añada un "
-                "comentario después de la etiqueta (p. ej. [Active body]) o use el número del cuerpo.")
+HANG_MESSAGE = ("There is nothing after the label in apostrophes: the subroutine FWORD of penhmain enters an infinite "
+                "loop and the program hangs without a message. Add a comment after the label (e.g. [Active body]) or "
+                "use the number of the body.")
 
 
 def _fword(buf: str) -> tuple[str | None, str]:
@@ -230,7 +230,7 @@ def _fword(buf: str) -> tuple[str | None, str]:
     return word[:4].ljust(4) if len(word) < 4 else word, tail
 
 
-_WHITESPACE_NAMES = {"\t": "un tabulador", "\xa0": "un espacio no separable (NBSP)"}
+_WHITESPACE_NAMES = {"\t": "a tab", "\xa0": "a non-breaking space (NBSP)"}
 # Los nombres de fichero (A20) de lo que escribe penhmain (los demás son de lo que lee).
 OUTPUT_A20 = {"DUMPTO", "IDSPC", "IDPSF", "IDFLNC", "IDAGEF", "ADSPC", "EDSPC"}
 _COMMENT_START = "[(!#;{"
@@ -246,32 +246,30 @@ def _parse_a20(line: InLine, buf: str) -> None:
     line.comment = buf[A20_WIDTH:].rstrip()
     shown = line.text.strip()
     if line.text and line.text[-1].isspace():
-        what = _WHITESPACE_NAMES.get(line.text[-1], "un carácter en blanco que no es un espacio")
-        line.error = (f"El nombre del fichero ('{shown}') termina en {what} dentro de las columnas 8-27: penhmain lo "
-                      "incluye en el nombre (solo quita los espacios finales) y no encontrará el fichero. Separe el "
-                      "comentario con espacios.")
+        what = _WHITESPACE_NAMES.get(line.text[-1], "a blank character that is not a space")
+        line.error = (f"The file name ('{shown}') ends in {what} within columns 8-27: penhmain includes it in the name "
+                      "(it only removes trailing spaces) and will not find the file. Separate the comment with spaces.")
     elif name[:1].isspace() and shown:
         if line.kw.strip() in OUTPUT_A20:  # un fichero que escribe penhmain: no lo busca, lo crea con ese nombre
-            line.warning = ("El nombre de fichero no empieza en la columna 8: penhmain conserva los blancos iniciales "
-                            f"y escribirá «{line.text}» (con el blanco delante).")
+            line.warning = ("The file name does not start in column 8: penhmain keeps the leading blanks and will "
+                            f"write “{line.text}” (with the blank in front).")
         else:
-            line.warning = ("El nombre de fichero no empieza en la columna 8: penhmain conserva los "
-                            "blancos iniciales y no encontrará el fichero.")
+            line.warning = ("The file name does not start in column 8: penhmain keeps the leading blanks and will not "
+                            "find the file.")
     elif any(c.isspace() for c in shown):
         # penhmain lee las columnas 8-27 enteras (A20): un nombre con espacios vale tal cual. Solo es
         # un error si lo que sigue al espacio es un comentario que empieza antes de la columna 28.
         rest = shown.split(None, 1)[1]
         if rest.startswith(("[", "(", "!")):
-            line.error = ("El comentario empieza antes de la columna 28 y se mezcla con el nombre del "
-                          f"fichero ('{shown}'): penhmain no lo encontrará.")
+            line.error = (f"The comment starts before column 28 and mixes with the file name ('{shown}'): penhmain "
+                          "will not find the file.")
         else:
-            line.warning = (f"El nombre del fichero tiene espacios ('{shown}'): penhmain lo usa tal "
-                            "cual (columnas 8-27). Si lo que va detrás del espacio es un comentario, "
-                            "empiécelo en la columna 28.")
+            line.warning = (f"The file name has spaces ('{shown}'): penhmain uses it as it is (columns 8-27). If what "
+                            "follows the space is a comment, start it in column 28.")
     elif name[-1] != " " and not buf[A20_WIDTH].isspace() and buf[A20_WIDTH] not in _COMMENT_START:
         more = buf[A20_WIDTH:].split(None, 1)[0]
-        line.warning = (f"El nombre del fichero sigue después de la columna 27 ('{name}{more}'): penhmain solo lee "
-                        f"las columnas 8-27 y usará '{name}'.")
+        line.warning = (f"The file name goes on after column 27 ('{name}{more}'): penhmain only reads columns 8-27 and "
+                        f"will use '{name}'.")
 
 
 def _decimal_comma(kw: str, data: str, rest: str, values: list, kinds) -> str | None:
@@ -287,9 +285,9 @@ def _decimal_comma(kw: str, data: str, rest: str, values: list, kinds) -> str | 
         return None
     used = ", ".join(fmt_value(v, k) for v, k in zip(values, kinds, strict=False))
     a, b = m.groups()
-    return (f"{kw}: «{m.group(0)}» parece un número con coma decimal. penhmain separa los valores con blancos o "
-            f"comas: lee {a} y {b} como dos valores (en esta línea usa {used}). Los decimales se escriben con "
-            f"punto ({a}.{b}).")
+    return (f"{kw}: “{m.group(0)}” looks like a number with a decimal comma. penhmain separates the values with blanks "
+            f"or commas: it reads {a} and {b} as two values (in this line it uses {used}). Decimals are written with a "
+            f"point ({a}.{b}).")
 
 
 def parse_line(text: str, index: int | None = None) -> InLine:
@@ -318,8 +316,8 @@ def parse_line(text: str, index: int | None = None) -> InLine:
             line.text = full[:SRNUCL_WIDTH].rstrip(" ")
             line.comment = buf[end:].rstrip()
             if len(full) > SRNUCL_WIDTH:
-                line.warning = (f"{spec.keyword.strip()}: el nombre tiene {len(full)} caracteres y penhmain solo lee "
-                                f"{SRNUCL_WIDTH} (CHARACTER*45): usará '{line.text}'.")
+                line.warning = (f"{spec.keyword.strip()}: the name has {len(full)} characters and penhmain only reads "
+                                f"{SRNUCL_WIDTH} (CHARACTER*45); it will use '{line.text}'.")
         elif spec.mode == "body":
             try:
                 word, tail = _fword(buf)
@@ -351,16 +349,16 @@ def parse_line(text: str, index: int | None = None) -> InLine:
     except ListReadError as exc:
         line.error = f"{spec.keyword.strip()}: {exc}"
         if _DECIMAL_COMMA.search(data.split("[", 1)[0]):
-            line.error += (". ¿Coma decimal? penhmain separa los valores con blancos o comas; los decimales se "
-                           "escriben con punto")
+            line.error += (". Decimal comma? penhmain separates the values with blanks or commas; decimals are "
+                           "written with a point")
     line.nulls = tuple(nulls)
     if line.error is None and line.warning is None and spec.mode in ("list", "body"):
         values = ([line.kb] if line.label is None and spec.mode == "body" else []) + list(line.values)
         line.warning = _decimal_comma(spec.keyword.strip(), data, rest, values, kinds)
     if line.error is None and line.warning is None and any(
             isinstance(v, float) and not math.isfinite(v) for v in line.values):
-        line.warning = (f"{spec.keyword.strip()}: hay un valor que no es un número finito (Inf, NaN o fuera de "
-                        "rango, como 1e999): penhmain lo lee así y la simulación no tendría sentido.")
+        line.warning = (f"{spec.keyword.strip()}: a value is not a finite number (Inf, NaN or out of range, like "
+                        "1e999); penhmain reads it as such and the simulation would be meaningless.")
     return line
 
 
@@ -483,8 +481,8 @@ class PenhmainInput:
 # Máquina de estados de PMRDR0
 # ---------------------------------------------------------------------------
 
-_TAB_HINT = ("Las 6 primeras columnas (la palabra clave, o en blanco en un comentario) llevan un tabulador: penhmain "
-             "las lee tal cual («{}», ⇥ es el tabulador) y no reconoce la línea; escríbala con espacios.")
+_TAB_HINT = ("The first 6 columns (the keyword, or blank in a comment) contain a tab: penhmain reads them as they are "
+             "(“{}”, ⇥ is the tab) and does not recognize the line; write it with spaces.")
 
 
 def _stop_hint(lines: list, st) -> str:
@@ -504,9 +502,9 @@ def _stop_hint(lines: list, st) -> str:
     later = next((k for k in range(i + 1, len(lines)) if lines[k].kw == want), None)
     if later is None:
         return ""
-    where = f" (sección «{SPEC[ln.kw].section}»)" if ln.kw in SPEC else ""
-    return (f" Hay una línea {want} más abajo (línea {later + 1}), pero penhmain no llega a ella: «{ln.kw.strip()}» "
-            f"(línea {i + 1}) está fuera de su sitio{where}; penhmain lee las palabras clave en un orden fijo.")
+    where = f" (section “{SPEC[ln.kw].section}”)" if ln.kw in SPEC else ""
+    return (f" There is a {want} line further down (line {later + 1}), but penhmain does not get to it: "
+            f"“{ln.kw.strip()}” (line {i + 1}) is out of place{where}; penhmain reads the keywords in a fixed order.")
 
 
 class _Stop(Exception):
@@ -519,7 +517,7 @@ class _Done(Exception):
     pass
 
 
-NO_STOP_REASON = "penhmain no se detiene aquí: sigue con un valor sin sentido o indefinido"
+NO_STOP_REASON = "penhmain does not stop here: it goes on with a meaningless or undefined value"
 
 
 def _buffer(ln: InLine) -> str:
@@ -553,8 +551,8 @@ class _Reader:
             if k < len(vals) and k < len(previous):
                 vals[k] = previous[k]
         if vals != read:
-            self.notes.append((ln, f"{ln.kw.strip()}: un valor nulo (una coma sin número o «r*») conserva el valor "
-                                   f"de {what}; penhmain usa {', '.join(str(v) for v in vals)}."))
+            self.notes.append((ln, f"{ln.kw.strip()}: a null value (a comma without a number, or “r*”) keeps the value "
+                                   f"of {what}; penhmain uses {', '.join(str(v) for v in vals)}."))
         ln.values = vals
         return vals
 
@@ -564,10 +562,10 @@ class _Reader:
         self.vals()
         if ln.nulls:
             if self.kpard is None:
-                self.errors.append((ln, f"{key}: falta el tipo de partícula (valor nulo) y no hay ninguna línea "
-                                        "IDKPAR ni ADKPAR antes: penhmain usaría una variable sin valor definido."))
+                self.errors.append((ln, f"{key}: the particle type is missing (null value) and there is no IDKPAR or "
+                                        "ADKPAR line before it; penhmain would use a variable with no defined value."))
                 return None
-            self.keep_previous([self.kpard], "la línea IDKPAR o ADKPAR anterior")
+            self.keep_previous([self.kpard], "the previous IDKPAR or ADKPAR line")
         self.kpard = int(ln.values[0])
         return self.kpard
 
@@ -592,20 +590,20 @@ class _Reader:
         if not null_ip:
             prev_ip = ip
         if prev_ip is not None and prev_ip < 1:
-            self.stop(3014, "El índice de PARINP debe ser positivo.", "The PARINP index must be positive.")
+            self.stop(3014, "The PARINP index must be positive.", "The PARINP index must be positive.")
         n_parin += 1  # NPARIN cuenta líneas, no índices distintos
         if n_parin > 50:
-            self.stop(3015, "Demasiados parámetros PARINP (máximo 50 líneas).", "Too many modified parameters.")
+            self.stop(3015, "Too many PARINP parameters (at most 50 lines).", "Too many modified parameters.")
         ip, val = self.vals()
         if null_ip:
-            self.errors.append((ln, "PARINP: falta el índice IP (valor nulo). penhmain comprueba el IP de la línea "
-                                    "PARINP anterior, guarda IP = 0 y escribe el valor en PARINP(0), fuera de la "
-                                    "tabla (en memoria que no es suya): no sustituye ningún parámetro."))
+            self.errors.append((ln, "PARINP: the index IP is missing (null value). penhmain checks the IP of the "
+                                    "previous PARINP line, stores IP = 0 and writes the value in PARINP(0), outside "
+                                    "the table (in memory that is not its own); no parameter is replaced."))
             return n_parin, prev_ip
         if ip > NPINPM:
-            self.errors.append((ln, f"PARINP: el índice {ip} pasa de {NPINPM}, el tamaño de la tabla PARINP de "
-                                    "penhmain (NPINPM): penhmain escribe el valor fuera de la tabla, en memoria que "
-                                    "no es suya (o se detiene), y PENGEOM no puede usarlo."))
+            self.errors.append((ln, f"PARINP: the index {ip} exceeds {NPINPM}, the size of the PARINP table of "
+                                    "penhmain (NPINPM); penhmain writes the value outside the table, in memory that "
+                                    "is not its own (or stops), and PENGEOM cannot use it."))
         m.parinp[int(ip)] = float(val)
         return n_parin, prev_ip
 
@@ -619,8 +617,8 @@ class _Reader:
             return ln.kw
         if eof_ok:
             raise _Done()
-        raise _Stop(None, "El fichero termina aquí y penhmain espera más líneas: se detendría con un error "
-                          "de fin de fichero.", None, self.cur)
+        raise _Stop(None, "The file ends here and penhmain expects more lines; it would stop (End of file).", None,
+                    self.cur)
 
     def vals(self) -> list:
         ln = self.cur
@@ -630,7 +628,8 @@ class _Reader:
             # READ(BUFFER,'(A20)') no falla: el nombre está mal (penhmain no encontrará el fichero), pero sigue.
             self.errors.append((ln, ln.error))
         elif ln.error:
-            tail = "" if "«;»" in ln.error else " (penhmain se detendría con un error de lectura)"
+            # A ";" between values: gfortran rejects or misreads it depending on its version (it may not stop).
+            tail = "" if SEMICOLON_TEXT in ln.error else " (penhmain would stop with a read error)"
             raise _Stop(None, f"{ln.error}{tail}.", None, ln)
         return ln.values
 
@@ -648,9 +647,9 @@ class _Reader:
             self.cur = self.lines[0] if self.lines else None
             first = (self.cur.raw or "") if self.cur is not None else ""
             bom = first.startswith(("\ufeff", "\xef\xbb\xbf"))  # (leído en Latin-1, «ï»¿»)
-            self.stop(3001, "La primera línea debe ser TITLE." + (
-                " El fichero empieza por la marca BOM de UTF-8 (la ponen algunos editores al guardar en UTF-8): "
-                "penhmain lee «ï»¿TITLE» y no TITLE. Guárdelo sin BOM (en ANSI o Latin-1)." if bom else ""),
+            self.stop(3001, "The first line must be TITLE." + (
+                " The file starts with the UTF-8 byte order mark (BOM), which some editors add when saving in UTF-8: "
+                "penhmain reads “ï»¿TITLE”, not TITLE. Save it without BOM (in ANSI or Latin-1)." if bom else ""),
                 "The input file must begin with the TITLE line.")
         m.title = self.lines[0].text
         self.pos = 1
@@ -661,7 +660,7 @@ class _Reader:
         if not jump and kw == "SKPAR ":
             src.kparp = int(self.vals()[0])
             if src.kparp < 0 or src.kparp > 5:
-                self.stop(3002, f"Tipo de partícula incorrecto (KPARP={src.kparp}); debe estar entre 0 y 5.",
+                self.stop(3002, f"Incorrect particle type (KPARP={src.kparp}); it must be between 0 and 5.",
                           "Incorrect particle type.")
             kw = self.nxt(False)
             jump = kw == "IPSFN "
@@ -673,7 +672,7 @@ class _Reader:
                 kw = self.nxt(False)
                 jump = kw == "IPSFN "
             elif src.kparp == 0:
-                self.stop(3003, "SKPAR 0 (fuente radiactiva) exige la línea SRNUCL a continuación.",
+                self.stop(3003, "SKPAR 0 (radioactive source) requires an SRNUCL line right after it.",
                           "The required radionuclide data are missing.")
         if not jump:
             if kw == "SENERG":
@@ -682,11 +681,11 @@ class _Reader:
                 jump = kw == "IPSFN "
             elif kw == "SPECTR":
                 if se0 > 50.0:
-                    self.stop(3004, "SENERG y SPECTR no pueden ir juntos.", "Conflicting SENERG and SPECTR lines.")
+                    self.stop(3004, "SENERG and SPECTR cannot be combined.", "Conflicting SENERG and SPECTR lines.")
                 while True:
                     n_spec += 1
                     if n_spec > 250:
-                        self.stop(3005, "Demasiados intervalos de energía (máximo 250).",
+                        self.stop(3005, "Too many energy bins (at most 250).",
                                   "The number of energy bins is too large.")
                     e, pr = self.vals()
                     src.spectrum.append((float(e), float(pr)))
@@ -697,11 +696,11 @@ class _Reader:
                     break
             elif kw == "SLINES":
                 if se0 > 50.0:
-                    self.stop(3006, "SENERG y SLINES no pueden ir juntos.", "Conflicting SENERG and SLINES lines.")
+                    self.stop(3006, "SENERG and SLINES cannot be combined.", "Conflicting SENERG and SLINES lines.")
                 while True:
                     n_line += 1
                     if n_line > 250:
-                        self.stop(3008, "Demasiadas líneas de energía (máximo 250).",
+                        self.stop(3008, "Too many energy lines (at most 250).",
                                   "The number of energy lines is too large.")
                     e, pr = self.vals()
                     src.lines.append((float(e), max(float(pr), 0.0)))
@@ -725,7 +724,7 @@ class _Reader:
         if not jump and kw == "SBODY ":
             while True:
                 if len(src.bodies) + 1 > 200:
-                    self.stop(3009, "Demasiados cuerpos en SBODY (máximo 200).", "Too many bodies in the list.")
+                    self.stop(3009, "Too many bodies in SBODY lines (at most 200).", "Too many bodies in the list.")
                 src.bodies.append(self.body())
                 kw = self.nxt(False)
                 if kw == "SBODY ":
@@ -746,11 +745,11 @@ class _Reader:
         # 116: ficheros de espacio de fases.
         if kw == "IPSFN ":
             if src.kparp == 0:
-                self.stop(3010, "Con SKPAR 0 no se pueden leer partículas de un fichero de espacio de fases.",
+                self.stop(3010, "With SKPAR 0, particles cannot be read from a phase-space file.",
                           "Inconsistent definition of the primary source.")
             while True:
                 if len(src.psf) + 1 > 100:
-                    self.stop(3011, "Demasiados ficheros de espacio de fases (máximo 100).",
+                    self.stop(3011, "Too many phase-space files (at most 100).",
                               "Too many phase-space files")
                 self.vals()
                 src.psf.append(self.cur.text)
@@ -766,7 +765,7 @@ class _Reader:
         while True:
             if kw == "MFNAME":
                 if len(m.materials) + 1 > 10:
-                    self.stop(3012, "Demasiados materiales (máximo MAXMAT = 10).", "Too many materials.")
+                    self.stop(3012, "Too many materials (at most MAXMAT = 10).", "Too many materials.")
                 self.vals()
                 m.materials.append(MaterialDef(self.cur.text, self.cur))
                 kw = self.nxt(True)
@@ -785,7 +784,7 @@ class _Reader:
             if not again:
                 break
         if not m.materials:
-            self.stop(3013, "Falta el fichero de material (línea MFNAME).",
+            self.stop(3013, "The material data file is missing (line MFNAME).",
                       "You have to specify a material file (line MFNAME).")
         # Geometría.
         if kw == "GEOMFN":
@@ -798,7 +797,7 @@ class _Reader:
                     break
                 n_parin, ip = self.parinp(n_parin, ip)
         else:
-            self.stop(3016, "Falta el fichero de geometría (línea GEOMFN) después de los materiales.",
+            self.stop(3016, "The geometry definition file is missing (line GEOMFN) after the materials.",
                       "You have to specify a geometry file.")
         # 205/207/217: DSMAX, EABSB, EABSBH.
         label = 205
@@ -809,7 +808,7 @@ class _Reader:
             if kw == key:
                 counts[key] += 1
                 if counts[key] > 50:
-                    self.stop(codes[key], "Demasiados cuerpos en la lista (máximo 50).", "Too many bodies in the list.")
+                    self.stop(codes[key], "Too many bodies in the list (at most 50).", "Too many bodies in the list.")
                 m.body_refs.append((key.strip(), self.body()))
                 kw = self.nxt(key != "EABSBH")
                 if kw == key:
@@ -834,12 +833,12 @@ class _Reader:
             if kw == "EFIELD":
                 nle += 1
                 if nle > 100:
-                    self.stop(3020, "Demasiados cuerpos con campo eléctrico (máximo 100).",
+                    self.stop(3020, "Too many bodies with an electric field (at most 100).",
                               "Too many bodies in the list.")
             else:
                 nlb += 1
                 if nlb > 100:
-                    self.stop(3021, "Demasiados cuerpos con campo magnético (máximo 100).",
+                    self.stop(3021, "Too many bodies with a magnetic field (at most 100).",
                               "Too many bodies in the list.")
             m.body_refs.append((kw.strip(), self.body()))
             kw = self.nxt(True)
@@ -848,25 +847,25 @@ class _Reader:
             while kw == key:
                 n += 1
                 if n > 100:
-                    self.stop(code, "Demasiados cuerpos en la lista (máximo 100).", "Too many bodies in the list.")
+                    self.stop(code, "Too many bodies in the list (at most 100).", "Too many bodies in the list.")
                 m.body_refs.append((key, self.body()))
                 kw = self.nxt(True)
         if kw == "NBE   ":
             v = self.vals()
             if v[2] == 0:
-                self.stop(3025, "NBE (número de intervalos de energía) es cero.", "NBE equal to 0.")
+                self.stop(3025, "NBE (number of energy bins) is zero.", "NBE equal to 0.")
             kw = self.nxt(True)
         if kw == "NBANGL":
             v = self.vals()
             if v[0] == 0:
-                self.stop(3026, "NBTH (intervalos del ángulo θ) es cero.", "NBTH equal to 0.")
+                self.stop(3026, "NBTH (number of bins of the angle θ) is zero.", "NBTH equal to 0.")
             kw = self.nxt(True)
         # 401: detectores de impacto.
         nidet = 0
         while kw == "IMPDET":
             nidet += 1
             if nidet > 5:
-                self.stop(3027, "Demasiados detectores de impacto (máximo 5).", "Too many impact detectors.")
+                self.stop(3027, "Too many impact detectors (at most 5).", "Too many impact detectors.")
             self.vals()
             kw = self.nxt(True)
             for key in ("IDSPC ", "IDPSF ", "IDFLNC", "IDAGEL", "IDAGEF"):
@@ -877,13 +876,13 @@ class _Reader:
             while kw == "IDBODY":
                 nb += 1
                 if nb > 50:
-                    self.stop(3028, "Demasiados cuerpos en el detector (máximo 50).", "Too many bodies in the list.")
+                    self.stop(3028, "Too many bodies in the detector (at most 50).", "Too many bodies in the list.")
                 m.body_refs.append(("IDBODY", self.body()))
                 kw = self.nxt(True)
             while kw == "IDKPAR":
                 kp = self.particle("IDKPAR")
                 if kp is not None and not 0 < kp < 7:
-                    self.stop(3029, f"IDKPAR: tipo de partícula no definido ({kp}).",
+                    self.stop(3029, f"IDKPAR: undefined particle type ({kp}).",
                               "IDKPAR: Undefined particle type.")
                 kw = self.nxt(True)
         # 412: detectores angulares.
@@ -891,7 +890,7 @@ class _Reader:
         while kw == "ANGDET":
             nadet += 1
             if nadet > 5:
-                self.stop(3030, "Demasiados detectores angulares (máximo 5).", "Too many angular detectors.")
+                self.stop(3030, "Too many angular detectors (at most 5).", "Too many angular detectors.")
             self.vals()
             kw = self.nxt(True)
             if kw == "ADENER":
@@ -900,11 +899,11 @@ class _Reader:
             if kw == "ADKPAR":
                 kp = self.particle("ADKPAR")
                 if kp is not None and not 0 < kp < 7:
-                    self.stop(30301, f"ADKPAR: tipo de partícula no definido ({kp}).",
+                    self.stop(30301, f"ADKPAR: undefined particle type ({kp}).",
                               "ADKPAR: Undefined particle type.")
                 kw = self.nxt(True)
                 if kw == "ADKPAR":
-                    self.stop(30302, "Solo se puede seleccionar un tipo de partícula por detector angular.",
+                    self.stop(30302, "Only one particle type can be selected per angular detector.",
                               "Trying to select more than one particle type?")
             if kw == "ANGDET":
                 continue
@@ -916,7 +915,7 @@ class _Reader:
         while kw == "ENDETC":
             nedet += 1
             if nedet > 5:
-                self.stop(3031, "Demasiados detectores de energía depositada (máximo 5).",
+                self.stop(3031, "Too many energy-deposition detectors (at most 5).",
                           "Too many energy-deposition detectors.")
             self.vals()
             kw = self.nxt(True)
@@ -927,7 +926,7 @@ class _Reader:
             while kw == "EDBODY":
                 nb += 1
                 if nb > 100:
-                    self.stop(3032, "Demasiados cuerpos en el detector (máximo 100).", "Too many bodies in the list.")
+                    self.stop(3032, "Too many bodies in the detector (at most 100).", "Too many bodies in the list.")
                 m.body_refs.append(("EDBODY", self.body()))
                 kw = self.nxt(True)
         for key in ("GRIDX ", "GRIDY ", "GRIDZ ", "GRIDR "):
@@ -939,11 +938,11 @@ class _Reader:
             while True:
                 neprom += 1
                 if neprom > 1:
-                    self.stop(3033, "EPROF aparece más de una vez.", "EPROF defined more than once.")
+                    self.stop(3033, "EPROF appears more than once.", "EPROF defined more than once.")
                 self.vals()
                 kw = self.nxt(True)
                 if kw != "EPROPM":
-                    self.stop(3034, "Tras EPROF se necesita una línea EPROPM.", "A line EPROPM is required.")
+                    self.stop(3034, "An EPROPM line is required after EPROF.", "A line EPROPM is required.")
                 self.vals()
                 kw = self.nxt(True)
                 if kw != "EPROF ":
@@ -957,7 +956,7 @@ class _Reader:
             first = True
             while True:
                 self.vals()
-                seeds = self.keep_previous(seeds, "el valor inicial" if first else "la línea RSEED anterior")
+                seeds = self.keep_previous(seeds, "the initial value" if first else "the previous RSEED line")
                 first = False
                 kw = self.nxt(True)
                 if kw != "RSEED ":
@@ -966,14 +965,14 @@ class _Reader:
         if "\t" in kw:
             hint = " " + _TAB_HINT.format(kw.replace("\t", "⇥"))
         elif kw.strip() in KNOWN_TYPOS:
-            hint = (f" La palabra correcta es '{KNOWN_TYPOS[kw.strip()]}' (penhmain-layout.in dice "
-                    f"'{kw.strip()}', pero el código no la reconoce).")
+            hint = (f" The correct keyword is '{KNOWN_TYPOS[kw.strip()]}' (penhmain-layout.in says '{kw.strip()}', but "
+                    "the code does not recognize it).")
         elif kw not in SPEC:
-            hint = f" '{kw.strip()}' no es una palabra clave de penhmain."
+            hint = f" '{kw.strip()}' is not a penhmain keyword."
         else:
-            hint = (f" '{kw.strip()}' está fuera de su sitio: penhmain lee las secciones en un orden fijo "
-                    f"(sección «{SPEC[kw].section}»).")
-        self.stop(3035, "penhmain no espera esta línea aquí y termina con «Unexpected file termination»." + hint,
+            hint = (f" '{kw.strip()}' is out of place: penhmain reads the sections in a fixed order (section "
+                    f"“{SPEC[kw].section}”).")
+        self.stop(3035, "penhmain does not expect this line here and stops with “Unexpected file termination”." + hint,
                   "Unexpected file termination.")
 
 

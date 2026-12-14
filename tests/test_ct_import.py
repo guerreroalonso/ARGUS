@@ -76,7 +76,7 @@ def test_ct_reader_rejects_what_gfortran_rejects():
                       (lines[:5] + [" 1E0 1.0000E+00"] + lines[6:], "1E0")):
         with pytest.raises(C.CtFormatError) as err:
             C.read_ct_text("\n".join(bad) + "\n")
-        assert "Vóxel" in str(err.value), what
+        assert "Voxel" in str(err.value), what
     # Un comentario o una «/» después de los dos valores de la línea dan igual (el resto se descarta).
     ok = lines[:3] + [lines[3] + "  ! agua", lines[4] + " /"] + lines[5:]
     assert np.array_equal(C.read_ct_text("\n".join(ok) + "\n").material, good.material)
@@ -149,8 +149,8 @@ def test_series_problems_are_reported(tmp_path):
     write_series(tmp_path / "gap", phantom_hu, z_offsets=[0, 3, 6, 9, 15, 18, 21, 24])
     found = {s.folder.name: s for s in scan_folder(tmp_path)}
     assert "gantry" in found["tilt"].problems[0]
-    assert "No es un TAC" in found["mr"].problems[0]
-    assert found["gap"].ok and "Falta" in found["gap"].notes[0]
+    assert "Not a CT" in found["mr"].problems[0]
+    assert found["gap"].ok and "Missing slice" in found["gap"].notes[0]
     with pytest.raises(DicomError):
         read_series(found["tilt"])
     (tmp_path / "otro.txt").write_text("no soy DICOM")
@@ -258,7 +258,7 @@ def test_import_writes_the_ct_and_its_card(tmp_path):
     card = read_sidecar(ctp)
     assert card["fichero_ct"] == "tac.ct" and card["voxeles"] == list(built.ct.shape)
     tissues = sidecar_tissues(card)
-    assert tissues[3].name == "Pulmón" and tissues[3].composition
+    assert tissues[3].name == "Lung" and tissues[3].composition
     # La masa de cada tejido cuadra con el fichero.
     vox = float(np.prod(ct.voxel_size))
     for i, n in enumerate(imp.numbers):
@@ -270,7 +270,7 @@ def _geometry_with_ct(folder, built, text=EMPTY, container=None):
     doc = parse_geo_text(text, str(folder / "g.geo"))
     geo = compile_geometry(doc, base_dir=folder)
     add_ctbox(doc, geo, "tac.ct", built.rotation, built.shift, container, "TAC", "TAC de prueba")
-    (folder / "g.geo").write_text(write_geo_text(doc))
+    (folder / "g.geo").write_text(write_geo_text(doc), newline="")
     return compile_geometry(load_geometry(folder / "g.geo"), base_dir=folder)
 
 
@@ -320,13 +320,13 @@ def test_resume_with_a_ct_warns_when_the_ct_is_newer_than_the_dump(tmp_path):
     os.utime(folder / "tac.ct", (old, old))
 
     def ct_msgs():
-        return [d for d in validate_case(doc, geo, folder) if "RESUME con un TAC" in d.message]
+        return [d for d in validate_case(doc, geo, folder) if "RESUME with a CT" in d.message]
 
     assert ct_msgs() and ct_msgs()[0].severity == Severity.INFO
     new = (folder / "dump1.dmp").stat().st_mtime + 60
     os.utime(folder / "tac.ct", (new, new))  # el TAC se ha vuelto a importar después del volcado
     m = ct_msgs()[0]
-    assert m.severity == Severity.WARNING and "empiece sin RESUME" in m.message
+    assert m.severity == Severity.WARNING and "start without RESUME" in m.message
 
 
 BOX_MODULE = ("Caja de aire\n" + Z + "\n" + "".join(
@@ -369,7 +369,7 @@ def test_ct_box_overlapping_something_is_refused(tmp_path):
     from argus.pengeom.locate import Locator
 
     check = check_ct_box(geo, Locator(geo), built.frame, geo.nbodys)  # en la envolvente: cortaría la caja
-    assert not check.ok and "se sale" in check.message
+    assert not check.ok and "sticks out" in check.message
 
 
 @pytest.mark.oracle

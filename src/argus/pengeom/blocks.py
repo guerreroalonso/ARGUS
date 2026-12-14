@@ -26,6 +26,7 @@ import re
 from dataclasses import dataclass, field
 
 from ..core.fortran_io import record
+from ..core.numfmt import AmbiguousNumber, comma_number
 from .compiler import CompiledGeometry
 from .edit import MAX_BODY_MATERIAL, EditError, LabelPool
 from .model import (
@@ -306,7 +307,7 @@ def form_of(el: Element, doc: GeoDocument | None = None) -> Form:
     if isinstance(el, CtBoxElement):
         return CtForm(el.display_label, el.description.strip(), el.filename,
                       _params_form(doc, el.transform, TRANSFORM_PARAMS))
-    raise BlockError("Este bloque no tiene pestaña.")
+    raise BlockError("This block has no tab.")
 
 
 # -- de la pestaña al bloque ------------------------------------------------------------------------------------------
@@ -316,7 +317,7 @@ _NUMBER = re.compile(r"[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?")
 _FORTRAN_EXP = re.compile(r"([+-]?(\d+\.\d*|\.\d+))([+-]\d{3})")
 
 
-def parse_number(text: str, what: str = "El valor", field: str | None = None) -> float:
+def parse_number(text: str, what: str = "Value", field: str | None = None) -> float:
     """Un número escrito en una pestaña: «2.5», «2,5», «+2.500000000000000E+00», «1e3», «1.0D0» o «1.0-100».
 
     Más estricto que la lectura de Fortran (que vale para los números del fichero): sin cifras («-», «.») no es un
@@ -324,21 +325,25 @@ def parse_number(text: str, what: str = "El valor", field: str | None = None) ->
     """
     t = (text or "").strip().replace("−", "-").replace(" ", "")
     if not t:
-        raise BlockError(f"{what}: falta el número.", field)
+        raise BlockError(f"{what}: the number is missing.", field)
     if "." in t and "," in t:  # «1.000,5» o «1,000.5»: el último es el decimal
         k = max(t.rfind("."), t.rfind(","))
         t = t[:k].replace(".", "").replace(",", "") + "." + t[k + 1:]
     else:
+        try:
+            t = comma_number(t)  # decimal comma; “1,000” is ambiguous
+        except AmbiguousNumber as exc:
+            raise BlockError(f"{what}: {exc}.", field) from None
         t = t.replace(",", ".")
     t = t.replace("d", "e").replace("D", "e")
     m = _FORTRAN_EXP.fullmatch(t)
     if m is not None:
         t = f"{m.group(1)}e{m.group(3)}"
     if _NUMBER.fullmatch(t) is None:
-        raise BlockError(f"{what}: «{text.strip()}» no es un número.", field)
+        raise BlockError(f"{what}: “{text.strip()}” is not a number.", field)
     value = float(t)
     if not math.isfinite(value) or abs(value) >= 1e300:
-        raise BlockError(f"{what}: «{text.strip()}» no es un número que se pueda escribir en el .geo.", field)
+        raise BlockError(f"{what}: “{text.strip()}” is not a number that can be written in the .geo.", field)
     return value
 
 
@@ -359,12 +364,12 @@ def parse_index(text: str, what: str, old: int | None = None) -> int:
     try:
         k = int(t.lstrip("+"))
     except ValueError:
-        raise BlockError(f"{what}: el índice PARINP «{t}» no es un número entero.", f"{what}.index") from None
+        raise BlockError(f"{what}: the PARINP index “{t}” is not an integer.", f"{what}.index") from None
     if old is not None and k == old:
         return k
     if not 0 <= k <= MAX_PARINP_INDEX:
-        raise BlockError(f"{what}: el índice PARINP {k} tiene que estar entre 0 (ninguno) y {MAX_PARINP_INDEX} "
-                         f"(penhmain admite {MAX_PARINP_INDEX} valores PARINP).", f"{what}.index")
+        raise BlockError(f"{what}: the PARINP index {k} must be between 0 (none) and {MAX_PARINP_INDEX} (penhmain "
+                         f"accepts {MAX_PARINP_INDEX} PARINP values).", f"{what}.index")
     return k
 
 
@@ -385,10 +390,10 @@ def _description(text: str, old: str | None) -> str:
     if old is not None and text == " ".join(old.split()):
         return old
     if len(text) > MAX_BLOCK_DESCRIPTION:
-        raise BlockError(f"La descripción tiene {len(text)} caracteres: caben {MAX_BLOCK_DESCRIPTION} (las columnas "
-                         "15 a 70 de la línea, las que vuelve a leer ARGUS).", "description")
+        raise BlockError(f"The description has {len(text)} characters; {MAX_BLOCK_DESCRIPTION} fit (columns 15 to 70 "
+                         "of the line, the ones that ARGUS reads back).", "description")
     if any(not 32 <= ord(c) < 256 for c in text):
-        raise BlockError("La descripción tiene caracteres que no caben en el .geo (Latin-1).", "description")
+        raise BlockError("The description has characters that cannot be written in the .geo (Latin-1).", "description")
     return " " * max(1, min(3, 56 - len(text))) + text if text else ""
 
 
@@ -406,16 +411,16 @@ def _param_values(rows: dict[str, Param], names, old: dict[str, ParamLine] | Non
         idx = parse_index(r.index, name, prev.ipar if prev is not None else None)
         if not r.value.strip():
             if idx > 0:
-                raise BlockError(f"{name}: escriba también un valor (con el índice {idx}, penhmain lo sustituye por "
-                                 f"PARINP({idx}) del .in, pero la línea lleva un número).", name)
+                raise BlockError(f"{name}: write a value as well (with index {idx}, penhmain replaces it with "
+                                 f"PARINP({idx}) of the .in, but the line must contain a number).", name)
             continue
         if prev is not None and r.value.strip() == param_text(doc, prev):
             value = prev.value
         else:
             value = e22(parse_number(r.value, name, name))
         if name.endswith("SCALE") and idx <= 0 and value < 1.0e-15:
-            raise BlockError(f"{name} tiene que ser mayor que 1.0E-15 (PENGEOM no admite escalas nulas ni "
-                             "negativas).", name)
+            raise BlockError(f"{name} must be greater than 1.0E-15 (PENGEOM does not accept zero or negative scale "
+                             "factors).", name)
         out[name] = (r.value.strip(), value, idx, (r.unit if r.unit in ("DEG", "RAD") else "DEG")
                      if name in ANGLE_PARAMS else "DEG")
     return out
@@ -504,7 +509,7 @@ def _namespace(doc: GeoDocument | None, kind: str) -> list[str]:
     return [el.label for d in docs for el in d.elements if isinstance(el, cls) and el.label is not None]
 
 
-def resolve_label(doc: GeoDocument | None, kind: str, text: str, what: str = "La etiqueta") -> str:
+def resolve_label(doc: GeoDocument | None, kind: str, text: str, what: str = "Label") -> str:
     """La etiqueta de 4 caracteres a la que se refiere lo escrito. PENGEOM compara las cuatro columnas: «S1» es la
     «S1  » del fichero si es la única «S1» (con blancos a un lado o al otro); si no hay ninguna, se alinea a la
     derecha como escribe ARGUS."""
@@ -515,7 +520,7 @@ def resolve_label(doc: GeoDocument | None, kind: str, text: str, what: str = "La
     try:
         canon = label_text(t)
     except EditError as exc:
-        raise BlockError(f"{what} «{t.strip()}»: {exc}", kind.lower()) from None
+        raise BlockError(f"{what} “{t.strip()}”: {exc}", kind.lower()) from None
     cands = [n for n in names if n.strip() == t.strip()]
     return canon if canon in cands or not cands else cands[0]
 
@@ -528,36 +533,36 @@ def _ref_list(form: BodyForm, doc: GeoDocument | None) -> list[tuple[str, str, i
         raw = resolve_label(doc, kind, lab, what)
         key = ("SURFACE" if kind == "SURFACE" else "BODY", raw)
         if key in seen:
-            raise BlockError(f"{what} «{raw.strip()}» está dos veces en las tablas.", kind.lower())
+            raise BlockError(f"{what} “{raw.strip()}” appears twice in the tables.", kind.lower())
         seen.add(key)
         out.append((kind, raw, side))
 
     for lab, side in form.surfaces:
         if side not in (-1, 1):
-            raise BlockError(f"El lado de la superficie «{lab.strip()}» tiene que ser -1 o +1.", "surface")
-        add("SURFACE", lab, side, "La superficie")
+            raise BlockError(f"The side of surface “{lab.strip()}” must be -1 or +1.", "surface")
+        add("SURFACE", lab, side, "Surface")
     for lab in form.bodies:
-        add("BODY", lab, None, "El cuerpo")
+        add("BODY", lab, None, "Body")
     for lab in form.modules:
-        add("MODULE", lab, None, "El módulo")
+        add("MODULE", lab, None, "Module")
     return out
 
 
 def _material(text: str, old: int | None) -> int:
     t = (text or "").strip()
     if not t:
-        raise BlockError("Falta el número de material (0: vacío).", "material")
+        raise BlockError("The material number is missing (0: void).", "material")
     try:
         m = int(t.lstrip("+"))
     except ValueError:
-        raise BlockError(f"El material «{t}» no es un número entero.", "material") from None
+        raise BlockError(f"Material “{t}” is not an integer.", "material") from None
     if old is not None and m == old:
         return m
     if m == 9999:
-        raise BlockError("El material 9999 es la marca de la caja CT de PENGEOM: no se puede usar en un cuerpo o "
-                         "módulo.", "material")
+        raise BlockError("Material 9999 is PENGEOM's mark of the CT box; it cannot be used in a body or "
+                         "module.", "material")
     if not 0 <= m <= MAX_BODY_MATERIAL:
-        raise BlockError(f"El material {m} tiene que estar entre 0 (vacío) y {MAX_BODY_MATERIAL}.", "material")
+        raise BlockError(f"Material {m} must be between 0 (void) and {MAX_BODY_MATERIAL}.", "material")
     return m
 
 
@@ -568,12 +573,13 @@ def _filename(text: str, what: str, old: str | None = None) -> str:
     if old is not None and t == old.strip() and t:
         return old
     if not t:
-        raise BlockError(f"Falta el nombre del fichero {what}.", "filename")
+        raise BlockError(f"The name of the {what} file is missing.", "filename")
     if len(t) > MAX_FILENAME:
-        raise BlockError(f"El nombre del fichero {what} tiene {len(t)} caracteres: PENGEOM lee {MAX_FILENAME} "
-                         "(CHARACTER*12). Cámbiele el nombre al fichero.", "filename")
+        raise BlockError(f"The name of the {what} file has {len(t)} characters; PENGEOM reads {MAX_FILENAME} "
+                         "(CHARACTER*12). Rename the file.", "filename")
     if any(c in t for c in "()") or any(not 32 < ord(c) < 127 for c in t):
-        raise BlockError(f"El nombre del fichero {what} no puede llevar paréntesis, blancos ni acentos.", "filename")
+        raise BlockError(f"The name of the {what} file cannot contain parentheses, blanks or accented "
+                         "characters.", "filename")
     return t
 
 
@@ -595,22 +601,22 @@ def element_of(form: Form, doc: GeoDocument | None = None, old: Element | None =
         desc = _description(form.description, prev.description if prev else None)
         indices = tuple(int(i) for i in form.indices)
         if len(indices) != 5 or any(i not in (-1, 0, 1) for i in indices):
-            raise BlockError("Los índices de la superficie son -1, 0 o 1.", "indices")
+            raise BlockError("The surface indices must be -1, 0 or 1.", "indices")
         if form.implicit:
             if any(indices):
-                raise BlockError("En la forma implícita los índices son ( 0, 0, 0, 0, 0).", "indices")
+                raise BlockError("In the implicit form the indices are ( 0, 0, 0, 0, 0).", "indices")
             same_kind = prev is not None and prev.implicit
             params = _adopt_params(doc, form.params, COEF_NAMES, prev.params if same_kind else None)
             transform = _adopt_params(doc, form.transform, TRANSFORM_PARAMS, prev.transform if same_kind else None)
             if not params:
-                raise BlockError("Escriba al menos un coeficiente (AXX…A0): sin ninguno no hay superficie.", "AXX")
+                raise BlockError("Write at least one coefficient (AXX…A0); without any there is no surface.", "AXX")
             el = SurfaceElement(ElementKind.SURFACE, label, desc, starred=form.starred, indices=indices,
                                 params=params, transform=transform,
                                 has_ones_line=bool(transform) or bool(same_kind and prev.has_ones_line))
         else:
             if not any(indices):
-                raise BlockError("Con los cinco índices a 0 la superficie está en forma implícita: escríbala en la "
-                                 "pestaña «Surface (implicit)».", "indices")
+                raise BlockError("With all five indices 0 the surface is in implicit form; write it in the “Surface "
+                                 "(implicit)” tab.", "indices")
             same_kind = prev is not None and not prev.implicit
             params = _adopt_params(doc, form.params, REDUCED_PARAMS, prev.params if same_kind else None)
             el = SurfaceElement(ElementKind.SURFACE, label, desc, starred=form.starred, indices=indices,
@@ -650,7 +656,7 @@ def element_of(form: Form, doc: GeoDocument | None = None, old: Element | None =
         return _copy_lines(el, prev)
     if isinstance(form, IncludeForm):
         prev = old if isinstance(old, IncludeElement) else None
-        name = _filename(form.filename, "incluido", prev.filename if prev is not None else None)
+        name = _filename(form.filename, "included", prev.filename if prev is not None else None)
         el = IncludeElement(ElementKind.INCLUDE, None, starred=form.starred, filename=name)
         if prev is not None:
             el.file_line = prev.file_line
@@ -661,14 +667,14 @@ def element_of(form: Form, doc: GeoDocument | None = None, old: Element | None =
         prev = old if isinstance(old, CtBoxElement) else None
         label = _label(form.label, "CT", prev.label if prev else None)
         desc = _description(form.description, prev.description if prev else None)
-        name = _filename(form.filename, "del CT", prev.filename if prev is not None else None)
+        name = _filename(form.filename, "CT", prev.filename if prev is not None else None)
         transform = _adopt_params(doc, form.transform, TRANSFORM_PARAMS, prev.transform if prev else None)
         el = CtBoxElement(ElementKind.CTBOX, label, desc, filename=name, transform=transform,
                           has_ones_line=bool(transform) or bool(prev and prev.has_ones_line))
         if prev is not None:
             el.file_line = prev.file_line
         return _copy_lines(el, prev)
-    raise BlockError("Pestaña desconocida.")
+    raise BlockError("Unknown tab.")
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -777,32 +783,32 @@ def _check_label_free(doc: GeoDocument, el: Element, geo: CompiledGeometry | Non
     if isinstance(el, SurfaceElement):
         clash = [o for o in doc.elements if o is not el and isinstance(o, SurfaceElement)
                  and (o.label or "").strip() == lab]
-        what = "otra superficie"
+        what = "another surface"
         shared = geo is not None and any(s.alias[:4].strip() == lab and s.alias[4:] == "0" and s.document is not doc
                                          for s in geo.surfaces)
     else:
         clash = [o for o in doc.elements if o is not el and isinstance(o, BODY_LIKE) and (o.label or "").strip() == lab]
-        what = "otro cuerpo, módulo, clon o CT"
+        what = "another body, module, clone or CT"
         shared = geo is not None and any(b.alias[:4].strip() == lab and b.alias[4:] == "0" and b.document is not doc
                                          for b in geo.bodies)
     if clash:
-        raise BlockError(f"Ya hay {what} con la etiqueta «{lab}» ({block_title(clash[0])}).", "label")
+        raise BlockError(f"There is already {what} with the label “{lab}” ({block_title(clash[0])}).", "label")
     if shared:
-        raise BlockError(f"Ya hay {what} con la etiqueta «{lab}» en un fichero incluido con INCLUDE*.", "label")
+        raise BlockError(f"There is already {what} with the label “{lab}” in a file included with INCLUDE*.", "label")
 
 
 def modify_block(doc: GeoDocument, index: int, form: Form, geo: CompiledGeometry | None = None) -> BlockResult:
     """Modify: el bloque ``index`` pasa a ser el de la pestaña. Si cambia su etiqueta, también sus referencias."""
     old = doc.elements[index]
     if block_tab(old) != form.tab:
-        raise BlockError(f"El bloque elegido es {block_title(old)}: no se puede reescribir desde esta pestaña.")
+        raise BlockError(f"The selected block is {block_title(old)}; it cannot be rewritten from this tab.")
     new = element_of(form, doc, old)
     res = BlockResult(index)
     if not isinstance(new, IncludeElement) and not _same(new.label, old.label):
         _check_label_free(doc, new, geo)
         users = _rename_refs(doc, old, old.label, new.label)
         if users:
-            res.notes.append(f"La etiqueta «{old.label.strip()}» se ha cambiado también en "
+            res.notes.append(f"The label “{old.label.strip()}” has also been changed in "
                              + ", ".join(block_title(u) for u in users[:6]) + (" …" if len(users) > 6 else "") + ".")
         if isinstance(new, BODY_LIKE):
             res.renames[old.label] = new.label
@@ -821,7 +827,7 @@ def add_block(doc: GeoDocument, after: int | None, form: Form, geo: CompiledGeom
     res = BlockResult(None)
     if isinstance(new, CtBoxElement) and (any(isinstance(e, CtBoxElement) for e in doc.elements)
                                           or (geo is not None and geo.ct is not None)):
-        raise BlockError("PENGEOM admite una sola caja CT por geometría, y esta ya tiene una.")
+        raise BlockError("PENGEOM accepts only one CT box per geometry, and this one already has one.")
     if not isinstance(new, IncludeElement):
         kind = "surface" if isinstance(new, SurfaceElement) else "body"
         try:
@@ -831,14 +837,14 @@ def add_block(doc: GeoDocument, after: int | None, form: Form, geo: CompiledGeom
                 raise
             old_label = new.label
             new.label = LabelPool(doc, kind, geo).next()
-            res.notes.append(f"La etiqueta «{old_label.strip()}» ya existe: el bloque nuevo es {block_title(new)}.")
+            res.notes.append(f"The label “{old_label.strip()}” already exists; the new block is {block_title(new)}.")
     if isinstance(new, BodyElement | ModuleElement) and new.items:
         refs = sorted((r.keyword, r.label, r.side) for r in new.items)
         twin = next((o for o in doc.elements if type(o) is type(new)
                      and sorted((r.keyword, r.label, r.side) for r in o.items) == refs), None)
         if twin is not None:  # PENGEOM lo acepta, pero los dos ocupan el mismo sitio (las partículas verían uno)
-            res.notes.append(f"Atención: tiene las mismas superficies, cuerpos y módulos que {block_title(twin)} y "
-                             "ocupa el mismo sitio; cámbielos (las tablas) para que no se solapen.")
+            res.notes.append(f"Warning: it has the same surfaces, bodies and modules as {block_title(twin)} and "
+                             "occupies the same place; change them (the tables) so that they do not overlap.")
     end = _end_index(doc)
     pos = end if after is None else min(after + 1, end)
     surf, body = _definitions(doc)
@@ -846,8 +852,8 @@ def add_block(doc: GeoDocument, after: int | None, form: Form, geo: CompiledGeom
     last = max([surf[s] for s in need_s if s in surf] + [body[b] for b in need_b if b in body], default=-1)
     if last >= pos:
         pos = min(last + 1, end)
-        res.notes.append(f"Va detrás de {block_title(doc.elements[last])}: PENGEOM exige que lo que nombra un bloque "
-                         "esté definido antes.")
+        res.notes.append(f"It goes after {block_title(doc.elements[last])}; PENGEOM requires that what a block names "
+                         "is defined earlier.")
     doc.elements.insert(pos, new)
     res.index = pos
     return res
@@ -857,13 +863,13 @@ def delete_block(doc: GeoDocument, index: int) -> BlockResult:
     """Delete: quita el bloque (con los comentarios que lo preceden). No se borra lo que otro bloque usa."""
     el = doc.elements[index]
     if isinstance(el, EndElement):
-        raise BlockError("La línea END no se borra.")
+        raise BlockError("The END line cannot be deleted.")
     users = users_of(doc, el)
     if users:
         names = ", ".join(block_title(u) for u in users[:6]) + (" …" if len(users) > 6 else "")
-        raise BlockError(f"{block_title(el)} lo usa{'n' if len(users) > 1 else ''} {names}: quite antes esa"
-                         f"{'s' if len(users) > 1 else ''} referencia{'s' if len(users) > 1 else ''} (o borre "
-                         f"{'esos bloques' if len(users) > 1 else 'ese bloque'}).")
+        raise BlockError(f"{block_title(el)} is used by {names}; remove "
+                         f"{'those references' if len(users) > 1 else 'that reference'} first (or delete "
+                         f"{'those blocks' if len(users) > 1 else 'that block'}).")
     del doc.elements[index]
     return BlockResult(None)
 
@@ -903,15 +909,15 @@ def relabel_plan(doc: GeoDocument, geo: CompiledGeometry) -> tuple[dict[int, str
                 top += 1
                 plan[id(el)] = f"{top:4d}"
         if any(len(v.strip()) > 4 for v in plan.values()):
-            raise BlockError(f"Hay más de 9999 {'superficies' if kind == 'surface' else 'cuerpos y módulos'}: las "
-                             "etiquetas de 4 caracteres no bastan para numerarlos.")
+            raise BlockError(f"There are more than 9,999 {'surfaces' if kind == 'surface' else 'bodies and modules'}; "
+                             "4-character labels are not enough to number them.")
     return surf, body
 
 
 def relabel(doc: GeoDocument, geo: CompiledGeometry) -> BlockResult:
     """Relabel: las etiquetas pasan a ser los números de PENGEOM (``relabel_plan``), con todas sus referencias."""
     if geo.document is not doc:
-        raise ValueError("La geometría compilada no es la de este documento.")
+        raise ValueError("The compiled geometry does not belong to this document.")
     surf, body = relabel_plan(doc, geo)
     s_map = {el.label: surf[id(el)] for el in doc.elements if isinstance(el, SurfaceElement)}
     b_map = {el.label: body[id(el)] for el in doc.elements if isinstance(el, BODY_LIKE)}
@@ -928,14 +934,13 @@ def relabel(doc: GeoDocument, geo: CompiledGeometry) -> BlockResult:
             for is_surf, lab in refs:
                 new = (s_map if is_surf else b_map).get(lab)
                 if new is not None and new != lab:
-                    raise BlockError(f"Relabel no se puede hacer: {inc.filename} (INCLUDE*) nombra "
-                                     f"{'la superficie' if is_surf else 'el elemento'} «{lab.strip()}» de este "
-                                     "fichero, y sus referencias no se pueden cambiar desde aquí (pasarían a nombrar "
-                                     "otra cosa).")
+                    raise BlockError(f"Relabel cannot be done: {inc.filename} (INCLUDE*) names "
+                                     f"{'the surface' if is_surf else 'the element'} “{lab.strip()}” of this file, and "
+                                     "its references cannot be changed from here (they would name something else).")
             own = surf if isinstance(sel, SurfaceElement) else body if isinstance(sel, BODY_LIKE) else {}
             if (sel.label or "") in own.values():
-                raise BlockError(f"Relabel no se puede hacer: la etiqueta nueva «{sel.label.strip()}» ya la tiene un "
-                                 f"bloque de {inc.filename} (INCLUDE*), que comparte las etiquetas con este fichero.")
+                raise BlockError(f"Relabel cannot be done: the new label “{sel.label.strip()}” is already used by a "
+                                 f"block of {inc.filename} (INCLUDE*), which shares the labels with this file.")
     res = BlockResult(None)
     for el in doc.elements:
         if isinstance(el, SurfaceElement):

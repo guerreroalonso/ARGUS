@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..core.diagnostics import Severity
+from ..core.numfmt import fmt_int
 from ..penhan import sections as sc
 from ..penhan.inputfile import resolve_body_ref
 from ..penhan.source_edit import body_reference
@@ -148,7 +149,9 @@ def resolve_ref(geo, label: str | None, kb: int | None, blank_search: bool = Tru
 
 
 def ref_text(label: str | None, kb: int | None) -> str:
-    return f"«{label.strip()}»" if label is not None else f"n.º {kb}"
+    if label is not None:
+        return f"“{label.strip()}”"
+    return f"material {-kb}" if kb is not None and kb < 0 else f"body {kb}"  # kb < 0: all bodies of a material
 
 
 def compact_combo(combo: QComboBox, chars: int = 10) -> QComboBox:
@@ -170,12 +173,12 @@ class BodyCombo(QComboBox):
             for b in geo.bodies:
                 if b.origin == "enclosure":
                     continue
-                mat = "vacío" if b.material == 0 else ("CT" if b.material == 9999 else f"mat. {b.material}")
+                mat = "void" if b.material == 0 else ("CT" if b.material == 9999 else f"mat. {b.material}")
                 self.addItem(swatch(body_swatch_color(geo, b.index)), f"{body_title(geo, b.index)} · {mat}",
                              f"kb:{b.index}")
             if allow_material:
                 for m in geo.materials():
-                    self.addItem(f"Todos los cuerpos del material {m}", f"mat:{m}")
+                    self.addItem(f"All bodies of material {m}", f"mat:{m}")
 
     def set_ref(self, label: str | None, kb: int | None) -> None:
         if kb is not None and kb < 0:
@@ -187,7 +190,7 @@ class BodyCombo(QComboBox):
             # Referencia que no existe en la geometría: se muestra en rojo tal cual.
             key = f"ref:{len(self._refs)}"
             self._refs[key] = (label, kb)
-            self.addItem(f"{ref_text(label, kb)} (no existe)", key)
+            self.addItem(f"{ref_text(label, kb)} (does not exist)", key)
             i = self.count() - 1
             self.setItemData(i, QBrush(QColor("#b42318")), Qt.ItemDataRole.ForegroundRole)
         self.setCurrentIndex(i)
@@ -219,7 +222,7 @@ class BodyChecklist(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(3)
         self.filter = QLineEdit()
-        self.filter.setPlaceholderText("Filtrar cuerpos…")
+        self.filter.setPlaceholderText("Filter bodies…")
         self.filter.setClearButtonEnabled(True)
         self.filter.textChanged.connect(self._filter)
         lay.addWidget(self.filter)
@@ -243,13 +246,13 @@ class BodyChecklist(QWidget):
                 if b.origin == "enclosure":
                     continue
                 void = b.material == 0
-                mat = "vacío" if void else ("CT" if b.material == 9999 else f"material {b.material}")
+                mat = "void" if void else ("CT" if b.material == 9999 else f"material {b.material}")
                 it = QListWidgetItem(swatch(body_swatch_color(geo, b.index)), f"{body_title(geo, b.index)} · {mat}")
                 it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
                 it.setCheckState(Qt.CheckState.Unchecked)
                 it.setData(Qt.ItemDataRole.UserRole, ("kb", b.index))
                 if void and not self.allow_void:
-                    it.setToolTip("Un cuerpo vacío no puede formar parte de un detector (IRETRN 3084/3100).")
+                    it.setToolTip("A void body cannot be part of a detector (IRETRN 3084/3100).")
                     it.setForeground(QBrush(QColor("#999999")))
                 self.list.addItem(it)
         finally:
@@ -277,7 +280,7 @@ class BodyChecklist(QWidget):
                 it.setCheckState(Qt.CheckState.Checked if it.data(Qt.ItemDataRole.UserRole)[1] in active
                                  else Qt.CheckState.Unchecked)
             for n, r in enumerate(missing):
-                it = QListWidgetItem(f"{ref_text(r.label, r.kb)} (no existe en la geometría)")
+                it = QListWidgetItem(f"{ref_text(r.label, r.kb)} (not in the geometry)")
                 it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
                 it.setCheckState(Qt.CheckState.Checked)
                 it.setForeground(QBrush(QColor("#b42318")))
@@ -336,7 +339,7 @@ class BodyChecklist(QWidget):
             from PySide6.QtWidgets import QToolTip
 
             QToolTip.showText(self.list.mapToGlobal(self.list.visualItemRect(item).center()),
-                              "Un cuerpo vacío no puede formar parte de un detector (IRETRN 3084/3100).", self.list)
+                              "A void body cannot be part of a detector (IRETRN 3084/3100).", self.list)
             return
         self.changed.emit(self.refs())
 
@@ -391,7 +394,7 @@ class BodyListEditor(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(3)
         self.table = QTableWidget(0, 1 + len(columns))
-        self.table.setHorizontalHeaderLabels(["Cuerpo"] + [c.title for c in columns])
+        self.table.setHorizontalHeaderLabels(["Body"] + [c.title for c in columns])
         for i, c in enumerate(columns, start=1):
             self.table.horizontalHeaderItem(i).setToolTip(c.tooltip)
             self.table.setColumnWidth(i, c.width)
@@ -402,9 +405,9 @@ class BodyListEditor(QWidget):
         self.table.itemSelectionChanged.connect(self._on_selection)
         lay.addWidget(self.table)
         btns = QHBoxLayout()
-        self.btn_add = QPushButton("Añadir")
+        self.btn_add = QPushButton("Add")
         self.btn_add.clicked.connect(self.add_row)
-        self.btn_remove = QPushButton("Quitar")
+        self.btn_remove = QPushButton("Remove")
         self.btn_remove.clicked.connect(self._remove)
         btns.addWidget(self.btn_add)
         btns.addWidget(self.btn_remove)
@@ -464,7 +467,7 @@ class BodyListEditor(QWidget):
                 w.addItem(text, val)
             i = next((k for k in range(w.count()) if _same_value(w.itemData(k), v)), -1)
             if i < 0:
-                w.addItem(f"{v} (no válido)", v)
+                w.addItem(f"{v} (not valid)", v)
                 i = w.count() - 1
             w.setCurrentIndex(i)
             w.currentIndexChanged.connect(lambda _i, r=r, c=c, w=w: self._on_value(r, c, w.currentData()))
@@ -564,8 +567,8 @@ class BinsEdit(QWidget):
         self._strict_max = strict_max
         lay.addWidget(self.spin)
         self.scale = QComboBox()
-        self.scale.addItem("lineal", 1)
-        self.scale.addItem("logarítmica", -1)
+        self.scale.addItem("linear", 1)
+        self.scale.addItem("logarithmic", -1)
         self.scale.setVisible(allow_log)
         lay.addWidget(self.scale)
         lay.addStretch(1)
@@ -584,10 +587,10 @@ class BinsEdit(QWidget):
             high = self._strict_max and abs(int(n)) > self.spin.maximum()
             self.spin.setStyleSheet("QSpinBox { background: #f8d7da; }" if low or high else "")
             if low:
-                self.spin.setToolTip(f"El .in dice {int(n)}: penhmain se detendría. Elija otro número.")
+                self.spin.setToolTip(f"The .in says {fmt_int(int(n))}: penhmain would stop. Choose another number.")
             elif high:
-                self.spin.setToolTip(f"El .in dice {abs(int(n))}: penhmain admite como mucho {self.spin.maximum()}. "
-                                     "Elija otro número.")
+                self.spin.setToolTip(f"The .in says {fmt_int(abs(int(n)))}: penhmain accepts at most "
+                                     f"{fmt_int(self.spin.maximum())}. Choose another number.")
             else:
                 self.spin.setToolTip("")
         finally:
@@ -633,10 +636,11 @@ class NameEdit(QLineEdit):
 # Tiempo con unidades (TIME): de segundos a semanas
 # ---------------------------------------------------------------------------------------------------------------------
 
-TIME_UNITS: tuple[tuple[str, float], ...] = (("s", 1.0), ("min", 60.0), ("h", 3600.0), ("días", 86400.0),
-                                             ("semanas", 604800.0))
+TIME_UNITS: tuple[tuple[str, float], ...] = (("s", 1.0), ("min", 60.0), ("h", 3600.0), ("days", 86400.0),
+                                             ("weeks", 604800.0))
 MAX_TIME = 1.0e9  # s: unos 31,7 años (lo que pidió Rafael como máximo)
 TIME_UNIT_KEY = "trabajo/unidad_tiempo"
+OLD_TIME_UNITS = {"días": "days", "semanas": "weeks"}  # unit names saved in the settings before 0.18.0
 
 
 def _short_number(v: float) -> str:
@@ -670,7 +674,7 @@ class DurationEdit(QWidget):
         self.unit = QComboBox()
         for name, factor in TIME_UNITS:
             self.unit.addItem(name, factor)
-        self.unit.setToolTip("Unidad del tiempo (en el .in va en segundos)")
+        self.unit.setToolTip("Time unit (the .in gives the time in seconds)")
         lay.addWidget(self.edit)
         lay.addWidget(self.unit)
         saved = self._load_unit()
@@ -688,9 +692,10 @@ class DurationEdit(QWidget):
 
     def _load_unit(self) -> str:
         try:
-            return str(self._store().value(TIME_UNIT_KEY, "") or "")
+            saved = str(self._store().value(TIME_UNIT_KEY, "") or "")
         except Exception:  # noqa: BLE001 - sin ajustes, en segundos
             return ""
+        return OLD_TIME_UNITS.get(saved, saved)
 
     @property
     def factor(self) -> float:
@@ -723,7 +728,7 @@ class DurationEdit(QWidget):
             from ..core.numfmt import fmt_num
 
             years = self.maximum / 3.15576e7
-            msg = (f"Como mucho {self.maximum:.0e} s ({fmt_num(years, 3)} años)".replace("e+0", "e")
+            msg = (f"At most {self.maximum:.0e} s ({fmt_num(years, 3)} years)".replace("e+0", "e")
                    .replace("1e9", "10⁹"))
             self.edit.setStyleSheet("QLineEdit { background: #f8d7da; }")
             self.edit.setToolTip(msg)

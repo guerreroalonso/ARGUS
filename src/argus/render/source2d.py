@@ -145,6 +145,60 @@ def source_mask(points: np.ndarray, body: np.ndarray, src: SourceDef, active: se
     return inside
 
 
+def _lattice_step(target: float) -> float:
+    """El paso «redondo» (1, 2 o 5 × 10^n) más parecido a ``target`` (en proporción)."""
+    e = math.floor(math.log10(target))
+    best = min((m * 10.0 ** k for k in (e, e + 1) for m in (1.0, 2.0, 5.0)),
+               key=lambda v: abs(math.log(v / target)))
+    return float(best)
+
+
+def emission_lattice(res, region, target_px: float = 34.0, max_points: int = 400) -> np.ndarray:
+    """Dónde dibujar, sobre el corte, cómo emite una fuente extensa (0.22.0): puntos (a, b) del plano del corte que
+    están en la región de emisión ``region`` (lo que devuelve :func:`source_region`: caja ∩ cuerpos activos).
+
+    Son los nudos de una rejilla anclada al plano (en múltiplos de un paso «redondo», de unos ``target_px`` píxeles:
+    entre 0,65 y 1,6 veces),
+    así que no se mueven al desplazar la vista; un nudo se dibuja si y solo si penhmain puede generar una partícula en
+    él. Si la región es tan fina que ningún nudo cae dentro, unos cuantos de sus píxeles, repartidos. (0, 2) si no
+    hay región.
+    """
+    if region is None:
+        return np.zeros((0, 2))
+    rows, cols, mask = region
+    if not mask.any():
+        return np.zeros((0, 2))
+    view = res.view
+    w, h = res.width, res.height
+    scale = float(view.scale)
+    if not (math.isfinite(scale) and scale > 0):
+        return np.zeros((0, 2))
+    step = _lattice_step(target_px * scale)
+    # Los extremos (a, b) de los píxeles que cubre la región.
+    a_lo = view.center[0] + (cols.start - 0.5 * w) * scale
+    a_hi = view.center[0] + (cols.stop - 0.5 * w) * scale
+    b_hi = view.center[1] + (0.5 * h - rows.start) * scale
+    b_lo = view.center[1] + (0.5 * h - rows.stop) * scale
+    ia = np.arange(math.ceil(a_lo / step), math.floor(a_hi / step) + 1)
+    ib = np.arange(math.ceil(b_lo / step), math.floor(b_hi / step) + 1)
+    out = np.zeros((0, 2))
+    if len(ia) and len(ib) and len(ia) * len(ib) <= 250_000:
+        ga, gb = np.meshgrid(ia * step, ib * step)
+        px = np.floor(0.5 * w + (ga - view.center[0]) / scale).astype(np.int64) - cols.start
+        py = np.floor(0.5 * h - (gb - view.center[1]) / scale).astype(np.int64) - rows.start
+        ok = (px >= 0) & (px < mask.shape[1]) & (py >= 0) & (py < mask.shape[0])
+        ok[ok] = mask[py[ok], px[ok]]
+        out = np.column_stack([ga[ok], gb[ok]])
+    if not len(out):
+        yy, xx = np.nonzero(mask)
+        pick = np.linspace(0, len(yy) - 1, min(len(yy), 9)).astype(np.int64)
+        out = np.column_stack([view.center[0] + (xx[pick] + cols.start + 0.5 - 0.5 * w) * scale,
+                               view.center[1] + (0.5 * h - (yy[pick] + rows.start + 0.5)) * scale])
+    if len(out) > max_points:
+        out = out[np.linspace(0, len(out) - 1, max_points).astype(np.int64)]
+    return out
+
+
 @dataclass
 class DoseRegion:
     kind: str  # 'box', 'cylinder' (eje Z) o 'sphere' (centrada en el origen)

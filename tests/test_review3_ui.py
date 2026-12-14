@@ -111,10 +111,10 @@ def test_number_parsers_reject_non_finite_values():
     from argus.ui.source_panel import parse_energy, parse_number
 
     for text in ("1e400", "-1e400", "1E999", "1d400", "9" * 400):
-        with pytest.raises(ValueError, match="demasiado grande"):
+        with pytest.raises(ValueError, match="too large"):
             parse_number(text)
     for text in ("1e400", "1e400 MeV", "-1e999 keV"):
-        with pytest.raises(ValueError, match="demasiado grande"):
+        with pytest.raises(ValueError, match="too large"):
             parse_energy(text)
     assert parse_number("1e308") == 1e308 and parse_number("-2,5") == -2.5
     assert parse_energy("100 MeV") == 1e8
@@ -127,7 +127,7 @@ def test_overflowing_numbers_typed_in_the_panels_are_rejected(qtbot, window, cas
     _type(sp.pos[0], "1e400")
     sp.flush_pending()
     assert w.input.doc.first("SPOSIT").values == [0.0, 0.0, -100.0]
-    assert "demasiado grande" in sp.pos[0].toolTip() and sp.pos[0].text() == "0.0"
+    assert "too large" in sp.pos[0].toolTip() and sp.pos[0].text() == "0.0"
     w.set_plane("YZ")  # antes: la profundidad del corte pasaba a ser Inf
     assert math.isfinite(w.view.plane.depth)
     # Colocación de un módulo y ángulo de giro del panel Editar.
@@ -141,8 +141,8 @@ def test_overflowing_numbers_typed_in_the_panels_are_rejected(qtbot, window, cas
     _type(gp.rot_angle, "1e400")
     assert gp.rot_angle.value() == 90.0
     gp.btn_rotate.click()  # gira los 90° que se ven, no Inf
-    assert w.geo_ctrl.text != text and "Girar" in w.act_undo.text()
-    assert not [m for k, m in w._msgs if "no válido" in m]
+    assert w.geo_ctrl.text != text and "Rotate" in w.act_undo.text()
+    assert not [m for k, m in w._msgs if "Invalid" in m]
 
 
 def test_rotation_with_a_non_finite_angle_does_nothing(qtbot, window, case_dir):
@@ -214,8 +214,8 @@ def test_parinp_that_breaks_the_geometry_disables_editing(qtbot, window, stack_d
     w.input.edit("PARINP", lambda doc: sc.set_parinp(doc, vals))
     assert not w.session.ok
     gp = w.geo_panel
-    assert gp.kb is None and not gp.box_body.isVisible() and "Sin geometría" in gp.title.text()
-    assert "Módulo" not in w.props.toPlainText()
+    assert gp.kb is None and not gp.box_body.isVisible() and "No editable geometry" in gp.title.text()
+    assert "Module" not in w.props.toPlainText()
     for a in (w.act_add_body, w.act_delete_body, w.act_duplicate, w.act_wrap):
         assert not a.isEnabled(), a.text()
     assert w.act_save_geo_as.isEnabled() and w.act_undo.isEnabled()
@@ -341,7 +341,7 @@ def test_right_click_during_a_source_drag(qtbot, window, case_dir, monkeypatch):
         _mouse(v, MOVE, h + QPointF(dx, 30), N, N)
     assert not v.dragging and not w.input.in_live
     assert list(w.input.doc.first("SPOSIT").values) == during
-    assert "Mover la fuente" in w.act_undo.text() and w.input.dirty
+    assert "Move the source" in w.act_undo.text() and w.input.dirty
     _mouse(v, PRESS, QPointF(10, 10), L, L)
     _mouse(v, RELEASE, QPointF(10, 10), L, N)
     assert list(w.input.doc.first("SPOSIT").values) == during
@@ -358,7 +358,7 @@ def test_a_new_press_after_a_lost_release_ends_the_drag_first(qtbot, window, cas
     _mouse(v, PRESS, QPointF(10, 10), L, L)  # la suelta no llegó
     _mouse(v, RELEASE, QPointF(10, 10), L, N)
     assert not w.input.in_live and list(w.input.doc.first("SPOSIT").values) == during
-    assert "Mover la fuente" in w.act_undo.text()
+    assert "Move the source" in w.act_undo.text()
 
 
 def test_right_click_during_a_pan(qtbot, window, case_dir, monkeypatch):
@@ -614,7 +614,7 @@ def test_duplicate_or_wrap_a_body_of_a_plain_include(qtbot, window, tmp_path, mo
     w.act_wrap.trigger()
     assert w._dialogs == []
     infos = [m for k, m in w._msgs if k in ("information", "warning")]
-    assert len(infos) == 2 and all("INCLUDE" in m and "envolvente" not in m for m in infos)
+    assert len(infos) == 2 and all("INCLUDE" in m and "enclosure" not in m for m in infos)
 
 
 def test_duplicate_finds_the_element_by_identity(qtbot, window, tmp_path, monkeypatch):
@@ -678,13 +678,13 @@ def test_status_bar_after_undo_and_redo(qtbot, window, stack_dir):
     w.open_file(stack_dir / "stack.in")
     w._answers["queue"] = [SB.Yes]
     w.delete_body(w.session.geo.find_body("1").index)
-    assert "ocupa ahora su volumen" in w.statusBar().currentMessage()
+    assert "now occupies its volume" in w.statusBar().currentMessage()
     w.undo()
     msg = w.statusBar().currentMessage()
-    assert "Deshecho" in msg and "Eliminar el cuerpo 1" in msg and "ocupa ahora" not in msg
+    assert "Undone" in msg and "Delete the body 1" in msg and "now occupies" not in msg
     w.redo()
     msg = w.statusBar().currentMessage()
-    assert "Rehecho" in msg and "Eliminar el cuerpo 1" in msg
+    assert "Redone" in msg and "Delete the body 1" in msg
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -771,7 +771,7 @@ def test_delete_refuses_before_asking(qtbot, window, tmp_path, monkeypatch):
     w.delete_body(m2)
     assert not [x for x in w._msgs if x[0] == "question"]
     infos = [x[1] for x in w._msgs if x[0] == "information"]
-    assert infos and "clon" in infos[0] and w.geo_ctrl.text == before
+    assert infos and "Clone" in infos[0] and w.geo_ctrl.text == before
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -794,8 +794,8 @@ def test_sbody_references_outside_the_list_are_kept(qtbot, window, case_dir):
 
     extra = [it for it in items() if it.data(ROLE_REF)[0] == "ref"]
     assert len(extra) == 2 and all(it.checkState() == Qt.CheckState.Checked for it in extra)
-    assert "envolvente" in extra[0].text().lower() and "no existe" in extra[1].text()
-    assert w.source_panel.bodies_hint.text().count("2 cuerpos")  # los dos cuentan
+    assert "enclosure" in extra[0].text().lower() and "not in the geometry" in extra[1].text()
+    assert w.source_panel.bodies_hint.text().count("2 checked bodies")  # los dos cuentan
     one = next(it for it in items() if it.data(ROLE_REF) == ("kb", g.find_body("1").index))
     one.setCheckState(Qt.CheckState.Checked)  # marcar otro cuerpo no borra los de fuera de la lista
     w.source_panel.flush_pending()

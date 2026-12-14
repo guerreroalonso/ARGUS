@@ -40,7 +40,7 @@ def test_a_file_that_cannot_be_understood_does_not_stop_the_scan(tmp_path, monke
     monkeypatch.setattr(D, "_add_slices", picky)
     series = scan_folder(tmp_path)
     assert len(series) == 1 and series[0].ok and series[0].nslices == 5
-    assert series[0].unreadable == 1 and any("no se ha podido leer" in n for n in series[0].notes)
+    assert series[0].unreadable == 1 and any("1 file of the series could not be read" in n for n in series[0].notes)
 
 
 def test_files_without_preamble_are_read(tmp_path):
@@ -64,14 +64,14 @@ def test_localizers_are_left_out_or_refused(tmp_path):
     _edit(loc, ImageType=["ORIGINAL", "PRIMARY", "LOCALIZER"], ImageOrientationPatient=[1, 0, 0, 0, 0, -1],
           SOPInstanceUID=pydicom.uid.generate_uid())
     s = scan_folder(tmp_path / "a")[0]
-    assert s.ok and s.nslices == 6 and s.localizers == 1 and any("localización" in n for n in s.notes)
+    assert s.ok and s.nslices == 6 and s.localizers == 1 and any("localizer" in n for n in s.notes)
     # Una serie con solo localizadores no es un volumen.
     only = tmp_path / "b"
     only.mkdir()
     shutil.copy2(loc, only / "LOC")
     _edit(only / "LOC", SeriesInstanceUID=pydicom.uid.generate_uid())
     s = scan_folder(only)[0]
-    assert not s.ok and "localización" in s.problems[0]
+    assert not s.ok and "localizer" in s.problems[0]
 
 
 def test_values_that_are_not_hounsfield_units_are_refused(tmp_path):
@@ -84,7 +84,7 @@ def test_values_that_are_not_hounsfield_units_are_refused(tmp_path):
     for p in paths:  # capturas de pantalla dentro de una «serie» de TAC
         _edit(p, SOPClassUID="1.2.840.10008.5.1.4.1.1.7")
     s = scan_folder(tmp_path / "b")[0]
-    assert not s.ok and "No son imágenes de TAC" in s.problems[0]
+    assert not s.ok and "These are not CT images" in s.problems[0]
 
 
 def test_an_enhanced_ct_with_one_frame_is_accepted(tmp_path):
@@ -103,21 +103,21 @@ def test_a_nearly_axial_series_is_treated_as_axial(tmp_path):
     tilt = 5e-4  # esto sí es un giro (0,03°): se conserva
     _series(tmp_path / "b", iop=(1, tilt, 0, -tilt, 1, 0))
     s = scan_folder(tmp_path / "b")[0]
-    assert any("oblicuos" in n for n in s.notes) and not np.array_equal(read_series(s).rotation, np.eye(3))
+    assert any("oblique" in n for n in s.notes) and not np.array_equal(read_series(s).rotation, np.eye(3))
 
 
 def test_duplicate_files_are_used_once(tmp_path):
     paths = _series(tmp_path / "a")
     shutil.copy2(paths[3], tmp_path / "a" / "copia")
     s = scan_folder(tmp_path / "a")[0]
-    assert s.ok and s.nslices == 6 and s.duplicates == 1 and any("repetido" in n for n in s.notes)
+    assert s.ok and s.nslices == 6 and s.duplicates == 1 and any("duplicate" in n for n in s.notes)
 
 
 def test_a_single_slice_takes_its_thickness(tmp_path):
     _series(tmp_path / "a", nslices=1, dz=3.0)
     s = scan_folder(tmp_path / "a")[0]
-    assert s.ok and s.slice_spacing == pytest.approx(3.0) and "1 corte " in s.label()
-    assert any("Un solo corte" in n for n in s.notes)
+    assert s.ok and s.slice_spacing == pytest.approx(3.0) and "1 slice " in s.label()
+    assert any("A single slice" in n for n in s.notes)
 
 
 def test_padding_and_values_below_air_become_air(tmp_path):

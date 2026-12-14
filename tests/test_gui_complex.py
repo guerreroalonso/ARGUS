@@ -106,7 +106,7 @@ def test_modify_is_one_undo_step(qtbot, window, chair):  # noqa: F811
     assert w.geo_ctrl.dirty and "X-SCALE=(+2.500000000000000E+00,   0)" in after
     assert [a for a, b in zip(before.splitlines(), after.splitlines()) if a != b] == [before.splitlines()[6]]
     assert cw.sel == 0 and t.rows["X-SCALE"].value.text() == "+2.500000000000000E+00"
-    assert "X-SCALE=(+2.500000000000000E+00" in cw.text.toPlainText() and "reescrito" in cw.status.text()
+    assert "X-SCALE=(+2.500000000000000E+00" in cw.text.toPlainText() and "rewritten" in cw.status.text()
     w.undo()
     assert w.geo_ctrl.text == before and t.rows["X-SCALE"].value.text() == "+2.000000000000000E+00"
     assert "X-SCALE=(+2.000000000000000E+00" in cw.text.toPlainText().splitlines()[6]
@@ -159,7 +159,7 @@ def test_delete_refuses_what_others_use(qtbot, window, chair):  # noqa: F811
     cw = _enter(w, qtbot)
     before = w.geo_ctrl.text
     cw.tab_widgets[bk.TAB_SURFACE].buttons["delete"].click()
-    assert w.geo_ctrl.text == before and not w.geo_ctrl.dirty and "lo usa BODY (1)" in cw.status.text()
+    assert w.geo_ctrl.text == before and not w.geo_ctrl.dirty and "is used by BODY (1);" in cw.status.text()
 
 
 def test_duplicate_gets_a_free_label_and_goes_after(qtbot, window, chair):  # noqa: F811
@@ -172,7 +172,7 @@ def test_duplicate_gets_a_free_label_and_goes_after(qtbot, window, chair):  # no
     t.buttons["add"].click()  # «Duplicate» de SURFACE (1)
     doc = w.session.doc
     assert cw.sel == 1 and bk.block_title(doc.elements[1]) == "SURFACE (205)"
-    assert "ya existe" in cw.status.text() and t.label.text() == "205"
+    assert "already exists" in cw.status.text() and t.label.text() == "205"
 
 
 def test_preview_while_typing_and_cancel(qtbot, window, chair):  # noqa: F811
@@ -191,7 +191,7 @@ def test_preview_while_typing_and_cancel(qtbot, window, chair):  # noqa: F811
     qtbot.waitUntil(lambda: cw.preview is not None, timeout=3000)
     assert w.view.session is cw.preview.session and w.view3d.session is cw.preview.session
     assert w.session is committed and not w.geo_ctrl.dirty  # nada aplicado
-    assert "MATERIAL(   3)" in cw.text.toPlainText() and "Vista previa" in cw.status.text()
+    assert "MATERIAL(   3)" in cw.text.toPlainText() and "Preview" in cw.status.text()
     b.buttons["cancel"].click()
     assert cw.preview is None and w.view.session is committed and b.material.text() == "1"
     assert "MATERIAL(   3)" not in cw.text.toPlainText()
@@ -200,7 +200,7 @@ def test_preview_while_typing_and_cancel(qtbot, window, chair):  # noqa: F811
     b.t_surf.delete()
     b.t_mod.field.setText("6")  # un módulo de después: «no está definido antes»
     b.t_mod.add()
-    qtbot.waitUntil(lambda: "no se podría" in cw.status.text(), timeout=3000)
+    qtbot.waitUntil(lambda: "it could not be done" in cw.status.text(), timeout=3000)
     assert cw.preview is None and w.view.session is committed
 
 
@@ -237,7 +237,7 @@ def test_manual_edit_fixes_a_geometry_opened_with_errors(qtbot, window, tmp_path
     w.open_file(bad, with_input=False)
     assert w.geo_ctrl is None and not w.session.ok
     cw = _enter(w, qtbot)
-    assert "PENGEOM no acepta" in cw.status.text() and not cw.tab_widgets[bk.TAB_BODY].buttons["new"].isEnabled()
+    assert "PENGEOM does not accept" in cw.status.text() and not cw.tab_widgets[bk.TAB_BODY].buttons["new"].isEnabled()
     assert cw.text._errors  # la línea del error, marcada
     cw.btn_manual.click()
     cw.text.setPlainText(cw.text.toPlainText().replace("SURFACE (   9), SIDE", "SURFACE (   1), SIDE"))
@@ -264,7 +264,7 @@ def test_relabel_navigation_and_moving_blocks(qtbot, window, chair):  # noqa: F8
     cw._on_line_clicked(line)
     for _ in range(i):
         cw.move_block(-1)
-    assert "no está definida" in cw.status.text()  # PENGEOM: las superficies tienen que estar antes
+    assert "is not defined" in cw.status.text()  # PENGEOM: las superficies tienen que estar antes
     w._answers["question"] = QMessageBox.StandardButton.Yes
     cw.relabel()
     doc = w.session.doc
@@ -272,7 +272,7 @@ def test_relabel_navigation_and_moving_blocks(qtbot, window, chair):  # noqa: F8
     for b in geo.bodies:
         if b.origin == "user" and b.document is doc and b.element is not None:
             assert int(b.element.label) == b.index
-    assert "MODULE  (   6)   seat and legs" in w.geo_ctrl.text and "renumeradas" in cw.status.text()
+    assert "MODULE  (   6)   seat and legs" in w.geo_ctrl.text and "renumbered" in cw.status.text()
 
 
 def test_build_a_new_geometry_from_nothing(qtbot, window, tmp_path, monkeypatch):  # noqa: F811
@@ -349,7 +349,7 @@ def test_the_in_follows_blocks_added_before_its_bodies(qtbot, window, tmp_path):
     assert w.session.ok and bk.block_title(w.session.doc.elements[cw.sel]) == "BODY (4)"
     after = w.input.doc.text()
     assert "DSMAX  2 0.0001" in after and "DSMAX  3 0.0001" in after and "DSMAX  4 0.0002" in after
-    assert "En el .in" in cw.status.text()
+    assert "In the .in" in cw.status.text()
     w.undo()
     assert w.input.doc.text() == in_before and not any(
         bk.block_title(el) == "BODY (4)" for el in w.session.doc.elements if bk.block_tab(el))
@@ -407,7 +407,7 @@ def test_delete_asks_when_the_in_names_the_body(qtbot, window, tmp_path):  # noq
     w._answers["question"] = QMessageBox.StandardButton.Yes
     m.buttons["delete"].click()
     assert "MODULE  (   3)" not in w.geo_ctrl.text and "DSMAX  3" not in w.input.doc.text()
-    assert "En el .in" in cw.status.text()
+    assert "In the .in" in cw.status.text()
     w.undo()
     assert w.geo_ctrl.text == before and "DSMAX  3" in w.input.doc.text()
 
@@ -420,7 +420,7 @@ def test_f6_and_the_view_menu_toggle_the_tab(qtbot, window, chair):  # noqa: F81
     w.act_complex.trigger()
     assert w.central.currentIndex() == 0 and not w.complex.active
     assert w.act_complex.shortcut().toString() == "F6"
-    assert w.central.tabText(1) == "Geometrías complejas (PenGeomJar)"
+    assert w.central.tabText(1) == "Complex geometries (PenGeomJar)"
 
 
 END_LINE = "END      " + "0" * 55 + "\n"
@@ -495,7 +495,7 @@ def test_undo_reloads_a_block_that_changed(qtbot, window, chair):  # noqa: F811
     t._changed()
     w.undo()  # el bloque cambia: lo escrito no puede quedarse (Modify desharía el «deshacer»)
     assert t.rows["X-SCALE"].value.text() == "+2.000000000000000E+00" and t.desc.text() == "leg (cylinder)"
-    assert "se ha vuelto a cargar" in cw.status.text() and not t.buttons["cancel"].isEnabled()
+    assert "it has been reloaded" in cw.status.text() and not t.buttons["cancel"].isEnabled()
 
 
 def test_clicks_in_the_text_keep_what_is_being_typed(qtbot, window, chair):  # noqa: F811

@@ -51,11 +51,11 @@ def test_calibration_problems_and_warnings():
     cal.tissues[3].composition = None
     cal.tissues[3].penelope_id = 301
     probs = cal.problems()
-    assert any("positivas" in p for p in probs) and any("1 a 300" in p for p in probs)
+    assert any("mass fractions must be positive" in p for p in probs) and any("from 1 to 300" in p for p in probs)
     cal = preset("schneider5")
     cal.curve = [(-500.0, 0.5), (500.0, 1.3)]
     w = cal.warnings()
-    assert any("-500 HU" in x and "0,5 g/cm³" in x for x in w) and any("500 HU" in x for x in w)
+    assert any("-500 HU" in x and "0.5 g/cm³" in x for x in w) and any("500 HU" in x for x in w)
 
 
 # -- densidad media, ficha y materiales.txt --------------------------------------------------------------
@@ -78,7 +78,7 @@ def test_the_mat_density_is_the_mean_of_its_voxels(tmp_path):
         assert tissues[n].voxel_density == pytest.approx(mean, rel=1e-5)
         steps = penhmat_steps(tissues[n], density=tissues[n].voxel_density)
         if t.composition:
-            assert f"Densidad: {tissues[n].voxel_density:.6g} g/cm³" in steps
+            assert f"Density: {tissues[n].voxel_density:.6g} g/cm³" in steps
 
 
 def test_the_card_has_no_patient_or_study_data(tmp_path):
@@ -171,7 +171,7 @@ def test_a_tiny_body_inside_the_ct_box_is_found(tmp_path):
     assert geo.ok, [d.message for d in geo.diagnostics][:3]
     kb = geo.find_body("1").index
     check = check_ct_box(geo, Locator(geo), built.frame, kb)
-    assert not check.ok and "«9»" in check.message
+    assert not check.ok and "“9”" in check.message
     assert _geometry_with_ct  # (el mismo módulo de pruebas que las demás)
 
 
@@ -184,14 +184,14 @@ def test_warnings_for_protons_with_the_ct():
     assert not hadron_warnings(preset("schneider5"))
     # Sin partir por densidad, el agua de densidad variable da alcances mal; partiéndola, solo se avisa de que
     # todo es agua.
-    assert any("Agua" in w and "alcances" in w for w in hadron_warnings(preset("agua"), "none"))
-    assert not any("alcances" in w for w in hadron_warnings(preset("agua"), "auto"))
+    assert any("Water" in w and "ranges" in w for w in hadron_warnings(preset("agua"), "none"))
+    assert not any("ranges" in w for w in hadron_warnings(preset("agua"), "auto"))
     # Los tejidos de la lista de PENELOPE con composición conocida se generan con la opción 1 (densidad de sus
     # vóxeles): no tienen la densidad fija de la lista.
-    assert not any("densidad fija" in w for w in hadron_warnings(preset("penelope")))
+    assert not any("fixed density" in w for w in hadron_warnings(preset("penelope")))
     cal = preset("penelope")
     cal.tissues[1].penelope_id = 250  # uno que ARGUS no sabe componer: opción 2, densidad de la lista
-    assert any("densidad fija" in w for w in hadron_warnings(cal))
+    assert any("fixed density" in w for w in hadron_warnings(cal))
 
 
 def test_materiales_txt_mentions_the_setup_time_with_protons(tmp_path):
@@ -213,8 +213,8 @@ def test_materiales_txt_mentions_the_setup_time_with_protons(tmp_path):
     rows = materials_table(doc, geo, folder)
     with_p = materials_txt(rows, "caso.in", geo, "g.geo", hadrons=True)
     # 33 s por elemento de cada material del TAC: 3 + 5 + 4 + 5 + 6 = 23 elementos, unos 13 minutos.
-    assert "13 minutos antes de la primera lluvia" in with_p and "¿Cambiar Fcb y Wcb" in with_p
-    assert "CTTRACK" in with_p and "pulmón" in with_p  # sin partir por densidad, se avisa (ADR-010, ADR-011)
-    assert "minutos antes" not in materials_txt(rows, "caso.in", geo, "g.geo", hadrons=False)
+    assert "13 minutes before the first shower" in with_p and "Change Fcb and Wcb" in with_p
+    assert "CTTRACK" in with_p and "after much lung" in with_p  # sin partir por densidad, se avisa (ADR-010, ADR-011)
+    assert "minutes before" not in materials_txt(rows, "caso.in", geo, "g.geo", hadrons=False)
     fixed = materials_txt(rows, "caso.in", geo, "g.geo", hadrons=True, cttrack_fixed=True)
-    assert "con CTTRACK corregido" in fixed and "pulmón" not in fixed
+    assert "with CTTRACK fixed" in fixed and "after much lung" not in fixed

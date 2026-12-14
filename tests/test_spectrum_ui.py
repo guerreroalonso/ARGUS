@@ -68,7 +68,7 @@ def test_from_a_single_energy_to_a_spectrum_file(qtbot, window, tmp_path, monkey
 
     monkeypatch.setattr(w, "_exec_dialog", drive)
     w.edit_spectrum()
-    assert seen["start"] and "3 intervalos" in seen["preview"]
+    assert seen["start"] and "3 bins" in seen["preview"]
     d = _doc(w)
     assert d.ok and d.first("SENERG") is None
     rows = [(float(x.values[0]), float(x.values[1])) for x in d.find("SPECTR")]
@@ -92,11 +92,11 @@ def test_import_preview_options_and_penhmain_series(qtbot):
     dlg = SpectrumImportDialog(None, data, particle=4)  # la fuente es de protones; el espectro, de fotones
     qtbot.addWidget(dlg)
     names = [dlg.series.itemText(i) for i in range(dlg.series.count())]
-    assert any(n.startswith("fotones") for n in names) and any("(vacía)" in n for n in names)
-    dlg.series.setCurrentIndex(next(i for i, n in enumerate(names) if n.startswith("fotones")))
+    assert any(n.startswith("photons") for n in names) and any("(empty)" in n for n in names)
+    dlg.series.setCurrentIndex(next(i for i, n in enumerate(names) if n.startswith("photons")))
     res = dlg.result()
-    assert res is not None and res.particle == 2 and "es de protones" in dlg.info.text()
-    empty = next(i for i, n in enumerate(names) if "(vacía)" in n)
+    assert res is not None and res.particle == 2 and "the source emits protons" in dlg.info.text()
+    empty = next(i for i, n in enumerate(names) if "(empty)" in n)
     dlg.series.setCurrentIndex(empty)
     assert dlg.result() is None and not dlg.buttons.button(dlg.buttons.StandardButton.Ok).isEnabled()
     # Una tabla: se puede cambiar cómo se entienden las columnas y se ve al momento.
@@ -122,7 +122,7 @@ def test_spectrum_editor_saves_and_imports(qtbot, tmp_path, monkeypatch):
     monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: (str(target), ""))
     dlg._save()
     text = target.read_text("utf-8")
-    assert "# unidad: MeV" in text and "\n48\t0.4\n" in text
+    assert "# unit: MeV" in text and "\n48\t0.4\n" in text
     # Otro editor lo importa (con su vista previa) y queda igual.
     other = SpectrumDialog(None, [(1e6, 1.0), (2e6, -1.0)], True, kparp=4, settings=app_settings())
     qtbot.addWidget(other)

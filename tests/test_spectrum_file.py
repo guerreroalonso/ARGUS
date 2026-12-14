@@ -23,9 +23,9 @@ def _rows(text: str, particle: int | None = None, **opts):
 def test_argus_format_round_trip():
     rows = [(90e6, 0.1), (95e6, 0.3), (100e6, -1.0)]
     text = sf.format_spectrum(rows, False, "MeV", "SOBP de prueba")
-    assert "# unidad: MeV" in text and "# tipo: continuo" in text and "\n90\t0.1\n" in text
+    assert "# unit: MeV" in text and "# type: continuous" in text and "\n90\t0.1\n" in text
     data, opt, conv = _rows(text)
-    assert data.what == "Espectro de ARGUS" and (opt.unit, opt.kind, opt.position, opt.value) == \
+    assert data.what == "ARGUS spectrum" and (opt.unit, opt.kind, opt.position, opt.value) == \
         ("MeV", "continuous", "edge", "probability")
     assert conv.error is None and not conv.lines
     assert conv.rows == [(90e6, pytest.approx(0.25)), (95e6, pytest.approx(0.75)), (100e6, -1.0)]
@@ -51,7 +51,7 @@ def test_spreadsheet_tables():
     assert _rows("1e8 1\n1.5e8 1\n")[1].unit == "eV"
     # La última fila con valor: su intervalo mide lo mismo que el anterior (se dice).
     _, _, conv = _rows("1 1\n2 1\n3 2\n", particle=4)
-    assert conv.rows[-1] == (4e6, -1.0) and any("mide lo mismo" in n for n in conv.notes)
+    assert conv.rows[-1] == (4e6, -1.0) and any("as wide as the previous one" in n for n in conv.notes)
 
 
 def test_density_at_bin_centers():
@@ -74,20 +74,20 @@ def test_three_columns_with_both_edges():
     assert opt.position == "edges"
     assert conv.rows == [(1e6, pytest.approx(0.25)), (2e6, pytest.approx(0.5)), (3e6, 0.0), (4e6, pytest.approx(0.25)),
                          (5e6, -1.0)]
-    assert any("hueco" in n for n in conv.notes)
+    assert any("gap" in n for n in conv.notes)
     # Sin títulos también se reconocen por los números; «E P σ» no.
     assert _rows("1 2 5\n2 3 10\n", particle=4)[1].position == "edges"
     assert _rows("90 0.1 0.01\n95 0.3 0.02\n100 -1 0\n", particle=4)[1].position == "edge"
     _, _, bad = _rows("1 3 5\n2 4 5\n", particle=4, position="edges")
-    assert bad.error and "solapan" in bad.error
+    assert bad.error and "overlap" in bad.error
 
 
 def test_spectrum_lines_of_another_input():
     text = ("TITLE  Un caso\nSKPAR  4\nSPECTR 1.0E8 0.2686   [la energía máxima repetida]\nSPECTR 9.0E7 0.5\n"
             "SPECTR 1.0E8 -1\nSPOSIT 0 0 0\nSLINES 5 5\n")
     data, opt, conv = _rows(text)
-    assert data.what.startswith("Líneas SPECTR") and opt.unit == "eV" and not conv.lines
-    assert any("no las admite juntas" in n for n in conv.notes)  # las SLINES de después no cuentan
+    assert data.what.startswith("SPECTR/SLINES lines") and opt.unit == "eV" and not conv.lines
+    assert any("does not accept both" in n for n in conv.notes)  # las SLINES de después no cuentan
     # Como penhmain (SORT2 conserva el orden de las energías iguales): 26,9 % exactamente a 100 MeV.
     info = analyze_spectrum(conv.rows, False)
     ref = analyze_spectrum([(1.0e8, 0.2686), (9.0e7, 0.5), (1.0e8, -1.0)], False)
@@ -96,11 +96,11 @@ def test_spectrum_lines_of_another_input():
 
 
 def test_lines():
-    data, opt, conv = _rows("# tipo: líneas\n# unidad: keV\n1173.2 0.9985\n1332.5 0.9998\n1332.5 0.0002\n")
+    data, opt, conv = _rows("# type: lines\n# unit: keV\n1173.2 0.9985\n1332.5 0.9998\n1332.5 0.0002\n")
     assert conv.lines and len(conv.rows) == 2 and conv.rows[1][1] == pytest.approx(1.0 / 1.9985)
-    assert any("repetidas" in n for n in conv.notes)
+    assert any("Repeated energies" in n for n in conv.notes)
     e = np.linspace(1.0, 300.0, 300)
-    text = "# tipo: líneas\n# unidad: keV\n" + "\n".join(f"{a} {1 + (i % 7)}" for i, a in enumerate(e))
+    text = "# type: lines\n# unit: keV\n" + "\n".join(f"{a} {1 + (i % 7)}" for i, a in enumerate(e))
     data, opt, conv = _rows(text)
     assert len(conv.rows) == 250 and sum(p for _, p in conv.rows) == pytest.approx(1.0)
     w = np.array([1 + (i % 7) for i in range(300)], dtype=float)
@@ -111,7 +111,7 @@ def test_lines():
 def test_too_many_bins_are_grouped_keeping_the_peak():
     e = np.linspace(1.0, 101.0, 1001)
     p = np.exp(-((e[:-1] - 80.0) / 0.5) ** 2) + 1e-4
-    text = "# unidad: MeV\n" + "\n".join(f"{a} {b}" for a, b in zip(e[:-1], p)) + f"\n{e[-1]} -1\n"
+    text = "# unit: MeV\n" + "\n".join(f"{a} {b}" for a, b in zip(e[:-1], p)) + f"\n{e[-1]} -1\n"
     data, opt, conv = _rows(text)
     assert len(conv.rows) == 250 and conv.rows[-1] == (pytest.approx(101e6), -1.0)
     lo = np.array([a for a, _ in conv.rows])
@@ -123,15 +123,15 @@ def test_too_many_bins_are_grouped_keeping_the_peak():
     assert q[zone].sum() == pytest.approx(ref, rel=1e-3)
     widths = np.diff(lo)[zone]
     assert widths.min() == pytest.approx(0.1e6)
-    assert any("se han juntado" in n for n in conv.notes)
+    assert any("have been merged" in n for n in conv.notes)
 
 
 def test_penhmain_spectra(tmp_path):
     data = sf.read_spectrum_file(RES / "caja" / "spc-impdet-01.dat")
-    assert data.from_penhmain and "detector de impacto" in data.what
+    assert data.from_penhmain and "impact-detector" in data.what
     names = [n for n, _p, _y in data.series]
     opt = sf.default_options(data, particle=2)
-    assert names[opt.series] == "fotones"
+    assert names[opt.series] == "photons"
     conv = sf.convert(data, opt)
     assert conv.error is None and conv.particle == 2 and not conv.lines
     i = opt.series
@@ -143,23 +143,23 @@ def test_penhmain_spectra(tmp_path):
     assert conv.rows[0][0] == pytest.approx(data.edges[nz[0]])
     assert conv.rows[-1][0] == pytest.approx(data.edges[nz[-1] + 1])
     # La partícula de la fuente elige la serie; si no tiene nada, la total o la que más tiene.
-    assert names[sf.default_options(data, particle=4).series] in ("total", "fotones")
+    assert names[sf.default_options(data, particle=4).series] in ("total", "photons")
     up = sf.read_spectrum_file(RES / "caja" / "energy-up.dat")
     assert sf.convert(up, sf.default_options(up, 1)).error is None
     # Un resultado que no es un espectro de energía no vale.
-    with pytest.raises(ValueError, match="no un espectro"):
+    with pytest.raises(ValueError, match="not an energy spectrum"):
         sf.read_spectrum_file(RES / "caja" / "depth-dose.dat")
 
 
 def test_errors_are_explained(tmp_path):
-    with pytest.raises(ValueError, match="no tiene filas"):
+    with pytest.raises(ValueError, match="has no rows"):
         sf.parse_table_text("Energía y probabilidad\nnada\n")
-    assert "cero" in _rows("1 0\n2 0\n3 -1\n", particle=4)[2].error
-    assert "una sola energía" in _rows("5 1\n", particle=4)[2].error
-    assert "repetidas" in _rows("1 1\n1 2\n", particle=4, position="center", value="probability")[2].error
+    assert "zero" in _rows("1 0\n2 0\n3 -1\n", particle=4)[2].error
+    assert "single energy" in _rows("5 1\n", particle=4)[2].error
+    assert "repeated energies" in _rows("1 1\n1 2\n", particle=4, position="center", value="probability")[2].error
     raw = tmp_path / "hoja.xlsx"
     raw.write_bytes(b"PK\x03\x04\x00\x00binario")
-    with pytest.raises(ValueError, match="no es un fichero de texto"):
+    with pytest.raises(ValueError, match="is not a text file"):
         sf.read_spectrum_file(raw)
     # UTF-16 de Excel («Texto Unicode»).
     f = tmp_path / "unicode.txt"
@@ -170,7 +170,18 @@ def test_errors_are_explained(tmp_path):
 
 def test_the_documented_example_with_its_explanations():
     # El ejemplo de la ayuda, copiado tal cual (con las explicaciones al lado de cada clave).
-    text = """# Espectro de la fuente (ARGUS)
+    text = """# Source energy spectrum for penhmain (ARGUS)
+# unit: MeV               eV, keV, MeV or GeV
+# type: continuous        continuous (SPECTR) or lines (SLINES)
+# energy: lower end       lower end of each bin, center or edges
+# value: probability      probability, density (per unit energy) or counts
+# E (MeV)  P
+90      0.10
+95      0.25
+100     -1                (continuous: the last row is the upper end of the spectrum)
+"""
+    # The example of the help before 0.18.0 (Spanish keys and values) is still read.
+    old = """# Espectro de la fuente (ARGUS)
 # unidad: MeV            eV, keV, MeV o GeV
 # tipo: continuo         continuo (SPECTR) o líneas (SLINES)
 # energía: borde         borde inferior de cada intervalo, centro o bordes
@@ -179,8 +190,11 @@ def test_the_documented_example_with_its_explanations():
 95      0.25
 100     -1               (continuo: la última fila es la energía máxima)
 """
-    data, opt, conv = _rows(text)
-    assert (data.unit, data.kind, data.position, data.value) == ("MeV", "continuous", "edge", "probability")
-    assert conv.rows == [(90e6, pytest.approx(0.10 / 0.35)), (95e6, pytest.approx(0.25 / 0.35)), (100e6, -1.0)]
-    data, _o, _c = _rows("# tipo: líneas\n# energía: centro\n# valor: densidad\n1 1\n")
-    assert (data.kind, data.position, data.value) == ("lines", "center", "density")
+    for example in (text, old):
+        data, opt, conv = _rows(example)
+        assert (data.unit, data.kind, data.position, data.value) == ("MeV", "continuous", "edge", "probability")
+        assert conv.rows == [(90e6, pytest.approx(0.10 / 0.35)), (95e6, pytest.approx(0.25 / 0.35)), (100e6, -1.0)]
+    for header in ("# type: lines\n# energy: center\n# value: density\n",
+                   "# tipo: líneas\n# energía: centro\n# valor: densidad\n"):
+        data, _o, _c = _rows(header + "1 1\n")
+        assert (data.kind, data.position, data.value) == ("lines", "center", "density")

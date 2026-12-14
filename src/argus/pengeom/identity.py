@@ -133,7 +133,7 @@ def geometry_change(old: CompiledGeometry, new: CompiledGeometry,
     if mapping is None:
         mapping = renumber_map(old, new)
     if old.nbodys != new.nbodys:
-        return f"pasa de {old.nbodys} a {new.nbodys} cuerpos y módulos"
+        return f"the number of bodies and modules goes from {old.nbodys} to {new.nbodys}"
 
     def mapped(kb: int) -> int:
         return (mapping.get(kb) or -1) if kb > 0 else 0
@@ -149,16 +149,16 @@ def geometry_change(old: CompiledGeometry, new: CompiledGeometry,
         nk = mapping.get(kb)
         name = body_title(old, kb)
         if nk is None:
-            return f"{name} ya no está"
+            return f"{name} is no longer there"
         a, b = old.body(kb), new.body(nk)
         if a.is_module != b.is_module or a.material != b.material:
-            return f"{name} cambia de material o de clase"
+            return f"{name} changes material or kind"
         if mapped(a.mother) != b.mother:
-            return f"{name} cambia de madre"
+            return f"{name} changes mother"
         if sorted(mapped(x) for x in a.daughters) != sorted(b.daughters) \
                 or sorted(mapped(x) for x in a.limiting) != sorted(b.limiting):
-            return f"{name} cambia de hijas o de limitantes"
+            return f"{name} changes daughters or limiting bodies"
         fa, fb = faces(old, a), faces(new, b)
         if len(fa) != len(fb) or any(x[1] != y[1] or not _close(x[0], y[0]) for x, y in zip(fa, fb, strict=True)):
-            return f"las superficies de {name} quedan en otro sitio"
+            return f"the surfaces of {name} end up somewhere else"
     return None

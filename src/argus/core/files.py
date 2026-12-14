@@ -54,7 +54,7 @@ def new_temp(target: Path):
             return tmp, open(tmp, "xb")  # lo cierra quien lo pide
         except FileExistsError:
             continue
-    raise FileExistsError(f"No se puede crear un fichero temporal junto a {target}")
+    raise FileExistsError(f"Cannot create a temporary file next to {target}")
 
 
 def publish_new(tmp: str | os.PathLike, target: str | os.PathLike) -> bool:
@@ -229,7 +229,7 @@ class FileChangedError(OSError):
     """Otro programa ha cambiado el fichero desde que se leyó o se guardó: no se ha escrito nada."""
 
     def __init__(self, path: str | os.PathLike):
-        super().__init__(errno.ESTALE, "Otro programa lo ha cambiado desde que se leyó o se guardó", str(path))
+        super().__init__(errno.ESTALE, "Another program has changed it since it was read or saved", str(path))
 
 
 def real_target(path: str | os.PathLike) -> Path:
@@ -242,13 +242,13 @@ def check_writable(path: str | os.PathLike) -> None:
     """Lanza OSError con el motivo si ``path`` no se va a poder escribir (antes de tocar nada)."""
     real = real_target(path)
     if real.is_dir():
-        raise IsADirectoryError(errno.EISDIR, "Es una carpeta", str(path))
+        raise IsADirectoryError(errno.EISDIR, "It is a folder", str(path))
     if not real.parent.is_dir():
-        raise FileNotFoundError(errno.ENOENT, "No existe la carpeta", str(real.parent))
+        raise FileNotFoundError(errno.ENOENT, "The folder does not exist", str(real.parent))
     if real.exists() and not os.access(real, os.W_OK):
-        raise PermissionError(errno.EACCES, "El fichero es de solo lectura", str(path))
+        raise PermissionError(errno.EACCES, "The file is read-only", str(path))
     if not os.access(real.parent, os.W_OK):
-        raise PermissionError(errno.EACCES, "No se puede escribir en la carpeta", str(real.parent))
+        raise PermissionError(errno.EACCES, "Cannot write in the folder", str(real.parent))
 
 
 @dataclass
@@ -353,7 +353,7 @@ def _restore_backups(jobs: list[_Job]) -> None:
 
 
 def _names(names: list[str]) -> str:
-    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " y " + names[-1]
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
 
 
 def _undo_saved(jobs: list[_Job], failed: _Job, exc: OSError, backup: bool) -> OSError:
@@ -371,16 +371,16 @@ def _undo_saved(jobs: list[_Job], failed: _Job, exc: OSError, backup: bool) -> O
         except OSError as e:
             stuck.append((j.path.name, e.strerror or str(e)))
     reason = exc.strerror or str(exc)
-    parts = [f"No se ha podido guardar {failed.path.name} ({reason})."]
+    parts = [f"Could not save {failed.path.name} ({reason})."]
     others = [n for n in reversed(back) if n != failed.path.name]
     if others:
-        s = "n" if len(others) > 1 else ""
-        parts.append(f"{_names(others)} ya se había{s} guardado y ha{s} vuelto a su versión anterior.")
+        have = "have" if len(others) > 1 else "has"
+        parts.append(f"{_names(others)} had already been saved and {have} been restored to the previous version.")
     for name, why in stuck:
-        where = f"la anterior está en {name}.bak" if backup else "la anterior se ha perdido"
-        parts.append(f"{name} no ha podido volver a su versión anterior ({why}): {where}.")
+        where = f"the previous version is in {name}.bak" if backup else "the previous version has been lost"
+        parts.append(f"{name} could not be restored to its previous version ({why}): {where}.")
     if not stuck:
-        parts.append("No ha cambiado ningún fichero.")
+        parts.append("No file has changed.")
     return SaveError(exc.errno or errno.EIO, " ".join(parts), str(failed.path))
 
 

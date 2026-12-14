@@ -26,7 +26,7 @@ class GammaDialog(QDialog):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("ARGUS · Índice gamma")
+        self.setWindowTitle("ARGUS · Gamma index")
         self.setModal(False)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, False)
         lay = QVBoxLayout(self)
@@ -53,8 +53,8 @@ class GammaDialog(QDialog):
         return dlg
 
     @classmethod
-    def show_1d(cls, parent, res: GammaResult, x, ref_y, name: str = "Posición (cm)",
-                ref_label: str = "Referencia") -> GammaDialog:
+    def show_1d(cls, parent, res: GammaResult, x, ref_y, name: str = "Position (cm)",
+                ref_label: str = "Reference") -> GammaDialog:
         dlg = cls.instance(parent)
         dlg.set_1d(res, np.asarray(x, dtype=np.float64), np.asarray(ref_y, dtype=np.float64), name, ref_label)
         dlg.show()
@@ -66,7 +66,7 @@ class GammaDialog(QDialog):
         dlg = cls.instance(parent)
         if res.gamma.ndim == 1:
             dlg.set_1d(res, np.asarray(axes[0], dtype=np.float64),
-                       None if ref is None else np.asarray(ref, dtype=np.float64), names[0], "Referencia")
+                       None if ref is None else np.asarray(ref, dtype=np.float64), names[0], "Reference")
         else:
             dlg.set_2d(res, [np.asarray(a, dtype=np.float64) for a in axes], list(names))
         dlg.show()
@@ -76,11 +76,11 @@ class GammaDialog(QDialog):
     # -- dibujo ---------------------------------------------------------------------------------
     def _header(self, res: GammaResult) -> None:
         if res.evaluated == 0:
-            self.info.setText(f"<b>{res.criteria}</b>: ningún punto de la referencia supera el umbral.")
+            self.info.setText(f"<b>{res.criteria}</b>: no reference point exceeds the threshold.")
             return
         self.info.setText(
-            f"<b>{res.criteria}</b><br>{res.passing:.1f} % de {res.evaluated} puntos con γ ≤ 1 · "
-            f"γ medio {res.mean:.2f} · γ máximo {res.maximum:.2f} · percentil 99: {res.p99:.2f}")
+            f"<b>{res.criteria}</b><br>{res.passing:.1f}% of {res.evaluated:,} points with γ ≤ 1 · "
+            f"mean γ {res.mean:.2f} · maximum γ {res.maximum:.2f} · 99th percentile: {res.p99:.2f}")
 
     def set_1d(self, res: GammaResult, x: np.ndarray, ref_y: np.ndarray | None, name: str, ref_label: str) -> None:
         self.result, self.axes, self.names = res, [x], [name]
@@ -94,16 +94,16 @@ class GammaDialog(QDialog):
             a0 = axs[0]
             a0.plot(x, ref_y, color=INK, label=ref_label)
             a0.set_ylabel(ref_label)
-            a0.set_title("Distribución de referencia", loc="left")
+            a0.set_title("Reference distribution", loc="left")
         ag = axs[-1]
         ok = np.isfinite(g)
         good = ok & (g <= 1.0)
         bad = ok & (g > 1.0)
         ag.axhline(1.0, color=INK_2, lw=0.8)
-        ag.plot(x[good], g[good], "o", ms=4, color=PASS_COLOR, label="γ ≤ 1 (pasa)")
-        ag.plot(x[bad], g[bad], "o", ms=4, color=FAIL_COLOR, label="γ > 1 (no pasa)")
+        ag.plot(x[good], g[good], "o", ms=4, color=PASS_COLOR, label="γ ≤ 1 (passes)")
+        ag.plot(x[bad], g[bad], "o", ms=4, color=FAIL_COLOR, label="γ > 1 (fails)")
         if (~ok).any():
-            ag.plot(x[~ok], np.zeros(int((~ok).sum())), "|", ms=6, color=MUTED, label="bajo el umbral")
+            ag.plot(x[~ok], np.zeros(int((~ok).sum())), "|", ms=6, color=MUTED, label="below the threshold")
         ag.set_ylabel("γ")
         ag.set_xlabel(name)
         ag.set_ylim(bottom=0)
@@ -129,10 +129,10 @@ class GammaDialog(QDialog):
         axm.set_aspect("equal", adjustable="box")
         axm.set_xlabel(names[0] if names else "u (cm)")
         axm.set_ylabel(names[1] if len(names) > 1 else "v (cm)")
-        axm.set_title("Índice gamma", loc="left")
+        axm.set_title("Gamma index", loc="left")
         axm.grid(False)
         cb = fig.colorbar(mesh, ax=axm, shrink=0.9, extend="max")
-        cb.set_label("γ (azul: pasa · rojo: no pasa)")
+        cb.set_label("γ (blue: passes · red: fails)")
         vals = g[ok]
         if len(vals):
             bins = np.linspace(0.0, top, 41)
@@ -141,8 +141,8 @@ class GammaDialog(QDialog):
             axh.axvline(1.0, color=INK_2, lw=0.8)
             axh.legend(loc="upper right")
         axh.set_xlabel("γ")
-        axh.set_ylabel("Puntos")
-        axh.set_title("Histograma", loc="left")
+        axh.set_ylabel("Points")
+        axh.set_title("Histogram", loc="left")
         self._gamma_ax = axm
         self.plot.draw()
 
@@ -162,7 +162,7 @@ class GammaDialog(QDialog):
             j = int(np.argmin(np.abs(self.axes[1] - y)))
             v = g[i, j]
             where = f"({self.axes[0][i]:.4g}, {self.axes[1][j]:.4g})"
-        self.plot.readout.setText(f"{where}: γ = {v:.3f}" if np.isfinite(v) else f"{where}: bajo el umbral")
+        self.plot.readout.setText(f"{where}: γ = {v:.3f}" if np.isfinite(v) else f"{where}: below the threshold")
 
 
 __all__ = ["GammaDialog"]

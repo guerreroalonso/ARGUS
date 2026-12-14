@@ -858,7 +858,7 @@ class RayTracer:
 
     def __init__(self, geo):
         if not geo.ok:
-            raise ValueError("La geometría no está compilada correctamente.")
+            raise ValueError("The geometry is not compiled correctly.")
         self.geo = geo
         self.nbodys = geo.nbodys
         t = locate_fast.build_tables(geo)
@@ -1004,12 +1004,12 @@ class RayTracer:
         return -g if g @ direction > 0 else g
 
 
-_WARMUP_GEO = """Esfera para compilar el trazador
+_WARMUP_GEO = """Sphere to compile the ray tracer
 0000000000000000000000000000000000000000000000000000000000000000
-SURFACE (   1)   esfera
+SURFACE (   1)   sphere
 INDICES=( 1, 1, 1, 0,-1)
 0000000000000000000000000000000000000000000000000000000000000000
-BODY    (   1)   esfera
+BODY    (   1)   sphere
 MATERIAL(   1)
 SURFACE (   1), SIDE POINTER=(-1)
 0000000000000000000000000000000000000000000000000000000000000000

@@ -88,10 +88,10 @@ def split_lines(text: str) -> list[str]:
     return split_records(text, RECORD_LENGTH)
 
 
-LONE_CR_INFO = ("El fichero tiene retornos de carro (CR) sueltos, sin salto de línea detrás (el primero, en esta "
-                "línea). PENGEOM (gfortran) termina la línea en un CR que esté en las 72 columnas que lee y toma lo "
-                "que sigue como la línea siguiente; más allá de la columna 72 lo ignora. ARGUS lo lee igual y numera "
-                "las líneas como PENGEOM (los CR que se ignoran se ven como «␍»).")
+LONE_CR_INFO = ("The file has lone carriage returns (CR) without a line feed after them (the first one is in this "
+                "line). PENGEOM (gfortran) ends the line at a CR within the 72 columns it reads and takes what follows "
+                "as the next line; beyond column 72 it ignores it. ARGUS reads it the same way and numbers the lines "
+                "as PENGEOM does (the ignored CRs are shown as “␍”).")
 
 
 class _Reader:
@@ -142,7 +142,7 @@ class _Reader:
 
 def _check_label(reader: _Reader, idx: int, rec: str, code: int) -> str:
     if rec[8] != "(" or rec[13] != ")":
-        reader.error(idx, "Formato de etiqueta incorrecto: se esperaba '(' en la columna 9 y ')' en la 14.",
+        reader.error(idx, "Incorrect label format: “(” expected in column 9 and “)” in column 14.",
                      code, "GEOMIN: Incorrect label format.")
         raise _Abort()
     return rec[9:13]
@@ -152,12 +152,12 @@ def _read_param(reader: _Reader, idx: int, rec: str) -> tuple[str, float, int, s
     try:
         kw, value, ipar, angle = read_record(rec, _PARAM_FMT)
     except NonFiniteFieldError as exc:
-        reader.error(idx, f"El valor no es un número finito ({exc}): PENGEOM lo leería sin avisar (Inf, NaN o un "
-                          "número fuera de rango, como 1.0E+999) y la geometría no tendría sentido. Escriba un número "
-                          "normal.")
+        reader.error(idx, f"The value is not a finite number ({exc}); PENGEOM would read it without warning (Inf, NaN "
+                          "or a number out of range, such as 1.0E+999) and the geometry would make no sense. Write an "
+                          "ordinary number.")
         raise _Abort() from None
     except FortranReadError as exc:
-        reader.error(idx, f"No se puede leer el valor numérico ({exc}).", 2075,
+        reader.error(idx, f"Cannot read the numerical value ({exc}).", 2075,
                      "GEOMIN: Wrong input format.")
         raise _Abort() from None
     unit = "RAD" if angle == ") RAD   " else "DEG"
@@ -168,10 +168,10 @@ def _warn_param_format(reader: _Reader, idx: int, rec: str) -> None:
     """Avisos de formato que PENGEOM acepta pero que suelen ser errores."""
     field = rec[9:31]
     if rec[8] != "(":
-        reader.warning(idx, "Falta '(' en la columna 9; PENGEOM lee el valor en las columnas 10-31.")
+        reader.warning(idx, "“(” is missing in column 9; PENGEOM reads the value in columns 10-31.")
     if field.strip() and "." not in field:
-        reader.warning(idx, "El valor no tiene punto decimal: con E22.15 PENGEOM aplica 15 decimales "
-                            "implícitos (p. ej. '250' se lee como 2.5E-13).")
+        reader.warning(idx, "The value has no decimal point; with E22.15 PENGEOM applies 15 implicit decimals (e.g. "
+                            "“250” is read as 2.5E-13).")
 
 
 def _read_transform(reader: _Reader, code_unknown: int) -> tuple[list[ParamLine], int]:
@@ -184,7 +184,7 @@ def _read_transform(reader: _Reader, code_unknown: int) -> tuple[list[ParamLine]
             return params, idx
         name = PARAM_KEYWORDS.get(kw)
         if name is None or name not in TRANSFORM_PARAMS:
-            reader.error(idx, f"Parámetro de transformación no reconocido: '{kw}'.", code_unknown,
+            reader.error(idx, f"Unrecognized transformation parameter: “{kw}”.", code_unknown,
                          "GEOMIN: What do you mean?", ichpar=ipar if ipar > 0 else None)
             raise _Abort()
         _warn_param_format(reader, idx, rec)
@@ -200,18 +200,18 @@ def _parse_surface(reader: _Reader, idx0: int, rec0: str, starred: bool) -> Surf
     try:
         vals = read_record(rec, _INDICES_FMT)
     except FortranReadError as exc:
-        reader.error(idx, f"Índices ilegibles ({exc}).", 2075, "GEOMIN: Wrong input format.")
+        reader.error(idx, f"Unreadable indices ({exc}).", 2075, "GEOMIN: Wrong input format.")
         raise _Abort() from None
     kw = vals[0]
     chars = [vals[1], vals[3], vals[5], vals[7], vals[9], vals[11]]
     kq = (vals[2], vals[4], vals[6], vals[8], vals[10])
     if chars[0] != "(" or chars[1] != "," or chars[2] != "," or chars[3] != "," or chars[4] != "," or chars[5] != ")":
-        reader.error(idx, "Formato incorrecto de los índices: se espera 'INDICES=( I, I, I, I, I)'.",
+        reader.error(idx, "Incorrect format of the indices: “INDICES=( I, I, I, I, I)” expected.",
                      2006, "GEOMIN: Incorrect format of surface indices.")
         raise _Abort()
     imode = max(abs(k) for k in kq)
     if imode > 1 or kw != KW_INDICES:
-        reader.error(idx, "Índices de superficie incorrectos (deben ser -1, 0 o 1).",
+        reader.error(idx, "Incorrect surface indices (they must be -1, 0 or 1).",
                      2007, "GEOMIN: Incorrect surface indices.")
         raise _Abort()
     el.indices = kq
@@ -228,18 +228,18 @@ def _parse_surface(reader: _Reader, idx0: int, rec0: str, starred: bool) -> Surf
             if name is None:
                 hint = ""
                 if kw.strip() and kw.strip() in {k.strip() for k in PARAM_KEYWORDS}:
-                    hint = " (la palabra debe ir alineada a la derecha en 8 columnas)"
+                    hint = " (the word must be right-aligned in 8 columns)"
                 elif kw == KW_ONES:  # (décima revisión: la mutación más frecuente del fuzzer frente a GEOMIN)
-                    hint = (" (una línea de unos solo va en una superficie implícita; en la reducida, el giro y el "
-                            "desplazamiento son sus parámetros OMEGA…, X-SHIFT…)")
-                reader.error(idx, f"Parámetro no reconocido en superficie reducida: '{kw.rstrip()}'{hint}.",
+                    hint = (" (a line of ones only goes in a surface in implicit form; in the reduced form, the "
+                            "rotation and the translation are its parameters OMEGA…, X-SHIFT…)")
+                reader.error(idx, f"Unrecognized parameter in a surface in reduced form: “{kw.rstrip()}”{hint}.",
                              2012, "GEOMIN: What do you mean?", ichpar=ipar if ipar > 0 else None)
                 raise _Abort()
             # Con IPAR>0 el valor del fichero no se usa (lo sustituye PARINP):
             # la comprobación la hace el compilador con el valor efectivo.
             if name.endswith("SCALE") and value < 1.0e-15 and ipar <= 0:
                 code = {"X-SCALE": 2009, "Y-SCALE": 2010, "Z-SCALE": 2011}[name]
-                reader.error(idx, f"{name} menor que 1.0E-15.", code, "GEOMIN: Scale factor less than 1.0D-15.")
+                reader.error(idx, f"{name} less than 1.0E-15.", code, "GEOMIN: Scale factor less than 1.0D-15.")
                 raise _Abort()
             _warn_param_format(reader, idx, rec)
             el.params.append(ParamLine(name, value, ipar, unit, idx))
@@ -261,7 +261,7 @@ def _parse_surface(reader: _Reader, idx0: int, rec0: str, starred: bool) -> Surf
             return el
         name = COEF_KEYWORDS.get(kw)
         if name is None:
-            reader.error(idx, f"Coeficiente no reconocido: '{kw.rstrip()}'.", 2014, "GEOMIN: What do you mean?",
+            reader.error(idx, f"Unrecognized coefficient: “{kw.rstrip()}”.", 2014, "GEOMIN: What do you mean?",
                          ichpar=ipar if ipar > 0 else None)
             raise _Abort()
         _warn_param_format(reader, idx, rec)
@@ -286,7 +286,7 @@ def _parse_items(reader: _Reader, el, allow_ones: bool, code_unknown: int) -> st
             try:
                 side = read_record(rec, [X(30), I(2)])[0]
             except FortranReadError:
-                reader.error(idx, "Puntero de lado ilegible (columnas 31-32).", 2075,
+                reader.error(idx, "Unreadable side pointer (columns 31-32).", 2075,
                              "GEOMIN: Wrong input format.")
                 raise _Abort() from None
             el.items.append(RefLine("SURFACE*" if kw == KW_SURFACE_STAR else "SURFACE", label, side, idx))
@@ -295,7 +295,7 @@ def _parse_items(reader: _Reader, el, allow_ones: bool, code_unknown: int) -> st
         elif kw == KW_MODULE:
             el.items.append(RefLine("MODULE", label, None, idx))
         else:
-            reader.error(idx, f"Línea no reconocida dentro del elemento: '{rec.rstrip()[:40]}'.",
+            reader.error(idx, f"Unrecognized line inside the element: “{rec.rstrip()[:40]}”.",
                          code_unknown, "GEOMIN: What do you mean?")
             raise _Abort()
         el.last_line = idx
@@ -306,11 +306,11 @@ def _read_material(reader: _Reader, el, code: int) -> None:
     try:
         kw, imat = read_record(rec, [A(8), X(1), I(4)])
     except FortranReadError:
-        reader.error(idx, "Número de material ilegible (columnas 10-13).", 2075,
+        reader.error(idx, "Unreadable material number (columns 10-13).", 2075,
                      "GEOMIN: Wrong input format.")
         raise _Abort() from None
     if kw != KW_MATERIAL:
-        reader.error(idx, "Línea de material incorrecta: se esperaba 'MATERIAL(   n)'.", code,
+        reader.error(idx, "Incorrect material line: “MATERIAL(   n)” expected.", code,
                      "GEOMIN: Incorrect material definition line.")
         raise _Abort()
     el.material = imat
@@ -352,7 +352,7 @@ def _parse_clone(reader: _Reader, idx0: int, rec0: str) -> CloneElement:
     el.description = rec0[14:70].rstrip()
     idx, rec = reader.read_nc()
     if rec[:8] != KW_MODULE:
-        reader.error(idx, "El objeto clonado debe ser un módulo ('MODULE  ( A4)').", 2053,
+        reader.error(idx, "The cloned object must be a module (“MODULE  ( A4)”).", 2053,
                      "GEOMIN: The cloned object must be a module.")
         raise _Abort()
     el.module_label = rec[9:13]
@@ -364,7 +364,7 @@ def _parse_clone(reader: _Reader, idx0: int, rec0: str) -> CloneElement:
         el.terminator_line = idx
         return el
     if rec[:8] != KW_ONES:
-        reader.error(idx, "Tras la línea MODULE de un CLONE se espera '1111...' o '0000...'.", 2057,
+        reader.error(idx, "After the MODULE line of a CLONE, “1111...” or “0000...” is expected.", 2057,
                      "GEOMIN: What do you mean?")
         raise _Abort()
     el.has_ones_line = True
@@ -392,18 +392,18 @@ def hidden_chars_note(name: str) -> str:
     espacios y los demás son parte del nombre."""
     if not any(_hidden(c) for c in name):
         return ""
-    return (" El nombre tiene caracteres que no se ven (tabulador, espacio duro…): PENGEOM solo quita los espacios y "
-            "los toma como parte del nombre.")
+    return (" The name has invisible characters (tab, non-breaking space…); PENGEOM only removes the spaces and takes "
+            "them as part of the name.")
 
 
 def _read_filename_line(reader: _Reader, keyword: str, code_fmt: int, code_kw: int) -> tuple[int, str]:
     idx, rec = reader.read_nc()
     if rec[8] != "(" or rec[21] != ")":
-        reader.error(idx, f"Formato incorrecto: se espera '{keyword}(nombre      )' con ')' en la columna 22.",
+        reader.error(idx, f"Incorrect format: “{keyword}(name        )” expected, with “)” in column 22.",
                      code_fmt, "GEOMIN: Incorrect label format.")
         raise _Abort()
     if rec[:8] != keyword:
-        reader.error(idx, f"Se esperaba '{keyword.strip()}'.", code_kw, "GEOMIN: What do you mean?")
+        reader.error(idx, f"“{keyword.strip()}” was expected.", code_kw, "GEOMIN: What do you mean?")
         raise _Abort()
     # GEOMIN quita los blancos del principio (GFILE(1:1).EQ.' ') y OPEN/INQUIRE los del final: solo espacios; un
     # tabulador o un espacio duro son parte del nombre, y ese fichero no existe (undécima revisión).
@@ -417,7 +417,7 @@ def _parse_include(reader: _Reader, idx0: int, rec0: str, starred: bool) -> Incl
     el.last_line = el.file_line
     idx, rec = reader.read_nc()
     if rec[:8] != KW_SEPARATOR:
-        reader.error(idx, "Tras 'FILE=(...)' se espera la línea de ceros.", 2066, "GEOMIN: What do you mean?")
+        reader.error(idx, "After “FILE=(...)” the line of zeros is expected.", 2066, "GEOMIN: What do you mean?")
         raise _Abort()
     el.terminator_line = idx
     return el
@@ -434,7 +434,7 @@ def _parse_ctbox(reader: _Reader, idx0: int, rec0: str) -> CtBoxElement:
         el.terminator_line = idx
         return el
     if rec[:8] != KW_ONES:
-        reader.error(idx, "Tras CTFNAME se espera '1111...' o '0000...'.", 2110, "GEOMIN: What do you mean?")
+        reader.error(idx, "After CTFNAME, “1111...” or “0000...” is expected.", 2110, "GEOMIN: What do you mean?")
         raise _Abort()
     el.has_ones_line = True
     el.last_line = idx
@@ -451,7 +451,7 @@ def parse_geo_text(text: str, path: str | None = None, included: bool = False) -
     doc = GeoDocument(path=path, lines=lines, newline=newline_of(lines), included=included)
     diags = doc.diagnostics
     reader = _Reader(doc, diags)
-    name = os.path.basename(path) if path else "geometría"
+    name = os.path.basename(path) if path else "geometry"
     lone = lone_cr_record(lines)
     if lone is not None:
         diags.info(LONE_CR_INFO, file=path, line=lone)
@@ -464,7 +464,7 @@ def parse_geo_text(text: str, path: str | None = None, included: bool = False) -
                 doc.header_end = idx
                 break
     except _EOF:
-        diags.error(f"{name}: no hay ninguna línea de ceros; PENGEOM no puede leer el fichero.", file=path)
+        diags.error(f"{name}: there is no line of zeros; PENGEOM cannot read the file.", file=path)
         return doc
 
     # Elementos.
@@ -474,7 +474,7 @@ def parse_geo_text(text: str, path: str | None = None, included: bool = False) -
         except _EOF:
             # GEOMIN lo ve al buscar el elemento siguiente, después de leer (y comprobar) los de antes: un error del
             # último elemento sale antes (décima revisión, frente a GEOMIN). Se señala la última línea.
-            diags.error("Fin de fichero sin línea END; PENGEOM se detendría con un error de lectura.",
+            diags.error("End of file without an END line; PENGEOM would stop with a read error.",
                         file=path, line=len(doc.lines) - 1, at_end=True)
             break
         kw = rec[:8]
@@ -498,7 +498,7 @@ def parse_geo_text(text: str, path: str | None = None, included: bool = False) -
                 doc.elements.append(el)
                 break
             else:
-                reader.error(idx, f"Palabra clave no reconocida: '{rec.rstrip()[:40]}'.", 2002,
+                reader.error(idx, f"Unrecognized keyword: “{rec.rstrip()[:40]}”.", 2002,
                              "GEOMIN: What do you mean?")
                 raise _Abort()
             doc.elements.append(el)
@@ -507,10 +507,10 @@ def parse_geo_text(text: str, path: str | None = None, included: bool = False) -
                 doc.broken.append(reader.current)
             term = reader.skip_to_separator()
             if term is None and reader.i >= len(doc.lines):
-                diags.error("Fin de fichero sin línea END.", file=path, line=len(doc.lines) - 1)
+                diags.error("End of file without an END line.", file=path, line=len(doc.lines) - 1)
                 break
         except _EOF:
-            diags.error("Fin de fichero dentro de un elemento (falta la línea de ceros o END).",
+            diags.error("End of file inside an element (the line of zeros or END is missing).",
                         file=path, line=len(doc.lines) - 1)
             break
         del start
@@ -559,7 +559,7 @@ def load_includes(main: GeoDocument, base: Path, loader: Callable[[str], str] | 
                 else:
                     text = target.read_bytes().decode("latin-1")
             except OSError:
-                main.diagnostics.error(f"No existe el fichero incluido '{visible_name(el.filename)}'."
+                main.diagnostics.error(f"The included file “{visible_name(el.filename)}” does not exist."
                                        + hidden_chars_note(el.filename),
                                        file=main.path, line=el.file_line)
                 continue
@@ -569,7 +569,7 @@ def load_includes(main: GeoDocument, base: Path, loader: Callable[[str], str] | 
                 main.diagnostics.items.append(d)
             for sel in sub.elements:
                 if isinstance(sel, IncludeElement):
-                    main.diagnostics.error("Solo se admite un nivel de INCLUDE: el fichero incluido "
-                                           "contiene otro INCLUDE.", file=sub.path, line=sel.first_line,
+                    main.diagnostics.error("Only one level of INCLUDE is allowed; the included file contains another "
+                                           "INCLUDE.", file=sub.path, line=sel.first_line,
                                            code=2067, fortran_reason="GEOMIN: Too many include levels.")
     return main

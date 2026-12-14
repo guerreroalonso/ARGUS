@@ -57,7 +57,7 @@ def test_copies_of_a_module_are_independent_and_glued(tmp_path, need_probe):
     lo, hi = _extent(geo, m)
     step = np.array([hi[0] - lo[0], 0.0, 0.0])  # pegadas cara con cara, hacia +x... chocan con el clon
     chk = check_copies(geo, Locator(geo), m, step, 2, geo.find_body("4").index, (lo, hi))
-    assert not chk.ok and "clon" in chk.message
+    assert not chk.ok and "clone" in chk.message
     step = np.array([0.0, 12.0, 0.0])
     chk = check_copies(geo, Locator(geo), m, step, 3, geo.find_body("4").index, (lo, hi))
     assert chk.ok, chk.message
@@ -188,11 +188,11 @@ def test_rotated_clone_materializes_in_place(tmp_path, need_probe):
 
 def test_duplicate_refuses_what_it_cannot_copy(tmp_path):
     doc, geo = load_text(CLONED, tmp_path)
-    with pytest.raises(EditError, match="desplazad"):
+    with pytest.raises(EditError, match="must be shifted"):
         duplicate(doc, geo, geo.find_body("2").index, [0.0, 0, 0], 1)
-    with pytest.raises(EditError, match="clon"):
+    with pytest.raises(EditError, match="is a clone"):
         duplicate(doc, geo, geo.find_body("4").index, [200.0, 0, 0], 1)  # el mundo contiene un clon
-    with pytest.raises(EditError, match="copias"):
+    with pytest.raises(EditError, match="number of copies"):
         duplicate(doc, geo, geo.find_body("2").index, [0.0, 20, 0], 0)
     # Una lámina (planos ∩ el cuerpo que la contiene) es un volumen cerrado: su copia es otra lámina.
     path = CORPUS / "usuario/100Mev15-174/cubo-esfera.geo"
@@ -210,7 +210,7 @@ def test_duplicate_refuses_what_it_cannot_copy(tmp_path):
                  + "BODY    (   1)   semiespacio\nMATERIAL(   1)\nSURFACE (   1), SIDE POINTER=(-1)\n" + SEP + "\n"
                  + END + "\n")
     d, g = load_text(open_text, tmp_path, "abierto.geo")
-    with pytest.raises(EditError, match="cerrado"):
+    with pytest.raises(EditError, match="closed"):
         duplicate(d, g, g.find_body("1").index, [0.0, 0, 50.0], 1)
 
 

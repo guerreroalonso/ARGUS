@@ -250,6 +250,8 @@ def test_a_cascade_bigger_than_the_cache_is_read_once(tmp_path, monkeypatch):
     sh._CACHE.clear()
 
 
+@pytest.mark.skipif(os.name == "nt", reason="on Windows a file rewritten in place keeps its index and its creation "
+                    "time: with the same size and date nothing tells it from the one before (ADR-032)")
 def test_another_run_with_the_same_size_and_date_is_read_again(tmp_path):
     """Revisión de 0.16: una ejecución sustituida por otra del mismo tamaño y con la misma fecha (copiada conservando
     las fechas, de una copia de seguridad) seguía enseñando las lluvias de antes."""

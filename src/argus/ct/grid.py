@@ -60,7 +60,7 @@ def make_grid(lo, hi, voxel) -> GridSpec:
     hi = np.asarray(hi, dtype=float)
     v = np.asarray(voxel, dtype=float)
     if np.any(v <= 0) or np.any(hi <= lo):
-        raise ValueError("Recorte o tamaño de vóxel no válido.")
+        raise ValueError("Invalid crop or voxel size.")
     span = hi - lo
     ratio = span / v
     n = np.maximum(1, np.where(np.abs(ratio - np.rint(ratio)) < 1e-6, np.rint(ratio), np.ceil(ratio))).astype(int)
@@ -189,8 +189,8 @@ def suggest_voxel(vol: HuVolume, lo, hi, max_voxels: int = 6_000_000,
 # Colocación
 # ---------------------------------------------------------------------------
 
-PLACEMENTS = {"centro": "Centro del TAC en el origen", "dicom": "Coordenadas del TAC (DICOM)",
-              "punto": "Un punto del TAC en el origen (p. ej. el isocentro)"}
+PLACEMENTS = {"centro": "CT center at the origin", "dicom": "CT coordinates (DICOM)",
+              "punto": "A point of the CT at the origin (e.g. the isocenter)"}
 
 
 def placement(vol: HuVolume, grid: GridSpec, mode: str = "centro", point_mm=None
@@ -209,7 +209,7 @@ def placement(vol: HuVolume, grid: GridSpec, mode: str = "centro", point_mm=None
         d = -r @ (grid.size_mm / 20.0)
     elif mode == "punto":
         if point_mm is None:
-            raise ValueError("Falta el punto que va al origen.")
+            raise ValueError("The point to place at the origin is missing.")
         d = corner - np.asarray(point_mm, dtype=float) / 10.0
     else:
         raise ValueError(mode)

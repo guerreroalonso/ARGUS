@@ -195,24 +195,24 @@ P126, P127 = [-8.5, 4.5, 55.0], [8.5, 4.5, 55.0]
 def test_the_extended_source_in_a_lung_covers_the_whole_lung(qtbot, adult_window, monkeypatch):
     w = adult_window
     geo = w.session.geo
-    sub = _sub(_menu(w, monkeypatch, 126, P126), "Fuente extensa en")
-    assert list(sub) == ["Cuerpo «126» (BODY LUNGS)", "Este «BODY LUNGS» (4 cuerpos unidos)",
-                         "Los 2 «BODY LUNGS» (7 cuerpos)"]
-    sub["Cuerpo «126» (BODY LUNGS)"].trigger()
+    sub = _sub(_menu(w, monkeypatch, 126, P126), "Extended source in")
+    assert list(sub) == ["Body “126” (BODY LUNGS)", "This “BODY LUNGS” (4 joined bodies)",
+                         "The 2 “BODY LUNGS” (7 bodies)"]
+    sub["Body “126” (BODY LUNGS)"].trigger()
     src = w.input.doc.model.source
     assert se.active_bodies(w.input.doc, geo) == {126} and w.source_box_covers([126])
     assert src.box[0] < 11 and src.box[2] > 23  # alrededor del trozo (antes, un cubo de 20 cm en el punto)
-    assert "solo de él" in w.statusBar().currentMessage()
+    assert "only from it" in w.statusBar().currentMessage()
     w.undo()
-    sub["Los 2 «BODY LUNGS» (7 cuerpos)"].trigger()
+    sub["The 2 “BODY LUNGS” (7 bodies)"].trigger()
     src = w.input.doc.model.source
     assert se.active_bodies(w.input.doc, geo) == set(LUNGS) and w.source_box_covers(LUNGS)
     assert src.position == (0.0, 0.0, 55.5) and src.box == (27.02, 15.02, 24.02)
     # Ya extensa: el cuerpo es activo (se puede quitar), no hay nada que añadir ni que ajustar.
     actions = _menu(w, monkeypatch, 126, P126)
-    active = actions["Cuerpo activo de la fuente: Cuerpo «126» (BODY LUNGS)"]
-    assert active.isChecked() and "Añadir a los cuerpos activos" not in actions
-    assert "Ajustar la caja de la fuente a los cuerpos activos" not in actions
+    active = actions["Active source body: Body “126” (BODY LUNGS)"]
+    assert active.isChecked() and "Add to the active bodies" not in actions
+    assert "Fit the source box to the active bodies" not in actions
     active.trigger()
     assert 126 not in se.active_bodies(w.input.doc, geo) and w.input.doc.model.source.box == (27.02, 15.02, 24.02)
 
@@ -223,31 +223,31 @@ def test_one_lung_or_both(qtbot, adult_window, monkeypatch):
     w = adult_window
     geo = w.session.geo
     assert w.organ_parts(LUNGS) == [LUNG_XNEG, LUNG_XPOS]
-    _sub(_menu(w, monkeypatch, 126, P126), "Fuente extensa en")["Este «BODY LUNGS» (4 cuerpos unidos)"].trigger()
+    _sub(_menu(w, monkeypatch, 126, P126), "Extended source in")["This “BODY LUNGS” (4 joined bodies)"].trigger()
     src = w.input.doc.model.source
     assert se.active_bodies(w.input.doc, geo) == set(LUNG_XNEG) and w.source_box_covers(LUNG_XNEG)
     assert src.position[0] + src.box[0] / 2 < 0  # la caja no llega al otro pulmón
-    assert "esos 4 cuerpos y solo de ellos" in w.statusBar().currentMessage()
+    assert "all 4 bodies and only from them" in w.statusBar().currentMessage()
     # El otro, desde uno de sus cuerpos: también él (la caja se ajusta a los dos) o solo él.
     actions = _menu(w, monkeypatch, 127, P127)
-    assert not actions["Cuerpo activo de la fuente: Cuerpo «127» (BODY LUNGS)"].isChecked()
-    assert list(_sub(actions, "Fuente extensa en")) == ["Cuerpo «127» (BODY LUNGS)",
-                                                        "Este «BODY LUNGS» (3 cuerpos unidos)",
-                                                        "Los 2 «BODY LUNGS» (7 cuerpos)"]
-    add = _sub(actions, "Añadir a los cuerpos activos")
-    assert list(add) == ["Este «BODY LUNGS» (3 cuerpos unidos)", "Los 2 «BODY LUNGS» (7 cuerpos)"]
-    add["Este «BODY LUNGS» (3 cuerpos unidos)"].trigger()
+    assert not actions["Active source body: Body “127” (BODY LUNGS)"].isChecked()
+    assert list(_sub(actions, "Extended source in")) == ["Body “127” (BODY LUNGS)",
+                                                         "This “BODY LUNGS” (3 joined bodies)",
+                                                         "The 2 “BODY LUNGS” (7 bodies)"]
+    add = _sub(actions, "Add to the active bodies")
+    assert list(add) == ["This “BODY LUNGS” (3 joined bodies)", "The 2 “BODY LUNGS” (7 bodies)"]
+    add["This “BODY LUNGS” (3 joined bodies)"].trigger()
     assert se.active_bodies(w.input.doc, geo) == set(LUNGS) and w.source_box_covers(LUNGS)
     assert w.input.doc.model.source.box == (27.02, 15.02, 24.02)
     w.undo()
     actions = _menu(w, monkeypatch, 127, P127)
-    _sub(actions, "Fuente extensa en")["Este «BODY LUNGS» (3 cuerpos unidos)"].trigger()
+    _sub(actions, "Extended source in")["This “BODY LUNGS” (3 joined bodies)"].trigger()
     src = w.input.doc.model.source
     assert se.active_bodies(w.input.doc, geo) == set(LUNG_XPOS) and src.position[0] - src.box[0] / 2 > 0
     # Desde un cuerpo del pulmón que ya es activo, añadir su pulmón no se ofrece (ya lo es).
-    add = _sub(_menu(w, monkeypatch, 127, P127), "Añadir a los cuerpos activos")
-    assert not add["Este «BODY LUNGS» (3 cuerpos unidos)"].isEnabled()
-    assert add["Los 2 «BODY LUNGS» (7 cuerpos)"].isEnabled()
+    add = _sub(_menu(w, monkeypatch, 127, P127), "Add to the active bodies")
+    assert not add["This “BODY LUNGS” (3 joined bodies)"].isEnabled()
+    assert add["The 2 “BODY LUNGS” (7 bodies)"].isEnabled()
 
 
 def _organ(geo, desc):
@@ -269,31 +269,31 @@ def test_the_parts_of_other_organs(qtbot, adult_window, monkeypatch):
     thyroid = _organ(geo, "BODY THYROID")
     assert w.organ_parts(thyroid) == [thyroid] and len(thyroid) == 5
     # En el menú: un riñón (el cuerpo) o los dos; un brazo o los dos; el tiroides entero.
-    sub = _sub(_menu(w, monkeypatch, kidneys[0], [0, 0, 30]), "Fuente extensa en")
-    assert list(sub)[1:] == ["Los 2 «BODY KIDNEYS» (2 cuerpos)"]
-    sub = _sub(_menu(w, monkeypatch, arms[0], [18.5, 0, 50]), "Fuente extensa en")
-    assert list(sub)[1:] == ["Este «BODY ARMBONES» (4 cuerpos unidos)", "Los 2 «BODY ARMBONES» (8 cuerpos)"]
-    sub["Este «BODY ARMBONES» (4 cuerpos unidos)"].trigger()
+    sub = _sub(_menu(w, monkeypatch, kidneys[0], [0, 0, 30]), "Extended source in")
+    assert list(sub)[1:] == ["The 2 “BODY KIDNEYS” (2 bodies)"]
+    sub = _sub(_menu(w, monkeypatch, arms[0], [18.5, 0, 50]), "Extended source in")
+    assert list(sub)[1:] == ["This “BODY ARMBONES” (4 joined bodies)", "The 2 “BODY ARMBONES” (8 bodies)"]
+    sub["This “BODY ARMBONES” (4 joined bodies)"].trigger()
     assert w.source_box_covers(arms[:4]) and w.input.doc.model.source.position[0] > 15
-    sub = _sub(_menu(w, monkeypatch, thyroid[0], [1.5, 1, 74.5]), "Fuente extensa en")
-    assert list(sub)[1:] == ["Todo «BODY THYROID» (5 cuerpos)"]
+    sub = _sub(_menu(w, monkeypatch, thyroid[0], [1.5, 1, 74.5]), "Extended source in")
+    assert list(sub)[1:] == ["All of “BODY THYROID” (5 bodies)"]
 
 
 @pytest.mark.gui
 def test_adding_a_body_the_box_does_not_cover_fits_the_box(qtbot, adult_window, monkeypatch):
     w = adult_window
     geo = w.session.geo
-    _sub(_menu(w, monkeypatch, 126, P126), "Fuente extensa en")["Cuerpo «126» (BODY LUNGS)"].trigger()
+    _sub(_menu(w, monkeypatch, 126, P126), "Extended source in")["Body “126” (BODY LUNGS)"].trigger()
     before = w.input.doc.model.source.box
     # Un trozo del otro pulmón, desde el menú: la caja se ajusta a los dos (y Deshacer la deja como estaba, en un paso).
     actions = _menu(w, monkeypatch, 127, P127)
-    actions["Cuerpo activo de la fuente: Cuerpo «127» (BODY LUNGS)"].trigger()
+    actions["Active source body: Body “127” (BODY LUNGS)"].trigger()
     assert se.active_bodies(w.input.doc, geo) == {126, 127} and w.source_box_covers([126, 127])
-    assert "cubrir enteros" in w.statusBar().currentMessage()
+    assert "to cover the active bodies entirely" in w.statusBar().currentMessage()
     w.undo()
     assert w.input.doc.model.source.box == before and se.active_bodies(w.input.doc, geo) == {126}
     # «Añadir a los cuerpos activos ▸ Los 2 «BODY LUNGS»»: todos, con la caja de todos.
-    _sub(_menu(w, monkeypatch, 126, P126), "Añadir a los cuerpos activos")["Los 2 «BODY LUNGS» (7 cuerpos)"].trigger()
+    _sub(_menu(w, monkeypatch, 126, P126), "Add to the active bodies")["The 2 “BODY LUNGS” (7 bodies)"].trigger()
     assert se.active_bodies(w.input.doc, geo) == set(LUNGS) and w.source_box_covers(LUNGS)
 
 
@@ -314,9 +314,10 @@ def test_the_panel_says_when_the_box_cuts_a_body_and_fits_it(qtbot, adult_window
         se.set_active_bodies(d, geo, LUNGS)
 
     w.input.edit("como antes", old)
-    assert panel.bodies_hint.text().startswith("⚠ La caja no cubre enteros") and panel.btn_fit_box.isVisibleTo(panel)
+    assert panel.bodies_hint.text().startswith("⚠ The box does not cover all of")
+    assert panel.btn_fit_box.isVisibleTo(panel)
     actions = _menu(w, monkeypatch, 126, [-8.5, 4.5, 55.0])
-    assert "Ajustar la caja de la fuente a los cuerpos activos" in actions
+    assert "Fit the source box to the active bodies" in actions
     panel.fit_box()
     assert w.source_box_covers(LUNGS) and not panel.bodies_hint.text().startswith("⚠")
     assert w.input.doc.model.source.box == (27.02, 15.02, 24.02)
@@ -347,7 +348,7 @@ def test_a_box_over_the_analytic_bound_needs_no_rays(qtbot, adult_window, monkey
 
     w.input.edit("tórax", chest)
     assert w.source_box_covers(LUNGS) and not w.source_panel.bodies_hint.text().startswith("⚠")
-    assert "Se generan partículas solo" in w.source_panel.bodies_hint.text()
+    assert "Particles are generated only" in w.source_panel.bodies_hint.text()
 
 
 @pytest.mark.gui
@@ -384,7 +385,7 @@ def test_the_3d_menu_offers_the_extended_source_too(qtbot, adult_window, monkeyp
     t = float(seg[0]) if seg is not None else 52.0
     info = {"body": 126, "point": origin + t * direction, "origin": origin, "direction": direction, "t": t}
     w._on_context_menu_3d(None, info)
-    _sub(shown, "Fuente extensa en")["Los 2 «BODY LUNGS» (7 cuerpos)"].trigger()
+    _sub(shown, "Extended source in")["The 2 “BODY LUNGS” (7 bodies)"].trigger()
     assert se.active_bodies(w.input.doc, w.session.geo) == set(LUNGS)
 
 
@@ -452,7 +453,7 @@ def test_radioactive_sources_warn_from_the_100th_attempt():
     f = source_box_fraction(doc, geo)
     assert 0.045 < f < 0.053  # una esfera de 5 cm en una caja de 22 cm
     warn = [d.message for d in validate_case(doc, geo) if "inefficient" in d.message]
-    assert warn and "intento 100 de cada desintegración" in warn[0]
+    assert warn and "attempt 100 of each decay" in warn[0]
     # La misma caja con electrones: unas 85 líneas, no se avisa.
     doc = parse_in_text(text.replace("SKPAR  0\nSRNUCL Co-60.nuc", "SKPAR  1\nSENERG 1.0E6"))
     assert not [d for d in validate_case(doc, geo) if "inefficient" in d.message]
@@ -495,7 +496,7 @@ def test_no_more_than_200_active_bodies(qtbot, window, tmp_path, monkeypatch):  
     w = window
     w.open_file(tmp_path / "granos.geo", with_input=False, ask=False)
     w.new_input()
-    sub = _sub(_menu(w, monkeypatch, 1, [-20.0, -8.0, 0.0]), "Fuente extensa en")
+    sub = _sub(_menu(w, monkeypatch, 1, [-20.0, -8.0, 0.0]), "Extended source in")
     whole = sub[list(sub)[-1]]
     assert "205" in whole.text() and not whole.isEnabled()
     w.extended_source_in(range(1, 206))
@@ -514,7 +515,7 @@ def test_an_organ_with_empty_pieces(qtbot, window, tmp_path, monkeypatch):  # no
     w.new_input()
     w.extended_source_in([1, 2, 3, 4, 5])
     src = w.input.doc.model.source
-    assert max(src.box) < 3.0 and "vacíos" in w.statusBar().currentMessage()
+    assert max(src.box) < 3.0 and "are empty" in w.statusBar().currentMessage()
     assert w.organ_parts([1, 2, 3, 4, 5]) == [[3, 4, 5]] or all(k not in (1, 2) for p in w.organ_parts([1, 2, 3, 4, 5])
                                                                  for k in p)
     # Solo los vacíos: no se cambia la fuente (y se dice por qué).
@@ -522,7 +523,7 @@ def test_an_organ_with_empty_pieces(qtbot, window, tmp_path, monkeypatch):  # no
     monkeypatch.setattr("argus.ui.main_window.QMessageBox.information", lambda *a: texts.append(a[2]))
     before = w.input.doc.text()
     w.extended_source_in([1, 2])
-    assert w.input.doc.text() == before and texts and "vacíos" in texts[0]
+    assert w.input.doc.text() == before and texts and "are empty" in texts[0]
 
 
 @pytest.mark.gui
@@ -535,7 +536,7 @@ def test_the_menu_keeps_the_references_it_does_not_touch(qtbot, window, tmp_path
     w = window
     w.open_file(tmp_path / "caso.in", ask=False)
     actions = _menu(w, monkeypatch, 1, [0.0, 0.0, 1.0])
-    key = next(k for k in actions if k.startswith("Cuerpo activo de la fuente"))
+    key = next(k for k in actions if k.startswith("Active source body"))
     actions[key].trigger()  # quita el cilindro
     refs = [ln.body_ref for ln in w.input.doc.find("SBODY")]
     assert len(refs) == 1 and "ZZZZ" in refs[0]
@@ -574,8 +575,8 @@ def test_menu_texts(qtbot, window, tmp_path, monkeypatch):  # noqa: F811
     w.new_input()
     label = w._body_label(1)
     assert "&&" in label and label.count("(") == 1
-    monkeypatch.setattr("argus.ui.main_window.body_title", lambda geo, kb: "Cuerpo «AB2» (n.º 2)")
-    assert w._body_label(1) == "Cuerpo «AB2» (n.º 2, Agua && R&&D)"
+    monkeypatch.setattr("argus.ui.main_window.body_title", lambda geo, kb: "Body “AB2” (no. 2)")
+    assert w._body_label(1) == "Body “AB2” (no. 2, Agua && R&&D)"
 
 
 # -- segunda pasada de la revisión de 0.16 ----------------------------------------------------------------------------
@@ -592,7 +593,7 @@ def test_the_menu_of_many_separate_bodies_does_not_measure_each_one(qtbot, windo
     measured = []
     real = w.source_extent
     monkeypatch.setattr(w, "source_extent", lambda kb: (measured.append(kb), real(kb))[1])
-    sub = _sub(_menu(w, monkeypatch, 1, [-20.0, -8.0, 0.0]), "Fuente extensa en")
+    sub = _sub(_menu(w, monkeypatch, 1, [-20.0, -8.0, 0.0]), "Extended source in")
     assert any("205" in t for t in sub) and measured == []
     from argus.penhan import source_edit as se
 
@@ -611,9 +612,9 @@ def test_adding_to_the_active_bodies_counts_the_references_it_keeps(qtbot, windo
     w = window
     w.open_file(tmp_path / "caso.in", ask=False)
     monkeypatch.setattr(se, "MAX_SOURCE_BODIES", 3)
-    sub = _sub(_menu(w, monkeypatch, 2, [-19.0, -8.0, 0.0]), "Añadir a los cuerpos activos")
-    whole = next(a for t, a in sub.items() if "3 cuerpos" in t)
+    sub = _sub(_menu(w, monkeypatch, 2, [-19.0, -8.0, 0.0]), "Add to the active bodies")
+    whole = next(a for t, a in sub.items() if "3 bodies" in t)
     assert not whole.isEnabled()  # 3 cuerpos y 'ZZZZ' son 4
     monkeypatch.setattr(se, "MAX_SOURCE_BODIES", 4)
-    sub = _sub(_menu(w, monkeypatch, 2, [-19.0, -8.0, 0.0]), "Añadir a los cuerpos activos")
-    assert next(a for t, a in sub.items() if "3 cuerpos" in t).isEnabled()
+    sub = _sub(_menu(w, monkeypatch, 2, [-19.0, -8.0, 0.0]), "Add to the active bodies")
+    assert next(a for t, a in sub.items() if "3 bodies" in t).isEnabled()

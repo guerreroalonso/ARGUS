@@ -31,7 +31,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from ..core.numfmt import lower_first, plural
+from ..core.numfmt import comma_number, lower_first, plural
 from . import sections as sc
 from .inputfile import InDocument, parse_in_text, write_in_text
 from .sections import kw6
@@ -39,9 +39,11 @@ from .sections import kw6
 MAX_SEED_PAIR = 1001  # pares de semillas de RAND0 en penhmain
 RUN_SET_BY_ARGUS = {"RSEED", "RESUME", "DUMPTO"}  # cada ejecución lleva los suyos
 MIN_DUMPP = 30.0
-MANIFEST_PARALLEL = "argus-paralelo.json"
-MANIFEST_CAMPAIGN = "argus-campana.json"
+MANIFEST_PARALLEL = "argus-parallel.json"
+MANIFEST_CAMPAIGN = "argus-campaign.json"
 OUTPUT_NAME = "penhmain.out"  # salida en pantalla de cada ejecución
+# The folder that ARGUS proposes for each kind of batch («caso-paralelo», «caso-campana» before 0.18.0).
+BATCH_FOLDER_WORDS = {"paralelo": "parallel", "campana": "campaign"}
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -51,7 +53,7 @@ OUTPUT_NAME = "penhmain.out"  # salida en pantalla de cada ejecución
 # Nombre de cada valor de las palabras clave que más se cambian (para los rótulos de las variantes).
 VALUE_NAMES = {
     "SENERG": [""], "SPOSIT": ["x", "y", "z"], "SCONE": ["θ", "φ", "α"], "SRECTA": ["θ1", "θ2", "φ1", "φ2"],
-    "SBOX": ["ancho x", "ancho y", "ancho z"], "NSIMSH": [""], "TIME": [""], "DUMPP": [""],
+    "SBOX": ["width x", "width y", "width z"], "NSIMSH": [""], "TIME": [""], "DUMPP": [""],
 }
 
 @dataclass
@@ -111,8 +113,8 @@ class Param:
 
             n = len(doc.model.materials)
             if not 1 <= int(self.number) <= n:
-                raise ValueError(f"El .in tiene {plural(n, 'material', 'materiales')}: no hay material "
-                                 f"{int(self.number)} que cambiar")
+                raise ValueError(f"The .in has {plural(n, 'material')}: there is no material "
+                                 f"{int(self.number)} to change")
             why = mat_filename_problem(str(v))
             if why:
                 raise ValueError(why)
@@ -120,22 +122,22 @@ class Param:
             return
         kw = self.keyword.strip().upper()
         if kw6(kw) not in sc.SPEC:
-            raise ValueError(f"«{kw}» no es una palabra clave del .in de penhmain")
+            raise ValueError(f"“{kw}” is not a keyword of the penhmain .in")
         if kw in RUN_SET_BY_ARGUS:
-            raise ValueError(f"{kw} lo decide ARGUS en cada ejecución (semillas distintas, su propio volcado y sin "
-                             "RESUME): no puede ser un parámetro de la campaña")
+            raise ValueError(f"{kw} is set by ARGUS in each run (different seeds, its own dump file and no RESUME): "
+                             "it cannot be a campaign parameter")
         if kw == "SCONE" and sc.value(doc, "SRECTA") and not sc.value(doc, "SCONE"):
-            raise ValueError("La fuente emite en una ventana rectangular (SRECTA): un cono (SCONE) la sustituiría")
+            raise ValueError("The source is a rectangular beam (SRECTA): a conical beam (SCONE) would replace it")
         cur = sc.value(doc, kw)
         try:
             default = sc.default(kw)
         except KeyError as exc:
-            raise ValueError(f"«{kw}» no es una palabra clave del .in de penhmain") from exc
+            raise ValueError(f"“{kw}” is not a keyword of the penhmain .in") from exc
         vals = list(cur) if cur else list(default)
         if not vals:
-            raise ValueError(f"{kw} no tiene valores numéricos que cambiar")
+            raise ValueError(f"{kw} has no numeric values to change")
         if self.index >= len(vals):
-            raise ValueError(f"{kw} no tiene {self.index + 1} valores")
+            raise ValueError(f"{kw} does not have {self.index + 1} values")
         old = vals[self.index]
         vals[self.index] = int(round(float(v))) if isinstance(old, int) else float(v)
         sc.set_value(doc, kw, vals)
@@ -207,7 +209,7 @@ def _prepare_doc(doc: InDocument, *, showers: float | None, seed: int, dumpp: fl
     if sc.text(d, "RESUME"):
         sc.set_text(d, "RESUME", None)
         if "RESUME" not in " ".join(notes):
-            notes.append("Se ha quitado RESUME: cada ejecución empieza desde cero (con sus propias semillas).")
+            notes.append("RESUME has been removed: each run starts from scratch (with its own seeds).")
     sc.set_text(d, "DUMPTO", "dump.dmp")
     sc.set_value(d, "DUMPP", [max(float(dumpp), MIN_DUMPP)])
     if showers is not None:
@@ -218,8 +220,8 @@ def _prepare_doc(doc: InDocument, *, showers: float | None, seed: int, dumpp: fl
 
 def _check_seeds(first: int, count: int) -> None:
     if first < 1 or first + count - 1 > MAX_SEED_PAIR:
-        raise ValueError(f"penhmain tiene {MAX_SEED_PAIR} pares de semillas: con {count} ejecuciones, la primera "
-                         f"puede ser como mucho la {MAX_SEED_PAIR - count + 1}")
+        raise ValueError(f"penhmain has {MAX_SEED_PAIR} pre-calculated seed pairs: with {count} runs, the first one "
+                         f"can be at most pair {MAX_SEED_PAIR - count + 1}")
 
 
 def make_parallel(doc: InDocument, in_path: str | os.PathLike, dest: str | os.PathLike, n: int, *,
@@ -228,7 +230,7 @@ def make_parallel(doc: InDocument, in_path: str | os.PathLike, dest: str | os.Pa
     """N ejecuciones del mismo .in con semillas independientes (``total_showers``: repartidas entre todas;
     ``each_showers``: las de cada una; ninguna: las del .in en cada una, como MultiRuns)."""
     if n < 2:
-        raise ValueError("Hacen falta al menos dos ejecuciones")
+        raise ValueError("At least two runs are needed")
     _check_seeds(first_seed, n)
     in_path = Path(in_path)
     notes: list[str] = []
@@ -249,9 +251,9 @@ def make_campaign(doc: InDocument, in_path: str | os.PathLike, dest: str | os.Pa
     """Una variante por cada combinación de los valores de ``params`` (uno o dos), cada una con ``replicas``
     ejecuciones en paralelo (``showers``: las lluvias de cada variante, repartidas entre sus ejecuciones)."""
     if not params or len(params) > 2:
-        raise ValueError("Una campaña cambia uno o dos parámetros")
+        raise ValueError("A campaign changes one or two parameters")
     if any(not p.values for p in params):
-        raise ValueError("Cada parámetro necesita al menos un valor")
+        raise ValueError("Each parameter needs at least one value")
     combos = list(itertools.product(*[p.values for p in params]))
     replicas = max(1, int(replicas))
     total_runs = replicas if same_seeds else len(combos) * replicas
@@ -286,8 +288,8 @@ def make_campaign(doc: InDocument, in_path: str | os.PathLike, dest: str | os.Pa
             runs.append(RunPlan(sub, write_in_text(d), seed, label, values))
         variants.append(Variant(folder, label, values, runs))
     if same_seeds:
-        notes.append("Todas las variantes usan las mismas semillas: las diferencias entre ellas tienen menos ruido, "
-                      "pero sus resultados no son independientes.")
+        notes.append("All the variants use the same seeds: the differences between them have less noise, but their "
+                      "results are not independent.")
     if any(p.kind == "keyword" and p.keyword.strip().upper() == "NSIMSH" for p in params):
         per = None  # cada variante, las suyas
     return BatchPlan("campana", Path(dest), in_path, in_path.name, variants, per, dumpp, params=params, notes=notes)
@@ -308,7 +310,7 @@ def check_variants(batch: BatchPlan, limit: int = 60) -> list[str]:
         if not v.runs or len(out) >= limit:
             break
         d = parse_in_text(v.runs[0].in_text, str(batch.in_path))
-        who = v.label or v.folder or "las ejecuciones"
+        who = v.label or v.folder or "the runs"
         errs = [x.message for x in d.diagnostics.errors]
         geo = None
         if d.model.ok and d.model.geomfn.strip():
@@ -321,10 +323,10 @@ def check_variants(batch: BatchPlan, limit: int = 60) -> list[str]:
                     geos[key] = str(exc)
             geo = geos[key]
             if isinstance(geo, str):
-                errs.append(f"la geometría: {geo}")
+                errs.append(f"geometry file: {geo}")
                 geo = None
             elif not geo.ok:
-                errs += [f"la geometría: {x.message}" for x in geo.diagnostics.errors][:3]
+                errs += [f"geometry file: {x.message}" for x in geo.diagnostics.errors][:3]
         if d.model.ok:
             errs += [x.message for x in validate_case(d, geo, folder).errors]
         out += [f"{who}: {e}" for e in errs[:4]]
@@ -375,13 +377,14 @@ def launch_sh(batch: BatchPlan, jobs: int) -> str:
     # Dentro de la orden entre comillas simples de «sh -c»: nombres entre comillas dobles. Una carpeta que ya se
     # lanzó (tiene su salida o sus resultados) no se vuelve a lanzar: empezaría desde cero encima de lo que hay.
     inner = (f'cd "$1" || exit 1; if [ -e {OUTPUT_NAME} ] || [ -e penhmain-res.dat ]; then '
-             f'echo "Ya lanzada (no se vuelve a lanzar): $1"; else ./"{_dq(exe)}" < "{_dq(batch.in_name)}" '
-             f'> {OUTPUT_NAME} 2>&1; echo "Terminada: $1"; fi')
+             f'echo "Already launched (not launched again): $1"; else ./"{_dq(exe)}" < "{_dq(batch.in_name)}" '
+             f'> {OUTPUT_NAME} 2>&1; echo "Finished: $1"; fi')
     return f"""#!/bin/sh
-# Generado por ARGUS: lanza las {len(batch.runs)} simulaciones de esta carpeta, {jobs} a la vez (Linux, macOS o WSL).
-# Uso: sh lanzar.sh [cuántas a la vez]
-# Cada una escribe sus resultados en su carpeta; ARGUS los va enseñando (Resultados → Abrir los resultados de una
-# carpeta… y elija esta). Las que ya se lanzaron (tienen {OUTPUT_NAME} o penhmain-res.dat) no se vuelven a lanzar.
+# Generated by ARGUS: launches the {len(batch.runs)} simulations of this folder, {jobs} at a time (Linux, macOS or WSL).
+# Usage: sh launch.sh [how many at a time]
+# Each one writes its results in its folder; ARGUS shows them as they come (Results → Open the results of a
+# folder… and choose this one). Those already launched (they have {OUTPUT_NAME} or penhmain-res.dat) are not launched
+# again.
 cd "$(dirname "$0")" || exit 1
 J=${{1:-{jobs}}}
 export GFORTRAN_UNBUFFERED_PRECONNECTED=y
@@ -400,7 +403,7 @@ def launch_ps1(batch: BatchPlan, jobs: int) -> str:
         args = f'-e sh -c "{sh_cmd}"'.replace("'", "''")
         start = (f"Start-Process -FilePath 'wsl.exe' -ArgumentList '{args}' -WorkingDirectory $dir "
                  "-WindowStyle Hidden -PassThru")
-        what = "con WSL (penhmain de Linux)"
+        what = "with WSL (Linux penhmain)"
     else:
         exe = (batch.exe_name if batch.exe_system == "windows" else "penhmain.exe").replace("'", "''")
         # cmd /c quita la primera y la última comilla: todo entre un par de comillas más (nombres con espacios o
@@ -408,16 +411,17 @@ def launch_ps1(batch: BatchPlan, jobs: int) -> str:
         args = f'/c ""{exe}" < "{in_name}" > {OUTPUT_NAME} 2>&1"'
         start = (f"Start-Process -FilePath 'cmd.exe' -ArgumentList '{args}' -WorkingDirectory $dir "
                  "-WindowStyle Hidden -PassThru")
-        what = "con el penhmain de Windows"
-    return f"""# Generado por ARGUS: lanza las {len(batch.runs)} simulaciones de esta carpeta, {jobs} a la vez, {what}.
-# Uso: lanzar.bat (o, en PowerShell: .\\lanzar.ps1 -Jobs 4)
-# Las que ya se lanzaron (tienen {OUTPUT_NAME} o penhmain-res.dat) no se vuelven a lanzar.
+        what = "with the Windows penhmain"
+    n = len(batch.runs)
+    return f"""# Generated by ARGUS: launches the {n} simulations of this folder, {jobs} at a time, {what}.
+# Usage: launch.bat (or, in PowerShell: .\\launch.ps1 -Jobs 4)
+# Those already launched (they have {OUTPUT_NAME} or penhmain-res.dat) are not launched again.
 param([int]$Jobs = {jobs})
 $env:GFORTRAN_UNBUFFERED_PRECONNECTED = 'y'
 Set-Location -LiteralPath $PSScriptRoot
 if ($PSScriptRoot.StartsWith('\\\\')) {{
-    Write-Host 'Esta carpeta está en la red (\\\\servidor\\...): cmd.exe y WSL no pueden trabajar en ella.'
-    Write-Host 'Cópiela a un disco del equipo o asígnele una letra de unidad.'
+    Write-Host 'This folder is on the network (\\\\server\\...): cmd.exe and WSL cannot work in it.'
+    Write-Host 'Copy it to a disk of this computer or map it to a drive letter.'
     exit 1
 }}
 $runs = @({folders})
@@ -427,77 +431,78 @@ foreach ($r in $runs) {{
     $out = Join-Path $dir '{OUTPUT_NAME}'
     $res = Join-Path $dir 'penhmain-res.dat'
     if ((Test-Path -LiteralPath $out) -or (Test-Path -LiteralPath $res)) {{
-        Write-Host "Ya lanzada (no se vuelve a lanzar): $r"
+        Write-Host "Already launched (not launched again): $r"
         continue
     }}
     while (@($procs | Where-Object {{ -not $_.HasExited }}).Count -ge $Jobs) {{ Start-Sleep -Seconds 2 }}
     $procs += {start}
-    Write-Host "Lanzada: $r"
+    Write-Host "Launched: $r"
 }}
 if ($procs.Count) {{ $procs | Wait-Process }}
-Write-Host 'Terminadas todas.'
+Write-Host 'All finished.'
 """
 
 
 LAUNCH_BAT = """@echo off
-rem Generado por ARGUS: lanza las simulaciones de esta carpeta (lanzar.ps1).
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0lanzar.ps1" %*
+rem Generated by ARGUS: launches the simulations of this folder (launch.ps1).
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0launch.ps1" %*
 pause
 """
-# Como lanzar.bat: con la política de guiones de Windows por defecto, «.\\combinar.ps1» no se ejecuta (0.16.3).
+# Como launch.bat: con la política de guiones de Windows por defecto, «.\\combine.ps1» no se ejecuta (0.16.3).
 COMBINE_BAT = """@echo off
-rem Generado por ARGUS: combina las ejecuciones con penhmain-sum (combinar.ps1).
-rem Uso: combinar.bat {usage} (o arrastre penhmain-sum sobre este fichero)
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0combinar.ps1" %*
+rem Generated by ARGUS: combines the runs with penhmain-sum (combine.ps1).
+rem Usage: combine.bat {usage} (or drag penhmain-sum onto this file)
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0combine.ps1" %*
 pause
 """
 
 
 def combine_scripts(batch: BatchPlan) -> dict[str, str]:
-    """Órdenes para combinar las ejecuciones de cada variante con penhmain-sum (en una carpeta nueva «suma»)."""
+    """Órdenes para combinar las ejecuciones de cada variante con penhmain-sum (en una carpeta nueva «sum»)."""
     out = {}
     groups = [(v.folder, [r for r in v.runs]) for v in batch.variants if len(v.runs) > 1]
     if not groups:
         return out
-    sh = ["#!/bin/sh", "# Generado por ARGUS: combina los volcados de las ejecuciones con penhmain-sum (en «suma»).",
-          "# Uso: sh combinar.sh /ruta/a/penhmain-sum",
+    sh = ["#!/bin/sh", "# Generated by ARGUS: combines the dump files of the runs with penhmain-sum (in “sum”).",
+          "# Usage: sh combine.sh /path/to/penhmain-sum",
           'SUM=${1:-penhmain-sum}',
           'case "$SUM" in /*) ;; */*) SUM="$PWD/$SUM";; *) SUM="$(command -v "$SUM" || echo "$PWD/$SUM")";; esac',
           'cd "$(dirname "$0")" || exit 1',
-          '[ -x "$SUM" ] || { echo "No se encuentra penhmain-sum: $SUM"; exit 1; }']
-    ps = ["# Generado por ARGUS: combina los volcados de las ejecuciones con penhmain-sum (en «suma»).",
-          "# Uso: combinar.bat C:\\ruta\\penhmain-sum.exe (o, en PowerShell: .\\combinar.ps1 -Sum "
-          "C:\\ruta\\penhmain-sum.exe)",
+          '[ -x "$SUM" ] || { echo "penhmain-sum not found: $SUM"; exit 1; }']
+    ps = ["# Generated by ARGUS: combines the dump files of the runs with penhmain-sum (in “sum”).",
+          "# Usage: combine.bat C:\\path\\penhmain-sum.exe (or, in PowerShell: .\\combine.ps1 -Sum "
+          "C:\\path\\penhmain-sum.exe)",
           "param([string]$Sum = 'penhmain-sum.exe')",
           "if (Test-Path -LiteralPath $Sum) { $Sum = (Resolve-Path -LiteralPath $Sum).Path }",
-          "elseif (-not (Get-Command $Sum -ErrorAction SilentlyContinue)) { Write-Host \"No se encuentra penhmain-sum: "
+          "elseif (-not (Get-Command $Sum -ErrorAction SilentlyContinue)) { Write-Host \"penhmain-sum not found: "
           "$Sum\"; exit 1 }",
           "Set-Location -LiteralPath $PSScriptRoot"]
     # penhmain-sum acaba con el código 0 aunque no haya podido combinar («Inconsistent dump file format», otro título)
     # y crea vacío el volcado que falta (OPEN sin STATUS): antes se mira que cada ejecución tenga su volcado completo
-    # y después, que haya escrito el resumen y su «***  END  ***». Si falla, la carpeta «suma» (que crea el guion) se
+    # y después, que haya escrito el resumen y su «***  END  ***». Si falla, la carpeta «sum» (que crea el guion) se
     # renombra, para poder volver a combinar (duodécima revisión: decía «Combinadas» y no dejaba repetir).
     for folder, runs in groups:
         base = folder or "."
-        target = f"{base}/suma" if folder else "suma"
+        target = f"{base}/sum" if folder else "sum"
         depth = "../" * (target.count("/") + 1)
         dumps = [depth + r.folder + "/dump.dmp" for r in runs]
         own = [r.folder + "/dump.dmp" for r in runs]
         sh.append("argus_ok=1")
         sh.append("for f in " + " ".join(_sh_quote(d) for d in own) + "; do")
-        sh.append("  tail -c 400 \"$f\" 2>/dev/null | grep -q '[*][*][*] END [*][*][*]' || { echo \"Aun no hay un "
-                  f"volcado completo en $f: no se combina {target}.\"; argus_ok=0; argus_fail=1; }}")
+        sh.append("  tail -c 400 \"$f\" 2>/dev/null | grep -q '[*][*][*] END [*][*][*]' || { echo \"There is no "
+                  f"complete dump file yet in $f: {target} is not combined.\"; argus_ok=0; argus_fail=1; }}")
         sh.append("done")
         sh.append('if [ "$argus_ok" = 1 ]; then')
-        sh.append(f"  mkdir {_sh_quote(target)} 2>/dev/null || {{ echo 'Ya existe {target}: no se toca.'; exit 1; }}")
+        sh.append(f"  mkdir {_sh_quote(target)} 2>/dev/null || {{ echo '{target} already exists: it is left as it "
+                  "is.'; exit 1; }")
         listing = "\\n".join(dumps)
         sh.append(f"  if (cd {_sh_quote(target)} && printf '{listing}\\n' | \"$SUM\" > penhmain-sum.out 2>&1) && "
                   f"[ -f {_sh_quote(target + '/penhmain-res.dat')} ] && "
                   f"grep -q '[*][*][*]  END  [*][*][*]' {_sh_quote(target + '/penhmain-sum.out')}; then")
-        sh.append(f"    echo 'Combinadas en {target}'")
+        sh.append(f"    echo 'Combined in {target}'")
         sh.append("  else")
-        sh.append(f"    argus_bad={_sh_quote(target)}-fallida-$(date +%Y%m%d-%H%M%S)")
-        sh.append(f"    mv {_sh_quote(target)} \"$argus_bad\" && echo \"penhmain-sum ha fallado: vea "
+        sh.append(f"    argus_bad={_sh_quote(target)}-failed-$(date +%Y%m%d-%H%M%S)")
+        sh.append(f"    mv {_sh_quote(target)} \"$argus_bad\" && echo \"penhmain-sum has failed: see "
                   "$argus_bad/penhmain-sum.out\"")
         sh.append("    argus_fail=1")
         sh.append("  fi")
@@ -508,36 +513,37 @@ def combine_scripts(batch: BatchPlan) -> dict[str, str]:
         win_own = ",".join("'" + d.replace("/", "\\") + "'" for d in own)
         ps.append("$argusOk = $true")
         ps.append(f"foreach ($f in @({win_own})) {{ if (-not ((Test-Path -LiteralPath $f) -and ((Get-Content "
-                  "-LiteralPath $f -Tail 3) -match '\\*\\*\\* END \\*\\*\\*'))) { Write-Host ('Aun no hay un volcado "
-                  f"completo en ' + $f + ': no se combina {win_target}.'); $argusOk = $false; $argusFail = $true }} }}")
+                  "-LiteralPath $f -Tail 3) -match '\\*\\*\\* END \\*\\*\\*'))) { Write-Host ('There is no "
+                  f"complete dump file yet in ' + $f + ': {win_target} is not combined.'); $argusOk = $false; "
+                  "$argusFail = $true } }")
         ps.append("if ($argusOk) {")
-        ps.append(f"  if (Test-Path -LiteralPath '{win_target}') {{ Write-Host 'Ya existe {win_target}: no se "
-                  "toca.'; exit 1 }")
+        ps.append(f"  if (Test-Path -LiteralPath '{win_target}') {{ Write-Host '{win_target} already exists: it is "
+                  "left as it is.'; exit 1 }")
         ps.append(f"  New-Item -ItemType Directory -Path '{win_target}' | Out-Null")
         ps_list = "`n".join(d.replace("/", "\\") for d in dumps)
         ps.append(f"  Push-Location -LiteralPath '{win_target}'; \"{ps_list}\" | & $Sum > penhmain-sum.out 2>&1; "
                   "Pop-Location")
         ps.append(f"  if ((Test-Path -LiteralPath '{win_target}\\penhmain-res.dat') -and (Select-String -LiteralPath "
-                  f"'{win_target}\\penhmain-sum.out' -SimpleMatch '***  END  ***' -Quiet)) {{ Write-Host 'Combinadas "
-                  f"en {win_target}' }}")
-        ps.append(f"  else {{ $bad = '{leaf}-fallida-' + (Get-Date -Format 'yyyyMMdd-HHmmss'); Rename-Item "
-                  f"-LiteralPath '{win_target}' -NewName $bad; Write-Host ('penhmain-sum ha fallado: vea "
+                  f"'{win_target}\\penhmain-sum.out' -SimpleMatch '***  END  ***' -Quiet)) {{ Write-Host 'Combined "
+                  f"in {win_target}' }}")
+        ps.append(f"  else {{ $bad = '{leaf}-failed-' + (Get-Date -Format 'yyyyMMdd-HHmmss'); Rename-Item "
+                  f"-LiteralPath '{win_target}' -NewName $bad; Write-Host ('penhmain-sum has failed: see "
                   f"{parent}' + $bad + '\\penhmain-sum.out'); $argusFail = $true }}")
         ps.append("}")
     sh.append('exit "${argus_fail:-0}"')
     ps.append("if ($argusFail) { exit 1 }")
-    out["combinar.sh"] = "\n".join(sh) + "\n"
+    out["combine.sh"] = "\n".join(sh) + "\n"
     if batch.with_wsl:
-        # penhmain (y penhmain-sum) de Linux en Windows: se combina con combinar.sh dentro de WSL.
-        out["combinar.ps1"] = ("# Generado por ARGUS: combina con penhmain-sum de Linux (WSL) usando combinar.sh.\n"
-                               "# Uso: combinar.bat /ruta/de/linux/penhmain-sum (o, en PowerShell: .\\combinar.ps1 "
-                               "-Sum /ruta/de/linux/penhmain-sum)\n"
-                               "param([string]$Sum = 'penhmain-sum')\n"
-                               "wsl.exe --cd $PSScriptRoot -e sh combinar.sh $Sum\n")
-        out["combinar.bat"] = COMBINE_BAT.format(usage="/ruta/de/linux/penhmain-sum")
+        # penhmain (y penhmain-sum) de Linux en Windows: se combina con combine.sh dentro de WSL.
+        out["combine.ps1"] = ("# Generated by ARGUS: combines with the Linux penhmain-sum (WSL) using combine.sh.\n"
+                              "# Usage: combine.bat /linux/path/to/penhmain-sum (or, in PowerShell: .\\combine.ps1 "
+                              "-Sum /linux/path/to/penhmain-sum)\n"
+                              "param([string]$Sum = 'penhmain-sum')\n"
+                              "wsl.exe --cd $PSScriptRoot -e sh combine.sh $Sum\n")
+        out["combine.bat"] = COMBINE_BAT.format(usage="/linux/path/to/penhmain-sum")
     else:
-        out["combinar.ps1"] = "\n".join(ps) + "\n"
-        out["combinar.bat"] = COMBINE_BAT.format(usage="C:\\ruta\\penhmain-sum.exe")
+        out["combine.ps1"] = "\n".join(ps) + "\n"
+        out["combine.bat"] = COMBINE_BAT.format(usage="C:\\path\\penhmain-sum.exe")
     return out
 
 
@@ -619,13 +625,13 @@ def write_batch(batch: BatchPlan, jobs: int, progress: Callable[[int, int, str],
         progress(total, total, "")
     if w.cancelled:
         return w
-    put(batch.dest / "lanzar.sh", launch_sh(batch, jobs).encode("utf-8"), executable=True)
-    put(batch.dest / "lanzar.ps1", _ps1_bytes(launch_ps1(batch, jobs)))
-    put(batch.dest / "lanzar.bat", LAUNCH_BAT.replace("\n", "\r\n").encode("latin-1"))
+    put(batch.dest / "launch.sh", launch_sh(batch, jobs).encode("utf-8"), executable=True)
+    put(batch.dest / "launch.ps1", _ps1_bytes(launch_ps1(batch, jobs)))
+    put(batch.dest / "launch.bat", LAUNCH_BAT.replace("\n", "\r\n").encode("latin-1"))
     for name, text in combine_scripts(batch).items():
         if name.endswith(".ps1"):
             data = _ps1_bytes(text)
-        elif name.endswith(".bat"):  # como lanzar.bat: fin de línea de Windows y solo ASCII
+        elif name.endswith(".bat"):  # como launch.bat: fin de línea de Windows y solo ASCII
             data = text.replace("\n", "\r\n").encode("latin-1")
         else:
             data = text.encode("utf-8")
@@ -646,12 +652,14 @@ def _ps1_bytes(text: str) -> bytes:
 
 
 def default_batch_folder(in_path: str | os.PathLike, kind: str) -> Path:
-    """Carpeta nueva junto al .in: «caso-paralelo» o «caso-campana» (con un número si ya existe)."""
+    """A new folder next to the .in: "case-parallel" or "case-campaign" (with a number if it exists). ``kind``: the
+    kind of the batch ('paralelo' or 'campana')."""
     p = Path(in_path)
-    base = p.parent / f"{p.stem}-{kind}"
+    word = BATCH_FOLDER_WORDS.get(kind, kind)
+    base = p.parent / f"{p.stem}-{word}"
     cand, k = base, 2
     while cand.exists():
-        cand = p.parent / f"{p.stem}-{kind}{k}"
+        cand = p.parent / f"{p.stem}-{word}{k}"
         k += 1
     return cand
 
@@ -664,7 +672,7 @@ def parse_values(text: str) -> list[float]:
     for tok in text.replace(";", " ").split():
         # La coma es decimal («0,5»); varias comas en un mismo trozo separan valores («50,100,150»).
         if tok.count(",") == 1 and "." not in tok:
-            toks.append(tok.replace(",", "."))
+            toks.append(comma_number(tok))  # «1,000»: ambiguous (ValueError)
         else:
             toks.extend(t for t in tok.split(",") if t)
     for tok in toks:
@@ -674,7 +682,7 @@ def parse_values(text: str) -> list[float]:
         if tok.count(":") == 2:
             a, b, c = (float(x) for x in tok.split(":"))
             if c <= 0 or b < a:
-                raise ValueError(f"«{tok}»: de A a B con paso C (A:B:C)")
+                raise ValueError(f"“{tok}”: from A to B in steps of C (A:B:C)")
             n = int(math.floor((b - a) / c + 1e-9)) + 1
             out.extend(a + k * c for k in range(n))
         elif "/" in tok and "-" in tok[1:]:
@@ -683,7 +691,7 @@ def parse_values(text: str) -> list[float]:
             a, b = float(rng[:i]), float(rng[i + 1:])
             m = int(n)
             if m < 2:
-                raise ValueError(f"«{tok}»: al menos 2 valores")
+                raise ValueError(f"“{tok}”: at least 2 values")
             out.extend(a + (b - a) * k / (m - 1) for k in range(m))
         else:
             out.append(float(tok))

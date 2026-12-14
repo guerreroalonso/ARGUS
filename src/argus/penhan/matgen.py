@@ -30,6 +30,8 @@ from __future__ import annotations
 import os
 import re
 import secrets
+import shutil
+import tempfile
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -53,6 +55,7 @@ from .materials import (
 from .programs import Launch, last_lines, run_program
 
 TEMP_PREFIX = "argus-"
+WORKDIR_PREFIX = "argus-penhmat-"  # 0.23.0: the temporary folder where the penhmat of PENHAN of ARGUS runs
 PENHMAT_TIMEOUT = 1800.0  # s: un material con muchos elementos tarda como mucho unos minutos
 _IRETRN = re.compile(r"IRETRN\s*=\s*(-?\d+)")
 
@@ -158,40 +161,41 @@ def plan_materials(doc: InDocument, geo, folder: str | os.PathLike, database: st
         if r.stale:
             job.reason = stale_reason(r)
         elif "/" in r.fname or "\\" in r.fname or not _where_ok(r.fname):
-            job.reason = "su nombre en el .in tiene una carpeta: ARGUS solo genera los .mat de la carpeta del .in"
+            job.reason = ("its name in the .in includes a folder; ARGUS generates .mat files only in the folder of "
+                          "the .in")
         elif (problem := mat_filename_problem(r.fname)) is not None:
             job.reason = problem
         elif r.recipe is not None:
             comp = r.recipe
-            job.what = f"composición propia: {comp.summary()}"
+            job.what = f"custom composition: {comp.summary()}"
             job.answers = lambda out, comp=comp, name=(r.description or r.fname): comp.penhmat_input(out, name)
         elif r.recipe_error:
-            job.reason = (f"su composición en el .in no se entiende ({r.recipe_error}): corríjala en el panel "
-                          "Materiales (menú contextual → «Composición…»)")
+            job.reason = (f"its composition in the .in cannot be read ({r.recipe_error}): correct it in the "
+                          f"Materials panel (context menu → “Composition of material {r.number}…”)")
         elif r.tissue is not None:
             from ..ct.calibration import penhmat_composition, penhmat_input
 
             t = r.tissue
             rho = t.voxel_density or t.density
             if penhmat_composition(t):
-                job.what = f"tejido del TAC «{t.name}»: composición de la importación y {rho:.4g} g/cm³"
+                job.what = f"CT tissue “{t.name}”: composition from the import and {rho:.4g} g/cm³"
             else:
-                job.what = f"tejido del TAC «{t.name}»: n.º {t.penelope_id} de la lista de PENELOPE"
+                job.what = f"CT tissue “{t.name}”: No. {t.penelope_id} of the PENELOPE list"
             job.answers = lambda out, t=t: penhmat_input(t, out, density=t.voxel_density)
         else:
             item = match_material(r.description, mlist) if r.description else None
             if item is None and not mlist and (k := listed_number(r.description)) is not None:
                 item = (k, "")  # sin la lista: el número está en el nombre (penhmat no necesita la lista)
             if item is not None:
-                job.what = f"n.º {item[0]} de la lista de PENELOPE" + (f" ({item[1]})" if item[1] else "")
+                job.what = f"No. {item[0]} of the PENELOPE list" + (f" ({item[1]})" if item[1] else "")
                 job.answers = list_answers(item[0])
             elif r.description and not mlist:
-                job.reason = ("no se encuentra la lista de materiales de PENELOPE (database/material-list.txt) para "
-                              "saber su número")
+                job.reason = ("the PENELOPE material list (database/material-list.txt) is not found: its number is "
+                              "unknown")
             else:
                 job.unknown = True
-                job.reason = ("ARGUS no sabe de qué está hecho: asígnele un material de la lista de PENELOPE o de sus "
-                              "materiales personalizados («Asignar materiales…»)")
+                job.reason = ("ARGUS does not know what it is made of: assign it a material of the PENELOPE list or "
+                              "one of your custom materials (“Assign materials…”)")
         plan.mats.append(job)
     plan.endf = plan_endf(doc, folder, database, endf_dir)
     return plan
@@ -233,9 +237,9 @@ def plan_endf(doc: InDocument, folder: str | os.PathLike, database: str | os.Pat
                 src = find_endf(ename, [p.parent, *dirs])  # (también con otras mayúsculas)
                 job = jobs[ename] = EndfJob(ename, src)
                 if src is None:
-                    job.message = (f"no está en la carpeta de los ENDF ({', '.join(str(d) for d in dirs)})" if dirs
-                                   else "no se sabe dónde están los ficheros ENDF: elija su carpeta (Opciones → "
-                                        "Programas de penhan…)")
+                    job.message = (f"not in the ENDF folder ({', '.join(str(d) for d in dirs)})" if dirs
+                                   else "the folder of the ENDF files is not known: choose it (Options → "
+                                        "“penhan programs (penhmat and penhmain)…”)")
                 else:
                     try:
                         job.size = src.stat().st_size
@@ -281,44 +285,44 @@ def penhmat_problem(res, out: Path) -> str:
     if res.error:
         return res.error
     if res.cancelled:
-        return "cancelado"
+        return "cancelled"
     if res.timed_out:
-        return f"penhmat no ha terminado en {PENHMAT_TIMEOUT / 60:.0f} minutos"
+        return f"penhmat did not finish in {PENHMAT_TIMEOUT / 60:.0f} minutes"
     m = _IRETRN.search(text)
     if m:
         lines = [ln.strip() for ln in text[:m.start()].splitlines() if ln.strip()]
         why = lines[-1] if lines else ""
-        return f"penhmat se ha detenido: {why} (IRETRN {m.group(1)})"
+        return f"penhmat stopped: {why} (IRETRN {m.group(1)})"
     if res.returncode != 0:
         hint = _hint(text)
-        return f"penhmat ha terminado con un error (código {res.returncode}){hint}:\n{tail}"
+        return f"penhmat ended with an error (code {res.returncode}){hint}:\n{tail}"
     if not out.is_file():
-        return f"penhmat no ha escrito el .mat{_hint(text)}:\n{tail}"
+        return f"penhmat did not write the .mat{_hint(text)}:\n{tail}"
     if read_mat_header(out) is None:
-        return "lo que ha escrito penhmat no es un fichero de material de PENELOPE"
+        return "what penhmat wrote is not a PENELOPE material data file"
     nuc = read_mat_nuclear(out)
     if nuc is None or not nuc.complete:
-        return "el .mat de penhmat está incompleto (falta la lista final de ficheros ENDF)"
+        return "the .mat written by penhmat is incomplete (the final list of ENDF files is missing)"
     return ""
 
 
 def _hint(text: str) -> str:
     low = text.lower()
     if "error while loading shared libraries" in low or "cannot open shared object" in low:
-        return (" (faltan bibliotecas de Fortran en Linux: instale gfortran en esa distribución, p. ej. «sudo apt "
-                "install gfortran», o compile penhmat con -static)")
+        return (" (Fortran libraries are missing on Linux: install gfortran in that distribution, e.g. “sudo apt "
+                "install gfortran”, or compile penhmat with -static)")
     if "permission denied" in low:
-        return " (no tiene permiso de ejecución: «chmod +x penhmat…» en un terminal de Linux)"
+        return " (it has no execute permission: “chmod +x penhmat…” in a Linux terminal)"
     if "not found" in low or "no such file" in low:
-        return " (no se encuentra el programa o alguna de sus carpetas de datos)"
+        return " (the program or one of its data folders is not found)"
     _at, what, fname = fortran_error(text)
     if what and fname and fname.lower() not in ("stdin", "/dev/stdin"):
         # Leyendo un fichero de la base de datos de penhan (pdfiles/…), no las respuestas de ARGUS (0.16.3).
-        why = "está vacío o incompleto" if "end of file" in what.lower() else f"«{what}»"
-        return (f" (no ha podido leer {fname}: {why}; si es de la base de datos de penhan, cópielo otra vez desde "
-                "la carpeta de penhan)")
+        why = "it is empty or incomplete" if "end of file" in what.lower() else f"“{what}”"
+        return (f" (it could not read {fname}: {why}; if it belongs to the penhan database, copy it again from "
+                "the penhan folder)")
     if "end of file" in low:
-        return " (penhmat ha pedido algo que ARGUS no sabía: puede ser otra versión de penhmat)"
+        return " (penhmat asked for something ARGUS did not expect: it may be another version of penhmat)"
     return ""
 
 
@@ -329,14 +333,25 @@ def run_penhmat(penhmat: str | os.PathLike, launch: Launch, database: str | os.P
 
     Devuelve (temporal, problema, salida de penhmat): el temporal es None si no ha salido bien (y ya no existe).
     Quien lo recibe lo tiene que borrar.
+
+    0.23.0 (ADR-036): the penhmat of PENHAN of ARGUS finds its database by itself (and gets it from the environment):
+    it runs in a temporary folder of its own, because its database may be read-only (ARGUS installed for all users,
+    in Program Files). Same questions, same answers.
     """
-    database = Path(database)
+    from .bundle import find_bundle
+
+    bundle = find_bundle()
+    env = None
+    workdir = Path(database)
+    if bundle is not None and bundle.owns(penhmat):
+        env = bundle.env()
+        workdir = Path(tempfile.mkdtemp(prefix=WORKDIR_PREFIX))
     for _ in range(20):
         tmp_name = f"{TEMP_PREFIX}{secrets.token_hex(4)}.mat"
-        if not (database / tmp_name).exists():
+        if not (workdir / tmp_name).exists():
             break
-    tmp = database / tmp_name
-    res = run_program(penhmat, database, answers(tmp_name), launch, timeout=timeout, cancel=cancel)
+    tmp = workdir / tmp_name
+    res = run_program(penhmat, workdir, answers(tmp_name), launch, timeout=timeout, cancel=cancel, env=env)
     problem = penhmat_problem(res, tmp)
     if problem:
         _remove(tmp)
@@ -354,6 +369,8 @@ def _remove(p: Path) -> None:
         pass
     except OSError:  # pragma: no cover - un antivirus que lo tiene abierto: se queda con su nombre de ARGUS
         pass
+    if p.parent.name.startswith(WORKDIR_PREFIX):  # 0.23.0: the temporary folder of the penhmat of ARGUS
+        shutil.rmtree(p.parent, ignore_errors=True)
 
 
 def generate(plan: MatPlan, penhmat: str | os.PathLike, launch: Launch, database: str | os.PathLike, *,
@@ -377,7 +394,7 @@ def generate(plan: MatPlan, penhmat: str | os.PathLike, launch: Launch, database
         tmp, problem, _out = run_penhmat(penhmat, launch, database, j.answers, cancel=cancel, timeout=timeout)
         done += 1
         if tmp is None:
-            j.status = "cancelled" if problem == "cancelado" else "failed"
+            j.status = "cancelled" if problem == "cancelled" else "failed"
             j.message = problem
             if j.status == "cancelled":
                 plan.cancelled = True
@@ -392,14 +409,14 @@ def generate(plan: MatPlan, penhmat: str | os.PathLike, launch: Launch, database
             break
         except OSError as exc:
             j.status = "failed"
-            j.message = f"no se ha podido escribir {target.name} ({exc.strerror or exc})"
+            j.message = f"{target.name} could not be written ({exc.strerror or exc})"
             continue
         finally:
             _remove(tmp)
         j.target = target
         j.status = "done" if fresh else "exists"
         if not fresh:
-            j.message = "apareció otro fichero con ese nombre mientras se generaba: no se ha tocado"
+            j.message = "another file with that name appeared while it was being generated; it was left untouched"
     if copy_endf and not plan.cancelled:
         if doc is not None:
             plan.endf = plan_endf(doc, plan.folder, database, endf_dir)
@@ -433,7 +450,7 @@ def copy_endf_files(plan: MatPlan, *, progress: Callable[[int, int, str], None] 
     for e in plan.endf:
         if e.source is None and not e.status:
             e.status = "missing"
-            e.message = e.message or "no está en la carpeta de los ENDF"
+            e.message = e.message or "not in the ENDF folder"
 
 
 def summary(plan: MatPlan) -> list[str]:
@@ -441,23 +458,23 @@ def summary(plan: MatPlan) -> list[str]:
     out = []
     done = [j for j in plan.mats if j.status == "done"]
     if done:
-        out.append(f"{'Generado' if len(done) == 1 else 'Generados'} con penhmat: " + ", ".join(j.fname for j in done)
+        out.append("Generated with penhmat: " + ", ".join(j.fname for j in done)
                    + ".")
     for j in plan.mats:
         if j.status in ("failed", "exists"):
             out.append(f"{j.fname}: {j.message}")
     copied = [e for e in plan.endf if e.status == "done"]
     if copied:
-        out.append(f"{'Copiado' if len(copied) == 1 else 'Copiados'} {plural(len(copied), 'fichero')} ENDF.")
+        out.append(f"Copied {plural(len(copied), 'ENDF file')}.")
     for e in plan.endf:
         if e.status == "failed":
-            out.append(f"No se ha podido copiar {e.name}: {e.message}")
+            out.append(f"{e.name} could not be copied: {e.message}")
         elif e.status == "conflict":
-            out.append(f"{e.name}: en la carpeta ya hay otro fichero con ese nombre (no se ha tocado).")
+            out.append(f"{e.name}: the folder already has another file with that name (left untouched).")
         elif e.status == "missing":
-            out.append(f"{e.name} (de {', '.join(e.materials)}): {e.message}.")
+            out.append(f"{e.name} (listed in {', '.join(e.materials)}): {e.message}.")
     if plan.cancelled:
-        out.append("Cancelado.")
+        out.append("Cancelled.")
     return out
 
 

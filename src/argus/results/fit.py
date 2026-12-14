@@ -12,7 +12,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-MODELS = {"lineal": "Recta: a + b·x", "parabola": "Parábola: a + b·x + c·x²", "potencia": "Potencia: a·x^b"}
+MODELS = {"lineal": "Straight line: a + b·x", "parabola": "Parabola: a + b·x + c·x²", "potencia": "Power law: a·x^b"}
 
 
 @dataclass
@@ -99,12 +99,12 @@ def fit(x, y, err=None, model: str = "lineal") -> FitResult:
     have_err = e is not None and len(e) > 0 and np.all(e > 0)
     need = {"lineal": 2, "parabola": 3, "potencia": 2}[model]
     if len(x) < need:
-        raise ValueError(f"Hacen falta al menos {need} puntos")
+        raise ValueError(f"At least {need} points are needed")
     if np.ptp(x) == 0:
-        raise ValueError("Todos los puntos tienen el mismo valor del parámetro")
+        raise ValueError("All the points have the same value of the parameter")
     if model == "potencia":
         if np.any(x <= 0) or np.any(y <= 0):
-            raise ValueError("La potencia necesita x e y positivos")
+            raise ValueError("The power law needs positive x and y")
         # log y = log a + b log x; σ(log y) = σ/y
         b, errs, _chi2, ndf = _poly(np.log(x), np.log(y), (e / y) if have_err else None, 1)
         amp = math.exp(b[0])

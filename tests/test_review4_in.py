@@ -104,7 +104,7 @@ def test_eprof_files_that_cannot_be_opened(tmp_path, need_sim_probe):
 def test_eprof_material_out_of_the_tables(tmp_path):
     text = void_in("GRIDZ  -1 1 10\nGRIDR  2 10\nEPROF  xs.dat\nEPROPM 2 12\n")
     _doc, _geo, d = argus(tmp_path, text, {"void.geo": VOID_GEO, "xs.dat": "1e5 1e-24\n2e6 3e-24\n"})
-    assert "fuera de sus tablas" in text_of(d, Severity.ERROR)
+    assert "would write outside its arrays" in text_of(d, Severity.ERROR)
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -165,12 +165,12 @@ def test_retarget_does_not_touch_a_repeat_count():
 def test_semicolons_are_explained():
     doc = parse_in_text("TITLE  x\nSPOSIT 0 ; 0 ; -10\n")
     msg = doc.diagnostics.errors[0].message
-    assert "«;»" in msg and "detendría" not in msg
+    assert "“;”" in msg and "would stop" not in msg
 
 
 def test_labels_with_an_apostrophe_cannot_be_written():
     doc = parse_in_text(BASE)
-    with pytest.raises(ValueError, match="apóstrofo"):
+    with pytest.raises(ValueError, match="apostrophe"):
         sc.set_energy_detectors(doc, [sc.EnergyDetector(0.0, 0.0, 100, bodies=[sc.BodyRef("O'BR", None)])])
 
 
@@ -194,4 +194,4 @@ def test_a_big_dump_is_read_without_loading_it(tmp_path):
 def test_splitting_with_a_negative_forcer_is_warned(tmp_path):
     text = void_in("IFORCE 1 1 4 -0.5 0.1 2\nIBRSPL 1 2\n")
     _doc, _geo, d = argus(tmp_path, text, {"void.geo": VOID_GEO})
-    assert "FORCER negativo" in text_of(d, Severity.WARNING) and 3068 not in codes(d)
+    assert "negative FORCER" in text_of(d, Severity.WARNING) and 3068 not in codes(d)

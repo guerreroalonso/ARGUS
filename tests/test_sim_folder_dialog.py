@@ -92,7 +92,7 @@ def test_cancel_while_copying_stops_cleans_up_and_then_closes(dlg_case, qtbot, m
     dlg.prepare()
     qtbot.waitUntil(dlg.busy)
     dlg.reject()  # Cancelar, Esc o cerrar la ventana
-    assert dlg.isVisible() and "Cancelando" in dlg.status.text()
+    assert dlg.isVisible() and "Cancelling" in dlg.status.text()
     qtbot.waitUntil(lambda: not dlg.busy(), timeout=10000)
     assert not dlg.isVisible() and dlg.plan.cancelled and dlg.copied == []
 

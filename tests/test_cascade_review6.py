@@ -117,7 +117,7 @@ def test_inputs_from_a_folder_above_are_linked_with_their_name(tmp_path):
 
     plan = plan_run(in_path, doc, penhmain=exe)
     up = [it for it in plan.files.items if it.name == f"../mats/{names[1]}"]
-    assert up and up[0].status == "up" and not [p for p in plan.problems if "sube" in p]
+    assert up and up[0].status == "up" and not [p for p in plan.problems if "goes up" in p]
 
 
 def test_the_signature_ignores_what_only_records(tmp_path):
@@ -154,7 +154,7 @@ def test_the_signature_ignores_what_only_records(tmp_path):
 def test_two_new_cascades_at_once_get_their_own_folders(tmp_path):
     a = cs.new_cascade_folder(tmp_path, create=True)
     b = cs.new_cascade_folder(tmp_path, create=True)
-    assert (a.name, b.name) == ("cascada", "cascada-2") and a.is_dir() and b.is_dir()
+    assert (a.name, b.name) == ("showers", "showers-2") and a.is_dir() and b.is_dir()
 
 
 @sh_only
@@ -169,18 +169,18 @@ def test_a_missing_file_is_said_before_the_probe(tmp_path):
     job = cs.start_job(cs.CascadeJob(in_path, doc, exe, NATIVE, showers=60, jobs=2))
     assert job.wait(30)
     st = job.status
-    assert st.stage == "error" and f"no se encuentra {missing} (material)" in st.text, st.text
-    assert not (tmp_path / "LANZADO").exists() and not list(in_path.parent.glob("cascada*"))
+    assert st.stage == "error" and f"cannot find {missing} (material file)" in st.text, st.text
+    assert not (tmp_path / "LANZADO").exists() and not list(in_path.parent.glob("showers*"))
 
 
 # -- errores al lanzar y ejecuciones que mueren -----------------------------------------------------------------------
 
 @sh_only
 @pytest.mark.parametrize("script, expected", [
-    ("cat > /dev/null\necho 'Initialising PENELOPE ...'\nexit 0\n", "ha terminado sin acabar la simulación"),
+    ("cat > /dev/null\necho 'Initialising PENELOPE ...'\nexit 0\n", "ended without finishing the simulation"),
     ("cat > /dev/null\necho './penhmain.x: error while loading shared libraries: libgfortran.so.5: cannot open' "
      ">&2\nexit 127\n", "libgfortran.so.5"),
-    ("cat > /dev/null\nkill -9 $$\n", "código -9"),
+    ("cat > /dev/null\nkill -9 $$\n", "exit code -9"),
 ])
 def test_a_run_that_dies_is_an_error_not_simulating(tmp_path, script, expected):
     in_path, doc = _case(tmp_path)
@@ -196,6 +196,8 @@ def test_a_run_that_dies_is_an_error_not_simulating(tmp_path, script, expected):
     assert all(s.status == "error" for s in cs.cascade_progress(info)[2])
 
 
+@pytest.mark.skipif(os.name == "nt", reason="on Windows the system shows its own dialog for a file that is not a "
+                    "program and Popen waits until someone closes it (ADR-032)")
 def test_a_launch_that_fails_is_said(tmp_path):
     """Windows: Popen falla (el antivirus bloquea la copia del .exe, falta una DLL…). Antes moría en su hilo y la
     ejecución se quedaba «simulando»."""
@@ -207,7 +209,7 @@ def test_a_launch_that_fails_is_said(tmp_path):
     job = cs.start_job(cs.CascadeJob(in_path, doc, exe, NATIVE, showers=60, jobs=2, cap=50, host="windows"))
     assert job.wait(60)
     st = job.status
-    assert st.stage == "error" and "no se ha podido lanzar penhmain" in st.text, st.text
+    assert st.stage == "error" and "penhmain could not be started" in st.text, st.text
 
 
 @sh_only

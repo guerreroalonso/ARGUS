@@ -6,6 +6,9 @@ Cada fila tiene el campo que busca al escribir (el de «Añadir un material») y
 descripción lo sugieren («agua.mat», «hueso_cort.mat»), viene ya propuesto: se ve, se cambia o se borra. Con
 «Composición propia…» se escribe la de uno (el diálogo de siempre, que no cambia nada todavía). Todo lo asignado se
 aplica al «Asignar», en un solo paso de deshacer; «Cancelar» no cambia nada (revisión de 0.16).
+
+Desde 0.22.3, también «Mi .mat…»: un .mat que el usuario ya tiene (se copia a la carpeta del .in al «Asignar»; ver
+:mod:`argus.ui.existing_mat`).
 """
 
 from __future__ import annotations
@@ -45,6 +48,7 @@ class Assignment:
     composition: cp.Composition | None  # la composición propia (un material personalizado) o None (lista)
     color: str | None = None
     fname: str | None = None  # otro fichero .mat (elegido en «Composición propia…»); None: el que tiene
+    link: object | None = None  # un .mat que ya se tiene (argus.penhan.mat_link.MatLink, 0.22.3): se copia al asignar
 
 
 class AssignMaterialsDialog(QDialog):
@@ -52,14 +56,16 @@ class AssignMaterialsDialog(QDialog):
 
     def __init__(self, parent, rows: list[MaterialRow], mlist: list[tuple[int, str]],
                  library: Library | None = None, *, bodies: Callable[[MaterialRow], str] | None = None,
-                 compose: Callable[[int, MaterialChoice | None, set[str]], MaterialChoice | None] | None = None):
+                 compose: Callable[[int, MaterialChoice | None, set[str]], MaterialChoice | None] | None = None,
+                 existing: Callable[[int, set[str]], tuple | None] | None = None):
         super().__init__(parent)
-        self.setWindowTitle("Asignar materiales")
+        self.setWindowTitle("Assign materials")
         self.rows = list(rows)
         self._rows = {r.number: r for r in self.rows}
         self.mlist = mlist
         self.library = library if library is not None else Library()
         self.compose = compose
+        self.existing = existing  # elige un .mat que ya se tiene: (MatLink, nombre del material) o None (0.22.3)
         self.entries: list[ListEntry] = library_entries(self.library) + penelope_entries(mlist)
         self.pickers: dict[int, MaterialPicker] = {}
         self.hints: dict[int, QLabel] = {}
@@ -68,33 +74,35 @@ class AssignMaterialsDialog(QDialog):
         self._proposed: dict[int, str] = {}  # lo propuesto por el nombre del fichero o la descripción
         lay = QVBoxLayout(self)
         n = len(self.rows)
-        intro = QLabel(f"ARGUS no sabe de qué {'está hecho' if n == 1 else 'están hechos'} "
-                       f"{plural(n, 'material', 'materiales')} de este .in, así que no puede generar su .mat con "
-                       "penhmat. Elija cada uno en la lista de PENELOPE o en sus materiales personalizados (★): el "
-                       "campo busca al escribir, en español o en inglés, y ▾ los enseña todos. Si el nombre del "
-                       "fichero lo sugiere, ya viene propuesto: compruébelo.")
+        intro = QLabel(f"ARGUS does not know what {plural(n, 'material')} of this .in {'is' if n == 1 else 'are'} "
+                       f"made of, so it cannot generate {'its .mat' if n == 1 else 'their .mat files'} with penhmat. "
+                       "Choose each one in the PENELOPE list or in your custom materials (★): the field searches as "
+                       "you type, in English or Spanish, and ▾ shows them all. If the file name suggests one, it is "
+                       "already proposed: check it. If you already have its .mat file (made before, even years ago), "
+                       "use “My .mat file…”: it is copied to the folder of the .in.")
         intro.setWordWrap(True)
         lay.addWidget(intro)
         if not self.mlist:
-            warn = QLabel(f"<span style='color:{WARN_COLOR}'>No se encuentra la lista de materiales de PENELOPE "
-                          "(database/material-list.txt; Opciones → Programas de penhan…): solo se pueden elegir sus "
-                          "materiales personalizados.</span>")
+            warn = QLabel(f"<span style='color:{WARN_COLOR}'>The PENELOPE material list is not found "
+                          "(database/material-list.txt; Options → “penhan programs (penhmat and penhmain)…”): only "
+                          "your custom materials can be chosen.</span>")
             warn.setWordWrap(True)
             lay.addWidget(warn)
         elif getattr(self.mlist, "builtin", False):
-            note = QLabel("La lista de PENELOPE es la que trae ARGUS: no se ha encontrado la de su penhan. Para "
-                          "generar los .mat hará falta su carpeta (Opciones → Programas de penhan…).")
+            note = QLabel("The PENELOPE list is the one that comes with ARGUS: the one of your penhan was not found. "
+                          "To generate the .mat files, its folder will be needed (Options → “penhan programs (penhmat "
+                          "and penhmain)…”).")
             note.setWordWrap(True)
             note.setStyleSheet("color: #666;")
             lay.addWidget(note)
         grid_host = QWidget()
         grid = QGridLayout(grid_host)
         grid.setColumnStretch(1, 1)
-        grid.addWidget(self._head("Material del .in"), 0, 0)
-        grid.addWidget(self._head("Es…"), 0, 1)
+        grid.addWidget(self._head("Material of the .in"), 0, 0)
+        grid.addWidget(self._head("Is…"), 0, 1)
         for i, r in enumerate(self.rows, start=1):
             who = bodies(r) if bodies is not None else ""
-            left = QLabel(f"<b>n.º {r.number}</b> · <tt>{html.escape(r.fname)}</tt>"
+            left = QLabel(f"<b>Material {r.number}</b> · <tt>{html.escape(r.fname)}</tt>"
                           + (f"<br><span style='color:{GREY}'>{html.escape(r.description)}</span>"
                              if r.description else "")
                           + (f"<br><span style='color:{GREY}'>{html.escape(who)}</span>" if who else ""))
@@ -104,14 +112,21 @@ class AssignMaterialsDialog(QDialog):
             grid.addWidget(left, 2 * i - 1, 0, 2, 1, Qt.AlignmentFlag.AlignTop)
             picker = MaterialPicker()
             picker.set_entries(self.entries)
-            picker.setPlaceholderText("Escriba para buscar o pulse ▾")
+            picker.setPlaceholderText("Type to search or press ▾")
             grid.addWidget(picker, 2 * i - 1, 1)
             if compose is not None:
-                b = QPushButton("Composición propia…")
+                b = QPushButton("Custom composition…")
                 b.setAutoDefault(False)
-                b.setToolTip("Escribir su composición (fórmula o elementos, densidad, energía media de excitación)")
+                b.setToolTip("Enter its composition (formula or elements, density, mean excitation energy)")
                 b.clicked.connect(lambda _c=False, r=r: self._compose(r))
                 grid.addWidget(b, 2 * i - 1, 2)
+            if existing is not None:
+                b = QPushButton("My .mat file…")
+                b.setAutoDefault(False)
+                b.setToolTip("Use a .mat file you already have (PENELOPE 2018): it is copied to the folder of the .in "
+                             "and its name goes to the MFNAME line")
+                b.clicked.connect(lambda _c=False, r=r: self._use_existing(r))
+                grid.addWidget(b, 2 * i - 1, 3)
             hint = QLabel()
             hint.setTextFormat(Qt.TextFormat.RichText)
             hint.setWordWrap(True)
@@ -134,8 +149,8 @@ class AssignMaterialsDialog(QDialog):
         self.status.setWordWrap(True)
         lay.addWidget(self.status)
         self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        self.buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Asignar")
-        self.buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancelar")
+        self.buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Assign")
+        self.buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("Cancel")
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
         lay.addWidget(self.buttons)
@@ -165,37 +180,40 @@ class AssignMaterialsDialog(QDialog):
     def _update(self, number: int) -> None:
         hint = self.hints[number]
         c = self.composed.get(number)
-        if c is not None:
+        if c is not None and c.link is not None:
+            hint.setText(f"<span style='color:{OK_COLOR}'>✔ Your .mat file: {html.escape(c.link.summary())} "
+                         "(applied with “Assign”).</span>")
+        elif c is not None:
             k = known_number(c.description, self.mlist)
             item = match_material(c.description, self.mlist) if k is None and c.composition is None else None
             if c.composition is not None:
-                what = f"Con su composición propia: {c.composition.summary()}"
+                what = f"With its custom composition: {c.composition.summary()}"
             else:
-                what = f"n.º {k if k is not None else item[0]} de la lista de PENELOPE"
+                what = f"No. {k if k is not None else item[0]} of the PENELOPE list"
             r = self._rows.get(number)
             if r is not None and c.fname != r.fname:
-                what += f"; fichero {c.fname}"
-            hint.setText(f"<span style='color:{OK_COLOR}'>✔ {html.escape(what)} (se aplica al «Asignar»).</span>")
+                what += f"; file {c.fname}"
+            hint.setText(f"<span style='color:{OK_COLOR}'>✔ {html.escape(what)} (applied with “Assign”).</span>")
         else:
             e = self.entry_for(number)
             text = self.pickers[number].text().strip()
             proposed = self._proposed.get(number)
             if e is None:
-                hint.setText(f"<span style='color:{WARN_COLOR}'>No es ninguno de la lista: elíjalo al escribir o con "
-                             "▾ (o déjelo vacío para no asignarle nada).</span>" if text else
-                             f"<span style='color:{GREY}'>Sin asignar.</span>")
+                hint.setText(f"<span style='color:{WARN_COLOR}'>It is not one of the list: choose it while typing "
+                             "or with ▾ (or leave it empty to assign nothing).</span>" if text else
+                             f"<span style='color:{GREY}'>Not assigned.</span>")
             elif e.personal and (problem := self._file_problem(number)) is not None:
-                hint.setText(f"<span style='color:{BAD_COLOR}'>✖ {html.escape(problem)} Una composición propia "
-                             "necesita un .mat en la carpeta del .in: cambie el nombre del fichero con «Composición "
-                             "propia…» (o en la tabla de materiales). Así no se asigna.</span>")
+                hint.setText(f"<span style='color:{BAD_COLOR}'>✖ {html.escape(problem)} A custom composition "
+                             "needs a .mat in the folder of the .in: change the file name with “Custom "
+                             "composition…” (or in the materials table). As it is, it will not be assigned.</span>")
             elif e.personal:
                 m = self.library.find(e.key or e.text)
-                why = " (propuesto por su nombre: compruébelo)" if text == proposed else ""
-                hint.setText(f"<span style='color:{OK_COLOR}'>✔ Material personalizado: "
+                why = " (proposed from its name: check it)" if text == proposed else ""
+                hint.setText(f"<span style='color:{OK_COLOR}'>✔ Custom material: "
                              f"{html.escape(m.summary() if m else e.secondary)}{html.escape(why)}.</span>")
             else:
-                why = " (propuesto por su nombre: compruébelo)" if text == proposed else ""
-                hint.setText(f"<span style='color:{OK_COLOR}'>✔ n.º {e.number} de la lista de PENELOPE"
+                why = " (proposed from its name: check it)" if text == proposed else ""
+                hint.setText(f"<span style='color:{OK_COLOR}'>✔ No. {e.number} of the PENELOPE list"
                              f"{html.escape(why)}.</span>")
         if hasattr(self, "status"):
             self._update_status()
@@ -203,14 +221,14 @@ class AssignMaterialsDialog(QDialog):
     def _update_status(self) -> None:
         n = len(self.assignments())
         rest = len(self.rows) - n
-        self.status.setText(f"Se asignará{'n' if n != 1 else ''} {n} de {len(self.rows)}."
-                            + (f" {plural(rest, 'material', 'materiales')} se queda{'n' if rest != 1 else ''} sin "
-                               "asignar." if rest else ""))
+        self.status.setText(f"{n} of {len(self.rows)} will be assigned."
+                            + (f" {plural(rest, 'material')} will stay unassigned." if rest else ""))
 
     def _identifies(self, c: MaterialChoice) -> bool:
-        """¿Con lo elegido sabe ARGUS de qué está hecho? (composición propia o uno de la lista de PENELOPE)."""
-        return c.composition is not None or known_number(c.description, self.mlist) is not None or \
-            match_material(c.description, self.mlist) is not None
+        """¿Con lo elegido sabe ARGUS de qué está hecho? (composición propia, uno de la lista de PENELOPE o un .mat
+        que ya se tiene)."""
+        return c.link is not None or c.composition is not None or \
+            known_number(c.description, self.mlist) is not None or match_material(c.description, self.mlist) is not None
 
     def _compose(self, r: MaterialRow) -> None:
         """«Composición propia…»: el diálogo del material (no cambia nada todavía; lo elegido se aplica al
@@ -229,13 +247,28 @@ class AssignMaterialsDialog(QDialog):
             picker.setEnabled(True)
             picker.setText("")  # lo de antes no se asigna: la fila queda sin asignar, como dice
             self._update(r.number)
-            self.hints[r.number].setText(f"<span style='color:{WARN_COLOR}'>Con eso ARGUS sigue sin saber de qué "
-                                         "está hecho (ni composición propia ni uno de la lista de PENELOPE): no se "
-                                         "asigna.</span>")
+            self.hints[r.number].setText(f"<span style='color:{WARN_COLOR}'>With that, ARGUS still does not know "
+                                         "what it is made of (neither a custom composition nor one of the PENELOPE "
+                                         "list): it is not assigned.</span>")
             return
         self.composed[r.number] = c
         picker = self.pickers[r.number]
         picker.setText(c.description)
+        picker.setEnabled(False)
+        self._update(r.number)
+
+    def _use_existing(self, r: MaterialRow) -> None:
+        """«Mi .mat…»: un .mat que el usuario ya tiene (no se copia ni cambia nada hasta «Asignar»)."""
+        if self.existing is None:
+            return
+        pending = {c.fname for k, c in self.composed.items() if k != r.number and c.fname}
+        got = self.existing(r.number, pending)
+        if got is None:
+            return
+        link, description = got
+        self.composed[r.number] = MaterialChoice(link.fname, description, "", None, None, link)
+        picker = self.pickers[r.number]
+        picker.setText(description)
         picker.setEnabled(False)
         self._update(r.number)
 
@@ -244,7 +277,7 @@ class AssignMaterialsDialog(QDialog):
         for r in self.rows:
             c = self.composed.get(r.number)
             if c is not None:
-                out.append(Assignment(r.number, c.description, c.composition, c.color, c.fname))
+                out.append(Assignment(r.number, c.description, c.composition, c.color or None, c.fname, c.link))
                 continue
             e = self.entry_for(r.number)
             if e is None:

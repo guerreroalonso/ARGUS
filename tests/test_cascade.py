@@ -163,7 +163,7 @@ def test_a_cascade_with_the_limit_of_penhmain(tmp_path, monkeypatch):
     assert st.stage == "terminada", st.text
     assert caps == [50] and st.cap == 50 and st.showers_done == 120
     info = cs.find_cascades(in_path.parent, "caja.in")[0]
-    assert info.path == in_path.parent / "cascada" and [r.showers for r in info.runs] == [50, 50, 20]
+    assert info.path == in_path.parent / "showers" and [r.showers for r in info.runs] == [50, 50, 20]
     assert info.runs[0].seeds == cs.case_seeds(doc)  # la primera: las primeras lluvias de la simulación de verdad
     for r, d in zip(info.runs, info.run_paths):
         assert (d / "caja.in").is_file() and (d / "electron.trk").is_file()
@@ -172,7 +172,7 @@ def test_a_cascade_with_the_limit_of_penhmain(tmp_path, monkeypatch):
         geo = d / "caja.geo"
         assert geo.is_file() and os.path.samefile(geo, in_path.parent / "caja.geo")
         assert (d / "penhmain.x").is_file()
-    assert not (in_path.parent / "cascada" / "sonda").exists()  # la prueba se hizo en una carpeta temporal
+    assert not (in_path.parent / "showers" / "probe").exists()  # la prueba se hizo en una carpeta temporal
     s = sh.load_cascade(info, primary=1)
     assert s.n_showers == 120 and s.count == 240
     assert sorted(set(s.shower.tolist())) == list(range(120))
@@ -185,12 +185,12 @@ def test_a_cascade_with_the_limit_of_penhmain(tmp_path, monkeypatch):
     assert np.allclose(s.time[s.starts[photons]], dist / v, rtol=1e-4)
     # Otra vez lo mismo: no se vuelve a simular.
     job2 = cs.start_job(cs.CascadeJob(in_path, doc, exe, NATIVE, showers=120, jobs=2, cap=50))
-    assert job2.wait(30) and job2.status.stage == "terminada" and "ya simulada" in job2.status.text
+    assert job2.wait(30) and job2.status.stage == "terminada" and "Already simulated" in job2.status.text
     # Con otras lluvias: otra carpeta (la anterior no se toca).
     job3 = cs.start_job(cs.CascadeJob(in_path, doc, exe, NATIVE, showers=30, jobs=2, cap=50))
     assert job3.wait(30) and job3.status.stage == "terminada"
-    assert job3.status.folder == in_path.parent / "cascada-2"
-    assert (in_path.parent / "cascada" / "run-03" / "electron.trk").is_file()
+    assert job3.status.folder == in_path.parent / "showers-2"
+    assert (in_path.parent / "showers" / "run-03" / "electron.trk").is_file()
 
 
 @pytestmark_sh
@@ -226,7 +226,7 @@ def test_cancelling_stops_the_runs_and_they_can_be_finished_later(tmp_path, monk
     monkeypatch.setenv("SLEEP", "")
     job2 = cs.start_job(cs.CascadeJob(in_path, doc, exe, NATIVE, showers=100, jobs=2, cap=50))
     assert job2.wait(60) and job2.status.stage == "terminada"
-    assert job2.status.folder == in_path.parent / "cascada"  # se terminó en la misma carpeta
+    assert job2.status.folder == in_path.parent / "showers"  # se terminó en la misma carpeta
 
 
 @pytestmark_sh
@@ -331,7 +331,7 @@ def test_with_a_real_penhmain_the_first_run_is_the_start_of_the_simulation(tmp_p
     assert [r.showers for r in info.runs] == [50, 10]
     # La simulación de verdad (con su rejilla, detectores, EPROF…) y LTRACK 50 en otra carpeta.
     ref = tmp_path / "ref"
-    shutil.copytree(in_path.parent, ref, ignore=shutil.ignore_patterns("cascada*"))
+    shutil.copytree(in_path.parent, ref, ignore=shutil.ignore_patterns("showers*"))
     d = parse_in_file(ref / "caja.in")
     sc.set_value(d, "LTRACK", [50])
     sc.set_value(d, "NSIMSH", [50.0])

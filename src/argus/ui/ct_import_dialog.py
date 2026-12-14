@@ -48,6 +48,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..core.memory import available_memory
+from ..core.numfmt import AmbiguousNumber, comma_number
 from ..ct import Cancelled
 from ..ct.calibration import MNIS, PRESETS, Calibration, Tissue, preset, read_curve_file
 from ..ct.dicom import DicomError, HuVolume, Series, read_series, scan_folder
@@ -68,15 +69,15 @@ from ..render.colors import hex_to_rgb, material_color
 from .screen_fit import fit_to_screen
 from .spinbox import DecimalSpinBox
 
-PRESET_LABELS = {"schneider5": "Schneider 2000 · 5 tejidos (H C N O P Ca) — recomendada",
-                 "penelope": "Tejidos ICRP de la lista de PENELOPE (más de 30 isótopos)",
-                 "agua": "Agua y aire (densidad variable)"}
-VOXEL_CHOICES = ("Como el TAC", "1 mm", "1,5 mm", "2 mm", "2,5 mm", "3 mm", "4 mm", "5 mm")
+PRESET_LABELS = {"schneider5": "Schneider 2000 · 5 tissues (H C N O P Ca) — recommended",
+                 "penelope": "ICRP tissues from the PENELOPE material list (more than 30 isotopes)",
+                 "agua": "Water and air (variable density)"}
+VOXEL_CHOICES = ("Same as the CT", "1 mm", "1.5 mm", "2 mm", "2.5 mm", "3 mm", "4 mm", "5 mm")
 MAX_VOXELS_WARN = 10_000_000
-DEFAULT_DESCRIPTION = "TAC importado con ARGUS"
+DEFAULT_DESCRIPTION = "CT imported with ARGUS"
 
 
-def free_ct_name(folder: Path | None, base: str = "tac") -> str:
+def free_ct_name(folder: Path | None, base: str = "ct") -> str:
     """«tac.ct», o «tac2.ct», «tac3.ct»... el primero que no exista en ``folder``."""
     if folder is None:
         return f"{base}.ct"
@@ -97,37 +98,37 @@ def hadron_warnings(cal, split: str = "auto") -> list[str]:
 
     out = []
     fixed = [t.name for t in cal.tissues if t.penelope_id is not None and not penhmat_composition(t)]
-    water = [t.name for t in cal.tissues if t.composition is None and t.name.lower().startswith("agua")]
+    water = [t.name for t in cal.tissues if t.composition is None and t.name.lower().startswith(("water", "agua"))]
     if water and split == "none":
-        out.append("Con protones o alfas, penhmain (2025) calcula la pérdida continua de energía dentro del CT con "
-                   "la densidad del .mat y no con la de cada vóxel: con «" + ", ".join(water) + "» de densidad "
-                   "variable y sin partir por densidad, los alcances saldrán mal. Parta los tejidos por densidad o "
-                   "use Schneider (5 tejidos).")
+        out.append("With protons or alphas, penhmain (2025) computes the continuous energy loss inside the CT with "
+                   "the density of the .mat, not of each voxel; with “" + ", ".join(water) + "” of variable density "
+                   "and without splitting by density, the ranges will be wrong. Split the tissues by density or use "
+                   "Schneider (5 tissues).")
     elif water:
-        out.append("«" + ", ".join(water) + "»: todo el cuerpo tendrá la composición del agua (también el hueso y "
-                   "el pulmón); Schneider (5 tejidos) es más realista.")
+        out.append("“" + ", ".join(water) + "”: the whole body will have the composition of water (bone and "
+                   "lung too); Schneider (5 tissues) is more realistic.")
     if fixed:
-        out.append("Los .mat de la lista de PENELOPE (" + ", ".join(fixed) + ") tienen su densidad fija y no se "
-                   "pueden partir por densidad; penhmain (2025) usa la del .mat para la pérdida continua de los "
-                   "protones dentro del CT.")
+        out.append("The .mat files from the PENELOPE material list (" + ", ".join(fixed) + ") have a fixed "
+                   "density and cannot be split by density; penhmain (2025) uses the density of the .mat for the "
+                   "continuous energy loss of protons inside the CT.")
     return out
 
 
 def _finite(text: str) -> float:
-    """Número de una celda: «inf», «nan» o «1e400» no valen (ValueError)."""
-    v = float(text)
+    """Número de una celda: «inf», «nan» o «1e400» no valen (ValueError); «1,000», ambiguo (AmbiguousNumber)."""
+    v = float(comma_number(text))
     if not np.isfinite(v):
         raise ValueError(text)
     return v
 
 
 def _mm(text: str) -> float:
-    return float(text.split()[0].replace(",", "."))
+    return float(comma_number(text.split()[0]))
 
 
 def _es(v: float, dec: int = 2) -> str:
     """Número con coma decimal."""
-    return f"{v:.{dec}f}".replace(".", ",")
+    return f"{v:.{dec}f}"
 
 
 def distinct_hu(hu: np.ndarray) -> np.ndarray:
@@ -204,7 +205,7 @@ class _Task(QObject):
 # Vista previa
 # ---------------------------------------------------------------------------
 
-AXES = {"z": ("Axial", 0, 1, 2), "y": ("Coronal", 0, 2, 1), "x": ("Sagital", 1, 2, 0)}
+AXES = {"z": ("Axial", 0, 1, 2), "y": ("Coronal", 0, 2, 1), "x": ("Sagittal", 1, 2, 0)}
 
 
 class HuPreview(QWidget):
@@ -290,7 +291,7 @@ class HuPreview(QWidget):
         p.fillRect(self.rect(), QColor("#1e1f22"))
         if self._img is None:
             p.setPen(QColor("#9aa0a6"))
-            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "Sin TAC")
+            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "No CT")
             return
         r = self._target()
         p.drawImage(r, self._img)
@@ -377,7 +378,7 @@ class CurvePlot(QWidget):
         for (ha, ra), (hb, rb) in zip(pts, pts[1:]):
             p.drawLine(int(X(ha)), int(Y(ra)), int(X(hb)), int(Y(rb)))
         p.setPen(QColor("#e8eaed"))
-        p.drawText(left + 6, top + 14, "g/cm³ frente a HU")
+        p.drawText(left + 6, top + 14, "g/cm³ vs. HU")
 
 
 # ---------------------------------------------------------------------------
@@ -403,7 +404,7 @@ class CtImportDialog(QDialog):
                  material_colors: dict[int, str] | None = None, containers: list[tuple[int, str]] | None = None,
                  other_isotopes: set | None = None, hadrons: bool | None = True):
         super().__init__(parent)
-        self.setWindowTitle("Importar un TAC (DICOM)")
+        self.setWindowTitle("Import a CT (DICOM)")
         self.session = session
         self.in_doc = in_doc
         self.material_colors = dict(material_colors or {})
@@ -430,18 +431,18 @@ class CtImportDialog(QDialog):
         # -- carpeta y series -------------------------------------------------------------------
         top = QHBoxLayout()
         self.folder_edit = QLineEdit(str(start))
-        self.folder_edit.setToolTip("Carpeta con los ficheros DICOM del TAC (se buscan también en las subcarpetas)")
-        btn = QPushButton("Elegir carpeta…")
+        self.folder_edit.setToolTip("Folder with the DICOM files of the CT (subfolders are searched too)")
+        btn = QPushButton("Choose folder…")
         btn.clicked.connect(self._browse_folder)
-        scan = QPushButton("Buscar series")
+        scan = QPushButton("Find series")
         scan.clicked.connect(self.scan)
-        top.addWidget(QLabel("Carpeta:"))
+        top.addWidget(QLabel("Folder:"))
         top.addWidget(self.folder_edit, 1)
         top.addWidget(btn)
         top.addWidget(scan)
         lay.addLayout(top)
         self.series_table = QTableWidget(0, 5)
-        self.series_table.setHorizontalHeaderLabels(["Serie", "Cortes", "Imagen", "Vóxel (mm)", "Estado"])
+        self.series_table.setHorizontalHeaderLabels(["Series", "Slices", "Image", "Voxel (mm)", "Status"])
         self.series_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.series_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.series_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
@@ -467,7 +468,7 @@ class CtImportDialog(QDialog):
             self.sliders[axis] = sl
             pl.addWidget(pv, (i // 2) * 2, i % 2)
             pl.addWidget(sl, (i // 2) * 2 + 1, i % 2)
-        self.show_tissues = QCheckBox("Colorear por tejidos")
+        self.show_tissues = QCheckBox("Color by tissue")
         self.show_tissues.setChecked(True)
         self.show_tissues.toggled.connect(lambda _c: self._update_previews())
         pl.addWidget(self.show_tissues, 2, 1, Qt.AlignmentFlag.AlignTop)
@@ -477,9 +478,9 @@ class CtImportDialog(QDialog):
         split.addWidget(tabs)
         split.setStretchFactor(0, 3)
         split.setStretchFactor(1, 4)
-        tabs.addTab(self._grid_tab(), "Recorte y vóxel")
-        tabs.addTab(self._calibration_tab(existing), "Calibración")
-        tabs.addTab(self._place_tab(containers), "Colocación y fichero")
+        tabs.addTab(self._grid_tab(), "Crop and voxel")
+        tabs.addTab(self._calibration_tab(existing), "Calibration")
+        tabs.addTab(self._place_tab(containers), "Placement and file")
         self.tabs = tabs
         # -- estado y botones ------------------------------------------------------------------------------
         self.status = QLabel("")
@@ -490,7 +491,7 @@ class CtImportDialog(QDialog):
         self.progress.setVisible(False)
         lay.addWidget(self.progress)
         self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
-        self.import_btn = self.buttons.addButton("Importar", QDialogButtonBox.ButtonRole.AcceptRole)
+        self.import_btn = self.buttons.addButton("Import", QDialogButtonBox.ButtonRole.AcceptRole)
         self.buttons.accepted.connect(self._import)
         self.buttons.rejected.connect(self._cancel)
         lay.addWidget(self.buttons)
@@ -523,26 +524,26 @@ class CtImportDialog(QDialog):
             self.crop_hi[a] = self._spin()
             grid.addWidget(QLabel(f"{a}:"), i, 0)
             grid.addWidget(self.crop_lo[a], i, 1)
-            grid.addWidget(QLabel("a"), i, 2)
+            grid.addWidget(QLabel("to"), i, 2)
             grid.addWidget(self.crop_hi[a], i, 3)
         row = QHBoxLayout()
-        b1 = QPushButton("Ajustar al cuerpo")
-        b1.setToolTip("Lo que tiene más de −400 HU (paciente, mesa, maniquí) con 5 mm de margen")
+        b1 = QPushButton("Fit to the body")
+        b1.setToolTip("Everything above −400 HU (patient, couch, phantom), with a 5 mm margin")
         b1.clicked.connect(self.fit_body)
-        b2 = QPushButton("Todo el TAC")
+        b2 = QPushButton("Whole CT")
         b2.clicked.connect(self.fit_all)
         row.addWidget(b1)
         row.addWidget(b2)
         row.addStretch(1)
         grid.addLayout(row, 3, 0, 1, 4)
-        box = QGroupBox("Recorte (coordenadas del TAC, mm)")
+        box = QGroupBox("Crop (CT coordinates, mm)")
         box.setLayout(grid)
         form.addRow(box)
         self.voxel_choice = QComboBox()
         self.voxel_choice.addItems(VOXEL_CHOICES)
-        self.voxel_choice.addItem("Otro")
+        self.voxel_choice.addItem("Other")
         self.voxel_choice.currentIndexChanged.connect(self._on_voxel_choice)
-        form.addRow("Tamaño de vóxel:", self.voxel_choice)
+        form.addRow("Voxel size:", self.voxel_choice)
         vrow = QHBoxLayout()
         self.voxel = {a: self._spin(0.01, 1000.0, 3) for a in "xyz"}
         for a in "xyz":
@@ -553,8 +554,8 @@ class CtImportDialog(QDialog):
         self.estimate_label.setWordWrap(True)
         self.estimate_label.setTextFormat(Qt.TextFormat.RichText)
         form.addRow(self.estimate_label)
-        note = QLabel("Cada vóxel toma la media de los HU del TAC que cubre (pesada por volumen); fuera del TAC, "
-                      "aire. penhmain admite como mucho 512 cortes (NZ) y reserva unos 40 bytes por vóxel.")
+        note = QLabel("Each voxel takes the mean of the CT HU values it covers (weighted by volume); outside the CT, "
+                      "air. penhmain accepts at most 512 slices (NZ) and allocates about 40 bytes per voxel.")
         note.setWordWrap(True)
         note.setStyleSheet("color: #888;")
         form.addRow(note)
@@ -568,16 +569,16 @@ class CtImportDialog(QDialog):
         for k in PRESETS:
             self.preset_combo.addItem(PRESET_LABELS[k], k)
         self.preset_combo.currentIndexChanged.connect(self._on_preset)
-        load = QPushButton("Cargar curva HU → densidad…")
-        load.setToolTip("CSV o texto con dos columnas (HU y densidad en g/cm³), p. ej. la curva del TAC de "
-                        "planificación")
+        load = QPushButton("Load HU-to-density curve…")
+        load.setToolTip("CSV or text with two columns (HU and density in g/cm³), e.g. the curve of the "
+                        "planning CT")
         load.clicked.connect(self._load_curve)
         row.addWidget(self.preset_combo, 1)
         row.addWidget(load)
         lay.addLayout(row)
         self.tissue_table = QTableWidget(0, 6)
-        self.tissue_table.setHorizontalHeaderLabels(["Tejido", "Desde (HU)", "Material del .in", "Fichero .mat",
-                                                     "Densidad (g/cm³)", "Composición (masa)"])
+        self.tissue_table.setHorizontalHeaderLabels(["Tissue", "From (HU)", ".in material", ".mat file",
+                                                     "Density (g/cm³)", "Composition (by mass)"])
         self.tissue_table.horizontalHeader().setSectionResizeMode(5, QHeaderView.ResizeMode.Stretch)
         self.tissue_table.verticalHeader().setVisible(False)
         self.tissue_table.itemChanged.connect(self._on_tissue_edit)
@@ -589,7 +590,7 @@ class CtImportDialog(QDialog):
         self.curve_table.itemChanged.connect(self._on_curve_edit)
         self.curve_table.setMaximumWidth(210)
         self.curve_plot = CurvePlot()
-        box = QGroupBox("Curva HU → densidad (tramos rectos entre los puntos; fuera, el valor del extremo)")
+        box = QGroupBox("HU-to-density curve (straight segments between the points; outside, the value at the end)")
         bl = QHBoxLayout(box)
         bl.addWidget(self.curve_table)
         bl.addWidget(self.curve_plot, 1)
@@ -606,24 +607,24 @@ class CtImportDialog(QDialog):
         """Partir los tejidos en materiales por densidad (penhmain 2025, CTTRACK: ADR-010 y ADR-011)."""
         from .settings import cttrack_fixed
 
-        box = QGroupBox("Densidad de los materiales (penhmain, CTTRACK)")
+        box = QGroupBox("Density of the materials (penhmain, CTTRACK)")
         bl = QVBoxLayout(box)
         row = QHBoxLayout()
-        row.addWidget(QLabel("Partir los tejidos por densidad:"))
+        row.addWidget(QLabel("Split the tissues by density:"))
         self.split_combo = QComboBox()
-        self.split_combo.addItem("Automático (recomendado)", "auto")
-        self.split_combo.addItem("Todos los materiales que quepan", "max")
-        self.split_combo.addItem("No partir", "none")
-        self.split_combo.setToolTip("Cada trozo es un material con la composición del tejido y, como densidad del "
-                                    ".mat, la media de sus vóxeles. «Automático» deja de partir cuando un material "
-                                    "más apenas reduce el error de alcance estimado.")
+        self.split_combo.addItem("Automatic (recommended)", "auto")
+        self.split_combo.addItem("As many materials as fit", "max")
+        self.split_combo.addItem("Do not split", "none")
+        self.split_combo.setToolTip("Each piece is a material with the composition of the tissue and, as density of "
+                                    "its .mat, the mean of its voxels. “Automatic” stops splitting when one more "
+                                    "material hardly reduces the estimated range error.")
         self.split_combo.currentIndexChanged.connect(lambda _i: self._changed())
         row.addWidget(self.split_combo, 1)
         bl.addLayout(row)
-        self.cttrack_check = QCheckBox("Mi penhmain tiene corregido CTTRACK (DEE = EORIG − E): no hace falta partir")
-        self.cttrack_check.setToolTip("Márquelo solo si ha cambiado en penhmain.f (CTTRACK, líneas 11082–11084) "
-                                      "«DEE=MIN(SSOFT*DSEF,EORIG)» y «E=MAX(EORIG-DEE,2.0D-16)» por «DEE=EORIG-E» y "
-                                      "lo ha vuelto a compilar. Se recuerda para las próximas veces.")
+        self.cttrack_check = QCheckBox("My penhmain has CTTRACK fixed (DEE = EORIG − E): no need to split")
+        self.cttrack_check.setToolTip("Check it only if you have replaced, in penhmain.f (CTTRACK, lines "
+                                      "11082–11084), “DEE=MIN(SSOFT*DSEF,EORIG)” and “E=MAX(EORIG-DEE,2.0D-16)” with "
+                                      "“DEE=EORIG-E” and recompiled it. The choice is remembered.")
         self.cttrack_check.setChecked(cttrack_fixed())
         self.cttrack_check.toggled.connect(self._on_cttrack)
         bl.addWidget(self.cttrack_check)
@@ -644,16 +645,16 @@ class CtImportDialog(QDialog):
         fixed = self.cttrack_check.isChecked()
         self.split_combo.setEnabled(not fixed)
         if fixed:
-            self.split_note.setText("Con CTTRACK corregido, penhmain usa la densidad de cada vóxel: cada tejido es "
-                                    "un solo material.")
+            self.split_note.setText("With CTTRACK fixed, penhmain uses the density of each voxel; each tissue is "
+                                    "a single material.")
             return
         self.split_note.setText(
-            "penhmain (2025) resta la pérdida continua de energía de las partículas cargadas dentro del CT con la "
-            "densidad del .mat de cada material, no con la de cada vóxel. Para que se parezcan, ARGUS parte cada "
-            "tejido en varios materiales por densidad (misma composición; la densidad de cada .mat es la media de "
-            "sus vóxeles) con los materiales que quedan libres en el .in (penhmain admite 10). Al importar calcula "
-            "el error de alcance que queda. Con protones, cada material más alarga la preparación de penhmain "
-            "(unos 33 s por elemento).")
+            "penhmain (2025) subtracts the continuous energy loss of charged particles inside the CT using the "
+            "density of the .mat of each material, not that of each voxel. To bring them closer, ARGUS splits each "
+            "tissue into several materials by density (same composition; the density of each .mat is the mean of "
+            "its voxels) using the materials still free in the .in (penhmain accepts 10). On import it computes "
+            "the remaining range error. With protons, each extra material lengthens the initialization of "
+            "penhmain (about 33 s per element).")
 
     def split_mode(self) -> str:
         """Cómo partir los tejidos al importar: «auto», «max» o «none» (también con CTTRACK corregido)."""
@@ -668,64 +669,64 @@ class CtImportDialog(QDialog):
         for k, text in PLACEMENTS.items():
             self.place_combo.addItem(text, k)
         self.place_combo.currentIndexChanged.connect(lambda _i: self._changed())
-        form.addRow("Colocación:", self.place_combo)
+        form.addRow("Placement:", self.place_combo)
         prow = QHBoxLayout()
         self.point = {a: self._spin() for a in "xyz"}
         for a in "xyz":
             prow.addWidget(QLabel(a))
             prow.addWidget(self.point[a])
-        form.addRow("Punto del TAC (mm):", prow)
+        form.addRow("Point of the CT (mm):", prow)
         orow = QHBoxLayout()
         self.offset = {a: self._spin(suffix=" cm") for a in "xyz"}
         for a in "xyz":
             orow.addWidget(QLabel(a))
             orow.addWidget(self.offset[a])
-        form.addRow("Y después desplazar:", orow)
+        form.addRow("Then shift by:", orow)
         self.container_combo = QComboBox()
         self._container_auto = True  # se elige solo (el que contiene el centro del CT) hasta que el usuario elija
         if self.session is not None:
             for kb, text in containers or []:
                 self.container_combo.addItem(text, kb)
-            form.addRow("Dentro de:", self.container_combo)
+            form.addRow("Inside:", self.container_combo)
             self.container_combo.activated.connect(self._on_container_chosen)
             self.container_combo.currentIndexChanged.connect(lambda _i: self._changed())
         self.name_edit = QLineEdit(free_ct_name(self.target_folder() if self.session is not None else None))
         self.name_edit.setMaxLength(12)
-        self.name_edit.setToolTip("Nombre del fichero .ct (12 caracteres como mucho: CTFNAME de PENGEOM). Va en la "
-                                  "carpeta donde PENGEOM lo buscará: la del .in si hay uno abierto (la carpeta de "
-                                  "trabajo de penhmain) y, si no, la de la geometría.")
+        self.name_edit.setToolTip("Name of the .ct file (at most 12 characters: CTFNAME of PENGEOM). It goes in the "
+                                  "folder where PENGEOM will look for it: that of the .in if one is open (the working "
+                                  "folder of penhmain) and, otherwise, that of the geometry.")
         self.name_edit.textChanged.connect(lambda _t: self._changed())
         self._name_auto = True  # se propone un nombre libre en la carpeta hasta que el usuario escriba otro
         self.name_edit.textEdited.connect(self._on_name_edited)
-        form.addRow("Fichero .ct:", self.name_edit)
-        self.label_edit = QLineEdit("TAC")
+        form.addRow(".ct file:", self.name_edit)
+        self.label_edit = QLineEdit("CT")
         self.label_edit.setMaxLength(4)
-        form.addRow("Etiqueta del CTBOX:", self.label_edit)
+        form.addRow("CTBOX label:", self.label_edit)
         self.desc_edit = QLineEdit("")
         self.desc_edit.setPlaceholderText(DEFAULT_DESCRIPTION)
-        self.desc_edit.setToolTip("Título del .ct y descripción del CTBOX en el .geo. No ponga datos del paciente.")
-        form.addRow("Descripción:", self.desc_edit)
+        self.desc_edit.setToolTip("Title of the .ct and CTBOX description in the .geo. Do not include patient data.")
+        form.addRow("Description:", self.desc_edit)
         if self.session is None:
             grow = QHBoxLayout()
             self.geo_edit = QLineEdit("")
-            self.geo_edit.setToolTip("No hay ninguna geometría abierta: se crea una nueva con el TAC (ruta completa)")
+            self.geo_edit.setToolTip("No geometry is open; a new one is created with the CT (full path)")
             self.geo_edit.textChanged.connect(lambda _t: self._changed())
             self.geo_edit.textChanged.connect(lambda _t: self._propose_name())
-            b = QPushButton("Examinar…")
+            b = QPushButton("Browse…")
             b.clicked.connect(self._browse_geo)
             grow.addWidget(self.geo_edit, 1)
             grow.addWidget(b)
-            form.addRow("Geometría nueva:", grow)
-            self.new_input_check = QCheckBox("Crear también un .in nuevo que la use")
+            form.addRow("New geometry:", grow)
+            self.new_input_check = QCheckBox("Also create a new .in that uses it")
             self.new_input_check.setChecked(True)
             form.addRow("", self.new_input_check)
         else:
             self.geo_edit = None
             self.new_input_check = None
             folder = self.target_folder()
-            why = ("junto a la geometría" if folder == self.session.path.parent else
-                   "la carpeta del .in, donde penhmain se ejecuta y PENGEOM lo buscará")
-            where = QLabel(f"El .ct y su ficha se guardan en {folder} ({why}).")
+            why = ("next to the geometry" if folder == self.session.path.parent else
+                   "the folder of the .in, where penhmain runs and PENGEOM will look for it")
+            where = QLabel(f"The .ct and its CT info file are saved in {folder} ({why}).")
             where.setWordWrap(True)
             form.addRow(where)
         return w
@@ -817,15 +818,15 @@ class CtImportDialog(QDialog):
 
     # -- carpeta y series -----------------------------------------------------------------------------------
     def _browse_folder(self) -> None:
-        d = QFileDialog.getExistingDirectory(self, "Carpeta con el TAC (DICOM)", self.folder_edit.text())
+        d = QFileDialog.getExistingDirectory(self, "Folder with the CT (DICOM)", self.folder_edit.text())
         if d:
             self.folder_edit.setText(d)
             self.scan()
 
     def _browse_geo(self) -> None:
-        start = self.geo_edit.text() or str(Path(self.folder_edit.text()).parent / "tac.geo")
-        path, _ = QFileDialog.getSaveFileName(self, "Geometría nueva", start,
-                                              "Geometrías PENGEOM (*.geo);;Todos los ficheros (*)")
+        start = self.geo_edit.text() or str(Path(self.folder_edit.text()).parent / "ct.geo")
+        path, _ = QFileDialog.getSaveFileName(self, "New geometry", start,
+                                              "PENGEOM geometry files (*.geo);;All files (*)")
         if path:
             if not path.lower().endswith(".geo"):
                 path += ".geo"
@@ -834,7 +835,7 @@ class CtImportDialog(QDialog):
     def scan(self) -> None:
         folder = self.folder_edit.text().strip()
         self._run(lambda prog, cancel: scan_folder(folder, progress=prog, cancel=cancel), self._on_scanned,
-                  "Buscando series DICOM…")
+                  "Searching for DICOM series…")
 
     def _on_scanned(self, series: list[Series]) -> None:
         self.series = series
@@ -845,26 +846,26 @@ class CtImportDialog(QDialog):
         self._set_volume(None)
         t.setRowCount(len(series))
         for i, s in enumerate(series):
-            desc = s.description or s.study or "Serie sin descripción"
+            desc = s.description or s.study or "Series with no description"
             dz = s.slice_spacing
             empty = s.nslices == 0  # p. ej. solo localizadores o capturas: no hay tamaño que mostrar
-            vox = f"{s.pixel_spacing[1]:.2f} × {s.pixel_spacing[0]:.2f} × {dz:.2f}".replace(".", ",")
+            vox = f"{s.pixel_spacing[1]:.2f} × {s.pixel_spacing[0]:.2f} × {dz:.2f}"
             vals = [desc, str(s.nslices), "—" if empty else f"{s.cols}×{s.rows}", "—" if empty else vox,
                     "✖ " + s.problems[0] if s.problems else ("⚠ " + s.notes[0] if s.notes else "✓")]
             for j, v in enumerate(vals):
                 it = QTableWidgetItem(v)
                 if j == 4:
-                    it.setToolTip("\n".join(s.problems + s.notes) or "Se puede importar")
+                    it.setToolTip("\n".join(s.problems + s.notes) or "Can be imported")
                 t.setItem(i, j, it)
         t.blockSignals(False)
         if not series:
-            self._error = "No se ha encontrado ninguna serie DICOM en la carpeta."
+            self._error = "No DICOM series found in the folder."
             return
         ok = [i for i, s in enumerate(series) if s.ok]
         if ok:
             t.selectRow(ok[0])
         else:
-            self._error = "Ninguna serie se puede importar: " + series[0].problems[0]
+            self._error = "No series can be imported: " + series[0].problems[0]
 
     def _on_series(self) -> None:
         rows = self.series_table.selectionModel().selectedRows()
@@ -875,10 +876,10 @@ class CtImportDialog(QDialog):
             return
         s = self.series[rows[0].row()]
         if not s.ok:
-            self._error = "Esta serie no se puede importar: " + " ".join(s.problems)
+            self._error = "This series cannot be imported: " + " ".join(s.problems)
             self._update_all()
             return
-        self._run(lambda prog, cancel: read_series(s, prog, cancel), self._on_loaded, "Leyendo los cortes…")
+        self._run(lambda prog, cancel: read_series(s, prog, cancel), self._on_loaded, "Reading the slices…")
 
     def _set_volume(self, vol: HuVolume | None) -> None:
         self.vol = vol
@@ -958,19 +959,19 @@ class CtImportDialog(QDialog):
         if self.vol is None:
             return
         text = self.voxel_choice.currentText()
-        if text == "Otro":
+        if text == "Other":
             self._changed()
             return
         lo, hi = self.crop()
         self._voxel_note = ""
-        if text == "Como el TAC":
+        if text == "Same as the CT":
             v = np.array(self.vol.spacing())
             if np.all(hi > lo):
                 g = make_grid(lo, hi, v)
                 if g.nvoxels > MAX_VOXELS_WARN or g.shape[2] > NDD:
                     v = suggest_voxel(self.vol, lo, hi)
-                    why = f"más de {NDD} cortes" if g.shape[2] > NDD else f"{g.nvoxels:,} vóxeles".replace(",", ".")
-                    self._voxel_note = (f"Con el vóxel del TAC saldrían {why}: se usa "
+                    why = f"more than {NDD} slices" if g.shape[2] > NDD else f"{g.nvoxels:,} voxels"
+                    self._voxel_note = (f"With the voxel size of the CT there would be {why}; using "
                                         + " × ".join(_es(x, 2) for x in v) + " mm.")
         else:
             s = _mm(text)
@@ -1001,21 +1002,21 @@ class CtImportDialog(QDialog):
         self._changed()
 
     def _load_curve(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "Curva HU → densidad", self.folder_edit.text(),
-                                              "Texto o CSV (*.csv *.txt *.dat);;Todos los ficheros (*)")
+        path, _ = QFileDialog.getOpenFileName(self, "HU-to-density curve",self.folder_edit.text(),
+                                              "Text or CSV files (*.csv *.txt *.dat);;All files (*)")
         if not path:
             return
         try:
             curve = read_curve_file(path)
         except (OSError, ValueError) as exc:
-            QMessageBox.warning(self, "ARGUS", f"No se puede leer la curva:\n{exc}")
+            QMessageBox.warning(self, "ARGUS", f"Cannot read the curve:\n{exc}")
             return
         self.set_curve(curve, Path(path).name)
 
     def set_curve(self, curve: list[tuple[float, float]], source: str = "") -> None:
         self.calibration.curve = list(curve)
         if source:
-            self.calibration.name += f" · curva de {source}"
+            self.calibration.name += f" · curve from {source}"
             self.calibration.key = "personal"
         self._set_tissue_table()
         self._changed()
@@ -1030,12 +1031,12 @@ class CtImportDialog(QDialog):
     def _auto_label(self, row: int, n: int, existing: list[str]) -> str:
         """Texto de la primera opción del combo «Material del .in» del tejido ``row`` (``n``: su número en el plan)."""
         if row < len(self.reuse) and self.reuse[row] is not None:
-            return "automático"
+            return "automatic"
         if n <= 0:  # el plan no le da material: no parece tener vóxeles (al importar se mira con los de verdad)
-            return "ninguno (sin vóxeles en el recorte)"
+            return "none (no voxels in the crop)"
         if n > len(existing):
-            return f"nuevo (n.º {n})"
-        return f"{n}: {existing[n - 1]} (mismo fichero)"
+            return f"new (no. {n})"
+        return f"{n}: {existing[n - 1]} (same file)"
 
     def _refresh_reuse_labels(self, plan: MaterialPlan) -> None:
         """La primera opción de cada combo «Material del .in» con el plan de ahora (cambia al leer la serie, al
@@ -1074,7 +1075,7 @@ class CtImportDialog(QDialog):
                 t.setCellWidget(i, 2, combo)
                 t.setItem(i, 3, QTableWidgetItem(ts.mat_file))
                 t.setItem(i, 4, QTableWidgetItem(f"{ts.density:.6g}"))
-                listed = f"lista de PENELOPE n.º {ts.penelope_id}" if ts.penelope_id else ""
+                listed = f"PENELOPE material list no. {ts.penelope_id}" if ts.penelope_id else ""
                 comp = QTableWidgetItem(ts.formula() or listed)
                 comp.setFlags(comp.flags() & ~Qt.ItemFlag.ItemIsEditable)
                 comp.setToolTip(ts.source)
@@ -1100,7 +1101,7 @@ class CtImportDialog(QDialog):
     def _on_tissue_edit(self, item: QTableWidgetItem) -> None:
         i, j = item.row(), item.column()
         ts: Tissue = self.calibration.tissues[i]
-        text = item.text().strip().replace(",", ".").replace("−", "-")
+        text = item.text().strip().replace("−", "-")
         key = ("tejido", i, j)
         self._cell_errors.pop(key, None)
         try:
@@ -1112,10 +1113,11 @@ class CtImportDialog(QDialog):
                 ts.mat_file = item.text().strip()
             elif j == 4:
                 ts.density = _finite(text)
-        except ValueError:
+        except ValueError as exc:
             # No se usa (sigue el valor anterior): se dice, en vez de importar con otro valor sin avisar.
-            what = {1: "el HU mínimo", 4: "la densidad"}.get(j, "el valor")
-            self._cell_errors[key] = f"Tejido «{ts.name}»: {what} «{item.text().strip()}» no es un número."
+            what = {1: "the minimum HU", 4: "the density"}.get(j, "the value")
+            self._cell_errors[key] = (f"Tissue “{ts.name}”: {what} {exc}." if isinstance(exc, AmbiguousNumber) else
+                                      f"Tissue “{ts.name}”: {what} “{item.text().strip()}” is not a number.")
         self._changed()
 
     def _on_curve_edit(self, _item) -> None:
@@ -1129,14 +1131,17 @@ class CtImportDialog(QDialog):
             if not ta and not tb:
                 continue
             if not ta or not tb:
-                self._cell_errors[("curva", i, 0)] = (f"Curva HU → densidad, fila {i + 1}: falta "
-                                                      + ("el HU." if not ta else "la densidad."))
+                self._cell_errors[("curva", i, 0)] = (f"HU-to-density curve, row {i + 1}: missing "
+                                                      + ("HU." if not ta else "density."))
                 continue
             try:
-                pts.append((_finite(ta.replace(",", ".").replace("−", "-")), _finite(tb.replace(",", "."))))
+                pts.append((_finite(ta.replace("−", "-")), _finite(tb)))
+            except AmbiguousNumber as exc:
+                self._cell_errors[("curva", i, 0)] = f"HU-to-density curve, row {i + 1}: {exc}."
+                continue
             except ValueError:
-                self._cell_errors[("curva", i, 0)] = (f"Curva HU → densidad, fila {i + 1}: «{ta}» y «{tb}» tienen "
-                                                      "que ser números.")
+                self._cell_errors[("curva", i, 0)] = (f"HU-to-density curve, row {i + 1}: “{ta}” and “{tb}” must be "
+                                                      "numbers.")
                 continue
         pts.sort()
         self.calibration.curve = pts
@@ -1178,13 +1183,13 @@ class CtImportDialog(QDialog):
             e = estimate(g)
             nx, ny, nz = g.shape
             size = " × ".join(_es(v / 10.0, 1) for v in g.size_mm)
-            txt = (f"<b>{nx} × {ny} × {nz}</b> = {e['voxels']:,} vóxeles".replace(",", ".")
-                   + f" · caja de {size} cm · fichero ≈ {human_size(e['file'])} · memoria de penhmain ≈ "
+            txt = (f"<b>{nx} × {ny} × {nz}</b> = {e['voxels']:,} voxels"
+                   + f" · box of {size} cm · file ≈ {human_size(e['file'])} · penhmain memory ≈ "
                    f"{human_size(e['memory'])}")
             if not e["nz_ok"]:
-                txt += f"<br><span style='color:#d33'>Más de {NDD} cortes: penhmain no lo admite.</span>"
+                txt += f"<br><span style='color:#d33'>More than {NDD} slices; penhmain does not accept that.</span>"
             if e["voxels"] > MAX_VOXELS_WARN:
-                warn.append("Muchos vóxeles: el fichero será grande y penhmain lento al leerlo.")
+                warn.append("Many voxels; the file will be large and penhmain slow to read it.")
             if self._voxel_note:
                 txt += f"<br><span style='color:#b36b00'>{html.escape(self._voxel_note)}</span>"
             self.estimate_label.setText(txt)
@@ -1192,7 +1197,7 @@ class CtImportDialog(QDialog):
         self._refresh_reuse_labels(plan)
         n, text = isotope_summary(self.calibration, None, self.other_isotopes if self.hadrons is not False else None)
         color = "#d33" if n > MNIS and self.hadrons is not False else "#2a7"
-        extra = "" if self.hadrons is not False else " (no importan: la fuente no es de protones ni alfas)"
+        extra = "" if self.hadrons is not False else " (irrelevant: the source is neither protons nor alphas)"
         self.isotope_label.setText(f"<span style='color:{color}'>{text}</span>{extra}<br>"
                                    + self._new_materials_text(plan))
         warn += self.calibration.warnings()
@@ -1208,50 +1213,50 @@ class CtImportDialog(QDialog):
         elif warn:
             self._set_status(" ".join(warn), error=False)
         elif self.vol is not None:
-            self._set_status("Listo para importar.", error=False)
+            self._set_status("Ready to import.", error=False)
         if self._zombies and self._task is None:
-            self._set_status("Cancelando…", error=False)
+            self._set_status("Cancelling…", error=False)
         self.import_btn.setEnabled(self.vol is not None and not probs and self._task is None and not self._zombies)
 
     def _new_materials_text(self, plan: MaterialPlan) -> str:
         if not plan.new:
-            return "Los tejidos usan materiales que ya tiene el .in."
+            return "The tissues use materials that the .in already has."
         items = ", ".join(f"{n}: {f}" for n, f, _d in plan.new)
         if self.in_doc is not None:
-            where = "en el .in"
+            where = "in the .in"
         elif self.new_input_check is not None and self.new_input_check.isChecked():
-            where = "en el .in nuevo"
+            where = "in the new .in"
         else:
-            where = "(cree el .in después con Archivo → Nuevo .in)"
-        text = (f"Materiales nuevos {where}: {items}. Después, «Generar .mat y ENDF…» (panel Materiales) los genera "
-                "con su penhmat (o, a mano, materiales.txt dice cómo).")
+            where = "(create the .in afterwards with File → “New .in for this geometry”)"
+        text = (f"New materials {where}: {items}. Then Simulation → “Generate missing .mat and ENDF files…” "
+                "generates them with your penhmat (or, by hand, materials.txt explains how).")
         if self.split_mode() != "none":
-            text += (" Al importar, los tejidos cuyos vóxeles tienen densidades muy distintas se parten en varios "
-                     "materiales (ct_pulmon_1.mat…); el número final se decide con el TAC.")
+            text += (" On import, tissues whose voxels have very different densities are split into several "
+                     "materials (ct_lung_1.mat…); the final number is decided with the CT.")
         return text
 
     def problems(self) -> list[str]:
         out = []
         if self.vol is None:
-            return ["Elija una serie de TAC."]
+            return ["Choose a CT series."]
         g = self.grid()
         if g is None:
-            out.append("El recorte no es válido.")
+            out.append("The crop is not valid.")
         elif g.shape[2] > NDD:
-            out.append(f"El CT tendría {g.shape[2]} cortes y penhmain admite {NDD}: aumente dz o recorte.")
+            out.append(f"The CT would have {g.shape[2]} slices and penhmain accepts {NDD}; increase dz or crop.")
         if g is not None:
             need, free = import_memory(g, self.split_mode()), available_memory()
             if free is not None and need > free:
-                out.append(f"Importar con esta rejilla necesitaría unos {human_size(need)} de memoria y hay "
-                           f"{human_size(free)} libres: aumente el vóxel o recorte.")
+                out.append(f"Importing with this grid would need about {human_size(need)} of memory and "
+                           f"{human_size(free)} are free; increase the voxel size or crop.")
         out += list(dict.fromkeys(self._cell_errors.values()))
         out += self.calibration.problems()
         if self.in_doc is not None and self.session is not None and self.session.ok:
             declared = len(self._existing_materials())
             if self.session.geo.nmat > declared:
-                out.append(f"La geometría usa materiales hasta el {self.session.geo.nmat} y el .in solo declara "
-                           f"{declared} (líneas MFNAME): declare antes los que faltan (panel «Materiales»); si no, "
-                           "los tejidos del TAC tomarían esos números.")
+                out.append(f"The geometry uses materials up to {self.session.geo.nmat} and the .in declares only "
+                           f"{declared} (MFNAME lines); declare the missing ones first (“Materials” panel); otherwise "
+                           "the CT tissues would take those numbers.")
         plan = self.plan()
         out += plan.problems
         for _n, fname, _d in plan.new:
@@ -1265,17 +1270,17 @@ class CtImportDialog(QDialog):
         from ..pengeom.surfaces import label_text
 
         try:
-            label = label_text(self.label_edit.text().strip() or "TAC")
+            label = label_text(self.label_edit.text().strip() or "CT")
             if self.session is not None and self.session.ok and self.session.geo.find_body(label) is not None:
-                out.append(f"Ya hay un cuerpo con la etiqueta «{label.strip()}»: elija otra para el CTBOX.")
+                out.append(f"There is already a body labeled “{label.strip()}”; choose another label for the CTBOX.")
         except EditError as exc:
-            out.append(f"Etiqueta del CTBOX: {exc}")
+            out.append(f"CTBOX label: {exc}")
         if self.session is None and self.geo_edit is not None:
             text = self.geo_edit.text().strip()
             if not text:
-                out.append("Elija dónde guardar la geometría nueva.")
+                out.append("Choose where to save the new geometry.")
             elif not Path(text).expanduser().is_absolute():
-                out.append("Escriba la ruta completa de la geometría nueva (o use «Examinar…»).")
+                out.append("Type the full path of the new geometry (or use “Browse…”).")
         return out
 
     def _set_status(self, text: str, error: bool = False) -> None:
@@ -1348,7 +1353,7 @@ class CtImportDialog(QDialog):
             self._zombies.add(self._task)
             self._task = None
             self.progress.setVisible(False)
-            self._set_status("Cancelado.")
+            self._set_status("Cancelled.")
             self._update_all()
             return
         self.reject()
@@ -1371,7 +1376,7 @@ class CtImportDialog(QDialog):
         offset = np.array([self.offset[a].value() for a in "xyz"])
         return CtImport(self.vol, self.grid(), self.calibration.copy(), numbers,
                         self.place_combo.currentData(), point, self.name_edit.text().strip(),
-                        self.label_edit.text().strip() or "TAC",
+                        self.label_edit.text().strip() or "CT",
                         (self.desc_edit.text().strip() or DEFAULT_DESCRIPTION)[:72], offset,
                         split=self.split_mode(), cttrack_fixed=self.cttrack_check.isChecked(),
                         existing=self.plan_existing(),
@@ -1393,20 +1398,21 @@ class CtImportDialog(QDialog):
             return
         folder = self.target_folder()
         if folder is None or not folder.is_dir():
-            self._set_status(f"No existe la carpeta {folder}.", error=True)
+            self._set_status(f"The folder {folder} does not exist.", error=True)
             return
         imp = self.build_import()
         ct_path = folder / imp.ct_name
         if ct_path.exists():
-            ans = QMessageBox.question(self, "ARGUS", f"Ya existe {ct_path.name} en {folder}. Si lo usa otra "
-                                       "geometría de esa carpeta, esa geometría verá el TAC nuevo. ¿Reemplazarlo?")
+            ans = QMessageBox.question(self, "ARGUS", f"{ct_path.name} already exists in {folder}. If another "
+                                       "geometry in that folder uses it, that geometry will see the new CT. "
+                                       "Replace it?")
             if ans != QMessageBox.StandardButton.Yes:
                 return
         geo_path = None
         if self.session is None:
             geo_path = Path(self.geo_edit.text().strip()).expanduser()
             if geo_path.exists():
-                ans = QMessageBox.question(self, "ARGUS", f"Ya existe {geo_path.name}. ¿Reemplazarla?")
+                ans = QMessageBox.question(self, "ARGUS", f"{geo_path.name} already exists. Replace it?")
                 if ans != QMessageBox.StandardButton.Yes:
                     return
         plan = self.plan()
@@ -1414,7 +1420,7 @@ class CtImportDialog(QDialog):
         if self.session is not None and self.session.ok:
             fit = self.check_fit(imp, container)
             if not fit.ok:
-                self._set_status(fit.message + " Cambie la colocación, el recorte o el contenedor («Dentro de»).",
+                self._set_status(fit.message + " Change the placement, the crop or the container (“Inside”).",
                                  error=True)
                 self.tabs.setCurrentIndex(2)
                 return
@@ -1428,7 +1434,7 @@ class CtImportDialog(QDialog):
                 raise Cancelled()
             if built.plan is not None and built.plan.problems:  # ni sin partir caben en el .in: no se escribe nada
                 raise ValueError(built.plan.problems[0] + appeared_note(imp, built, preview))
-            prog(0, 0, "Escribiendo el .ct…")
+            prog(0, 0, "Writing the .ct…")
             written = imp.write_temp(folder, built, cancel=cancel)  # con nombres temporales: se renombran al terminar
             if cancel():
                 discard_written(written)
@@ -1440,7 +1446,7 @@ class CtImportDialog(QDialog):
             try:
                 commit_written(written)
             except OSError as exc:
-                self._error = f"No se puede escribir {ct_path.name}: {exc}"
+                self._error = f"Cannot write {ct_path.name}: {exc}"
                 return
             final = built.plan if built.plan is not None else plan  # con los tejidos partidos por densidad
             self.result = CtImportResult(imp, built, final, container, ct_path, geo_path, new_input, desc)
@@ -1449,7 +1455,7 @@ class CtImportDialog(QDialog):
         def stale(res):  # se canceló mientras se escribía: no queda nada
             discard_written(res[1])
 
-        self._run(work, done, "Calculando los vóxeles y escribiendo el .ct…", on_stale=stale)
+        self._run(work, done, "Computing the voxels and writing the .ct…", on_stale=stale)
 
 
 
@@ -1467,8 +1473,8 @@ def appeared_note(imp: CtImport, built: BuiltCt, preview: list[bool] | None) -> 
     names = [t.name for i, t in enumerate(tissues) if i < len(preview) and not preview[i] and voxels[i] > 0]
     if not names:
         return ""
-    return (" Con este vóxel aparecen al promediar los HU tejidos que el recorte no parecía tener "
-            f"({', '.join(names)}): elija para ellos un material del .in o el vóxel del TAC («Como el TAC»).")
+    return (" With this voxel size, averaging the HU brings out tissues that the crop did not seem to have "
+            f"({', '.join(names)}); choose a .in material for them, or the voxel size of the CT (“Same as the CT”).")
 
 
 def _exact(spin: QDoubleSpinBox, exact: float | None) -> float:

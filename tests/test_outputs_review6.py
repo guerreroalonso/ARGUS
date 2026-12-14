@@ -104,6 +104,6 @@ def test_the_dialog_says_why_everything_is_off_with_read_errors(qtbot, caja, tmp
     assert not w.input.doc.model.ok
     w.choose_outputs()
     dlg = w._outputs_dialog
-    assert dlg.error_note.isVisibleTo(dlg) and "errores de lectura" in dlg.error_note.text()
+    assert dlg.error_note.isVisibleTo(dlg) and "reading errors" in dlg.error_note.text()
     assert not dlg.cards["dosis"].check.isEnabled()
     dlg.close()

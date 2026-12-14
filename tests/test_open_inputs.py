@@ -63,12 +63,12 @@ def test_geometry_without_input_uses_written_values(tmp_path):
     s = open_geometry(folder / "disc.geo", search_input=False)
     assert s.ok and s.input_file is None
     assert s.parinp == [0.005, 1.0] and s.parinp_provisional
-    warn = [d for d in s.diagnostics if d.severity == Severity.WARNING and "Sin .in" in d.message]
+    warn = [d for d in s.diagnostics if d.severity == Severity.WARNING and "Without a .in" in d.message]
     assert len(warn) == 1 and warn[0].line == 9 and "PARINP(2) = 1" in warn[0].message
     # Con el .in, los valores son los suyos y no hay aviso.
     s = open_geometry(folder / "disc.geo")
     assert s.parinp == [40.0, 40.0] and not s.parinp_provisional
-    assert not any("Sin .in" in d.message for d in s.diagnostics)
+    assert not any("Without a .in" in d.message for d in s.diagnostics)
     # Un PARINP dado explícitamente (aunque falte) no se completa: es lo que haría penhmain.
     s = open_geometry(folder / "disc.geo", parinp=[40.0])
     assert not s.ok and any(d.code == 2008 or "PARINP(2)" in d.message for d in s.diagnostics)
@@ -88,7 +88,7 @@ def test_provisional_values_conflicts_and_unusable(tmp_path):
     (folder / "zero.geo").write_text(zero, "latin-1")
     s = open_geometry(folder / "zero.geo", search_input=False)
     assert not s.ok and s.parinp_provisional
-    assert any("no se puede construir" in d.message for d in s.diagnostics)
+    assert any("cannot be built" in d.message for d in s.diagnostics)
 
 
 def test_open_case_with_known_geometry(tmp_path):

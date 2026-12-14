@@ -72,7 +72,7 @@ def test_reloading_the_in_keeps_unsaved_geometry_work(qtbot, window, case_dir, m
     asked = []
     monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: asked.append(a[2]) or SB.Reset)  # «Recargar»
     assert not w.save_all()
-    assert len(asked) == 1 and "«maniqui.in»" in asked[0]
+    assert len(asked) == 1 and "“maniqui.in”" in asked[0]
     assert w.geo_ctrl.dirty and w.geo_ctrl.text == geo_text  # la geometría, con sus cambios
     assert "cambiado por otro programa" in w.input.doc.text() and not w.input.dirty
 
@@ -112,7 +112,7 @@ def test_reloading_with_linked_changes_asks_before_dropping_the_other(qtbot, win
     assert not w.save_all()
     if len(asked) == 1:  # (se guardan juntos: la pregunta de los dos ya lo dice)
         pytest.skip("guardar los dos a la vez no pregunta por fichero")
-    assert "«3discs.geo»" in asked[-1] and "Se perderán los cambios sin guardar" in asked[-1]
+    assert "“3discs.geo”" in asked[-1] and "The unsaved changes of “3discs.geo” will be lost" in asked[-1]
     assert w.geo_ctrl.dirty and w.input.dirty  # «No»: nada cambia
 
 
@@ -133,7 +133,7 @@ def test_new_geometry_with_an_accented_name_and_its_in_is_refused(qtbot, window,
 
     monkeypatch.setattr(w, "_exec_dialog", fill)
     w.new_geometry()
-    assert seen and not seen[0][0] and "no son ASCII" in seen[0][1]
+    assert seen and not seen[0][0] and "non-ASCII" in seen[0][1]
     assert not (tmp_path / "maniquí.geo").exists()
 
 
@@ -144,7 +144,7 @@ def test_new_in_for_an_accented_geometry_is_refused(qtbot, window, tmp_path, mon
     warned = []
     monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: warned.append(a[2]) or SB.Ok)
     w.new_input()
-    assert w.input is None and warned and "no son ASCII" in warned[0]
+    assert w.input is None and warned and "non-ASCII" in warned[0]
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -209,7 +209,7 @@ def test_manual_delete_of_a_named_body_still_follows_the_others(qtbot, window, s
                       "EDBODY 1        ", "EDBODY 2        ", "EDBODY 3        "]
     assert _body_lines(w) == ["DSMAX  1 0.0001 ", "DSMAX  1 0.0001 ", "DSMAX  2 0.0002 ", "IDBODY 1        ",
                               "EDBODY 1        ", "EDBODY 1        ", "EDBODY 2        "]
-    assert any("revíselas" in n for n in w.last_follow_notes)
+    assert any("check them" in n for n in w.last_follow_notes)
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -255,7 +255,7 @@ def test_a_save_error_names_the_file_not_the_temporary(qtbot, window, case_dir, 
     monkeypatch.setattr(QMessageBox, "critical", lambda *a, **k: crit.append(a[2]) or SB.Ok)
     monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: SB.Save)
     assert not w.save_all()
-    assert crit and "argus-tmp" not in crit[0] and "maniqui.in" in crit[0] and "otro programa" in crit[0]
+    assert crit and "argus-tmp" not in crit[0] and "maniqui.in" in crit[0] and "Another program" in crit[0]
 
 
 def test_a_save_error_when_the_folder_is_gone(qtbot, window, tmp_path, monkeypatch):  # noqa: F811
@@ -270,7 +270,7 @@ def test_a_save_error_when_the_folder_is_gone(qtbot, window, tmp_path, monkeypat
     crit = []
     monkeypatch.setattr(QMessageBox, "critical", lambda *a, **k: crit.append(a[2]) or SB.Ok)
     assert not w.save_all()
-    assert crit and "ya no existe la carpeta" in crit[0] and "maniqui.in" in crit[0]
+    assert crit and "no longer exists" in crit[0] and "maniqui.in" in crit[0]
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -285,7 +285,7 @@ def test_relabel_says_when_nothing_changes(qtbot, window, tmp_path, monkeypatch)
     monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: SB.Yes)
     cw.relabel()
     cw.relabel()  # la segunda vez ya están
-    assert "no ha cambiado nada" in cw.status.text()
+    assert "nothing has changed" in cw.status.text()
 
 
 def test_discard_question_wording(qtbot, window, tmp_path, monkeypatch):  # noqa: F811
@@ -301,5 +301,5 @@ def test_discard_question_wording(qtbot, window, tmp_path, monkeypatch):  # noqa
     tab.desc.textEdited.emit("x")
     asked = []
     monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: asked.append(a[2]) or SB.No)
-    assert not cw.confirm_discard("cerrar")
-    assert asked and "hay cambios sin aplicar (se aplican con Modify)" in asked[0]
+    assert not cw.confirm_discard("close")
+    assert asked and "changes that are not applied yet (Modify applies them)" in asked[0]

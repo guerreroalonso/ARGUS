@@ -255,13 +255,13 @@ def density_ranges(curve: Sequence[tuple[float, float]], hu_starts: Sequence[flo
     h = np.array([float(p[0]) for p in curve], dtype=float)
     r = np.array([float(p[1]) for p in curve], dtype=float)
     if h.size == 0:
-        raise ValueError("La curva no tiene puntos.")
+        raise ValueError("The curve has no points.")
     starts = [float(v) for v in hu_starts]
     out = []
     for i, a in enumerate(starts):
         b = starts[i + 1] if i + 1 < len(starts) else math.inf
         if not b > a:
-            raise ValueError("Los HU de los tejidos tienen que ir en orden creciente.")
+            raise ValueError("The HU values of the tissues must be in increasing order.")
         xs = np.concatenate(([np.clip(a, h[0], h[-1]), np.clip(b, h[0], h[-1])], h[(h > a) & (h < b)]))
         vals = np.interp(xs, h, r)
         out.append((float(vals.min()), float(vals.max())))
@@ -376,7 +376,7 @@ def _cut_items(cuts_per_tissue) -> list[tuple[int, np.ndarray]]:
     for t, cuts in items:
         c = np.asarray(cuts if cuts is not None else (), dtype=np.float64).reshape(-1)
         if c.size and not (np.all(np.isfinite(c)) and np.all(np.diff(c) > 0)):
-            raise ValueError(f"Los cortes del tejido {t} tienen que ser números en orden creciente.")
+            raise ValueError(f"The density cuts of tissue {t} must be numbers in increasing order.")
         out.append((int(t), c))
     return out
 
@@ -392,7 +392,7 @@ def assign(tissue_idx, density, cuts_per_tissue) -> np.ndarray:
     ti = np.asarray(tissue_idx)
     rho = np.asarray(density, dtype=np.float64)
     if ti.shape != rho.shape:
-        raise ValueError("tissue_idx y density tienen que tener la misma forma.")
+        raise ValueError("tissue_idx and density must have the same shape.")
     items = _cut_items(cuts_per_tissue)
     kmax = 1 + max((c.size for _t, c in items), default=0)
     out = np.where(ti < 0, -1, 0).astype(np.int8 if kmax <= 127 else np.int16)
@@ -433,12 +433,12 @@ def piece_stats(tissue_idx, density, cuts_per_tissue) -> dict[int, tuple[tuple[i
 def _check_directions(directions) -> tuple[str, ...]:
     dirs = tuple(str(d) for d in directions)
     if not dirs:
-        raise ValueError("Hace falta al menos una dirección.")
+        raise ValueError("At least one direction is needed.")
     for d in dirs:
         if len(d) != 2 or d[0] not in "+-" or d[1] not in _AXIS:
-            raise ValueError(f"Dirección no válida: {d!r} (+x, -x, +y, -y, +z o -z).")
+            raise ValueError(f"Invalid direction: {d!r} (+x, -x, +y, -y, +z or -z).")
     if len(set(dirs)) != len(dirs):
-        raise ValueError("Hay direcciones repetidas.")
+        raise ValueError("There are repeated directions.")
     return dirs
 
 
@@ -495,7 +495,7 @@ class RayModel:
         ti = np.asarray(tissue_idx)
         s = np.asarray(stopping, dtype=np.float64).reshape(-1)
         if ti.size and int(ti.max()) >= s.size:
-            raise ValueError("Hay vóxeles de un tejido sin poder de frenado.")
+            raise ValueError("There are voxels of a tissue without a stopping power.")
         self._setup(np.where(ti < 0, s.size, ti), density, np.append(s, 0.0), voxel_size_cm, directions,
                     max_voxels, stop_mask, f_soft)
 
@@ -509,13 +509,13 @@ class RayModel:
     def _setup(self, code, density, s_ext, voxel_size_cm, directions, max_voxels, stop_mask, f_soft) -> None:
         code = np.asarray(code)
         if code.ndim != 3:
-            raise ValueError("El TAC tiene que ser una matriz (NZ, NY, NX).")
+            raise ValueError("The CT must be an (NZ, NY, NX) array.")
         rho = np.asarray(density)
         if rho.shape != code.shape:
-            raise ValueError("tissue_idx y density tienen que tener la misma forma.")
+            raise ValueError("tissue_idx and density must have the same shape.")
         vs = tuple(float(v) for v in voxel_size_cm)
         if len(vs) != 3 or not all(math.isfinite(v) and v > 0 for v in vs):
-            raise ValueError("El tamaño de vóxel tiene que ser (dx, dy, dz) positivos.")
+            raise ValueError("The voxel size must be (dx, dy, dz), all positive.")
         self.shape = tuple(int(n) for n in code.shape)
         self.voxel_size_cm = vs
         self.directions = _check_directions(directions)
@@ -524,7 +524,7 @@ class RayModel:
         self._fs = (float(f_soft) * s_ext).astype(np.float32)[code]
         stop = None if stop_mask is None else np.asarray(stop_mask, dtype=bool)
         if stop is not None and stop.shape != code.shape:
-            raise ValueError("stop_mask tiene que tener la forma del TAC.")
+            raise ValueError("stop_mask must have the shape of the CT.")
         ds_axis = {2: vs[0], 1: vs[1], 0: vs[2]}
         self.strides: dict[str, tuple[int, int]] = {}
         self._axes: dict[int, tuple[tuple[slice, ...], float, dict[str, np.ndarray]]] = {}
@@ -558,7 +558,7 @@ class RayModel:
         """
         rm = np.asarray(rho_mat)
         if rm.shape != self.shape:
-            raise ValueError("rho_mat tiene que tener la forma del TAC.")
+            raise ValueError("rho_mat must have the shape of the CT.")
         out: dict[str, np.ndarray] = {}
         for name, axis in _AXIS.items():
             if axis not in self._axes:
@@ -605,7 +605,7 @@ def _codes(ti: np.ndarray, t_count: int, void: np.ndarray, mask) -> np.ndarray:
     if mask is not None:
         m = np.asarray(mask, dtype=bool)
         if m.shape != ti.shape:
-            raise ValueError("mask tiene que tener la forma del TAC.")
+            raise ValueError("mask must have the shape of the CT.")
         code[~m.reshape(-1)] = t_count
     return code
 
@@ -735,23 +735,23 @@ def analyse(tissue_idx, density, voxel_size_cm, tissues: Sequence[TissueInfo], m
     t_start = time.perf_counter()
     ti = np.asarray(tissue_idx)
     if ti.ndim != 3:
-        raise ValueError("El TAC tiene que ser una matriz (NZ, NY, NX).")
+        raise ValueError("The CT must be an (NZ, NY, NX) array.")
     if not np.issubdtype(ti.dtype, np.integer):
-        raise ValueError("tissue_idx tiene que ser de enteros.")
+        raise ValueError("tissue_idx must be an integer array.")
     rho = np.asarray(density, dtype=np.float64)
     if rho.shape != ti.shape:
-        raise ValueError("tissue_idx y density tienen que tener la misma forma.")
+        raise ValueError("tissue_idx and density must have the same shape.")
     vs = tuple(float(v) for v in voxel_size_cm)
     if len(vs) != 3 or not all(math.isfinite(v) and v > 0 for v in vs):
-        raise ValueError("El tamaño de vóxel tiene que ser (dx, dy, dz) positivos.")
+        raise ValueError("The voxel size must be (dx, dy, dz), all positive.")
     infos = tuple(tissues)
     t_count = len(infos)
     if t_count == 0:
-        raise ValueError("Hace falta al menos un tejido.")
+        raise ValueError("At least one tissue is needed.")
     if any(int(info.index) != i for i, info in enumerate(infos)):
-        raise ValueError("Los tejidos tienen que ir en orden: tissues[i].index == i.")
+        raise ValueError("The tissues must be in order: tissues[i].index == i.")
     if ti.size and int(ti.max()) >= t_count:
-        raise ValueError("Hay vóxeles con un tejido que no está en la lista.")
+        raise ValueError("There are voxels with a tissue that is not in the list.")
     budget = int(max_ct_materials)
     dirs = _check_directions(directions)
     voxel_volume = vs[0] * vs[1] * vs[2]
@@ -772,7 +772,7 @@ def analyse(tissue_idx, density, voxel_size_cm, tissues: Sequence[TissueInfo], m
         if info.density_range is not None:
             a, b = (float(v) for v in info.density_range)
             if not (math.isfinite(a) and math.isfinite(b) and b >= a):
-                raise ValueError(f"Rango de densidades no válido para el tejido {t}: {info.density_range!r}.")
+                raise ValueError(f"Invalid density range for tissue {t}: {info.density_range!r}.")
             lo[t], hi[t] = a, b
         elif not void[t]:
             sel = flat_rho[code == t]

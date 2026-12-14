@@ -98,7 +98,7 @@ class ResultsStore:
             return hit
         recent = time.time() - st.st_mtime <= RECENT_S
         if writing and recent:
-            raise IncompleteFile(f"{path.name}: penhmain está escribiendo los resultados")
+            raise IncompleteFile(f"{path.name}: penhmain is writing the results")
         data = read_output(path, ident)
         if isinstance(data, Curves):
             prev = self._points.get(str(path))
@@ -108,7 +108,7 @@ class ResultsStore:
                 if seen is None or seen[0] != key:
                     self._short[str(path)] = (key, now)
                 if seen is None or seen[0] != key or now - seen[1] < STABLE_S:
-                    raise IncompleteFile(f"{path.name}: tiene menos puntos que antes (penhmain lo está escribiendo)")
+                    raise IncompleteFile(f"{path.name}: fewer points than before (penhmain is writing it)")
             self._short.pop(str(path), None)
             self._points[str(path)] = len(data.x)
         self._put(key, data)
@@ -159,7 +159,7 @@ class ResultsStore:
             items.append((s.showers, s if key == "res" else self.load(f, writing=run.writing,
                                                                        summary=_summary_path(run, f))))
         if not items:
-            raise ValueError("Ninguna ejecución tiene este resultado")
+            raise ValueError("No run has this result")
         if key == "res":
             from .combine import combine_summaries
 
@@ -174,7 +174,7 @@ class ResultsStore:
             return self.combined(folder, key)
         f = folder.find(key)
         if f is None:
-            raise ValueError("Esta carpeta no tiene ese resultado")
+            raise ValueError("This folder does not have that result")
         return self.load(f, writing=folder.writing, summary=_summary_path(folder, f))
 
     def forget(self, path: str | os.PathLike | None = None) -> None:

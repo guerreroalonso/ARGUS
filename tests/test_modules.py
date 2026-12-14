@@ -86,7 +86,7 @@ def test_add_module_inside_a_body_is_declared_as_limiting():
     mats = _materials(geo2, np.array([[1000.0, 0, 250], [1000.0, 0, 360], [0.0, 0, 250]]))
     assert list(mats) == [3, 0, 1]
     # Una lámina no puede ser un módulo.
-    with pytest.raises(EditError, match="módulo"):
+    with pytest.raises(EditError, match="module"):
         add_primitive(doc2, geo2, Primitive("slab", center=(0, 0, 100.0), height=10.0), 1, container=sphere,
                       module=True)
 
@@ -122,7 +122,7 @@ def test_convert_body_to_module_keeps_every_material():
     # El cubo (sin nada dentro) y después la esfera (con el cubo dentro).
     assert check_convert(geo, Locator(geo), cube, SCENE).ok
     notes = convert_to_module(doc, geo, cube)
-    assert "módulo" in notes[0]
+    assert "is now a module" in notes[0]
     _, doc, geo = _roundtrip(doc)
     assert geo.find_body("1").is_module
     assert [r.keyword for r in find_element(doc, "body", "2").items if not r.is_surface] == ["MODULE"]
@@ -133,7 +133,7 @@ def test_convert_body_to_module_keeps_every_material():
     world = geo.find_body("2")
     assert world.is_module and geo.find_body("1").mother == world.index
     assert np.array_equal(_materials(geo, pts), before)
-    with pytest.raises(EditError, match="Ya es un módulo"):
+    with pytest.raises(EditError, match="It is already a module"):
         convert_to_module(doc, geo, world.index)
 
 
@@ -209,7 +209,7 @@ def test_convert_refuses_a_limiting_body_that_sticks_out(tmp_path):
     path.write_text(text, encoding="latin-1")
     doc, geo = _load(path)
     chk = check_convert(geo, Locator(geo), _kb(geo, "3"), (np.full(3, -25.0), np.full(3, 25.0)))
-    assert not chk.ok and "no está entero" in chk.message
+    assert not chk.ok and "is not entirely inside" in chk.message
 
 
 def test_move_and_glue_modules():
@@ -234,13 +234,13 @@ def test_move_and_glue_modules():
     assert check_move(geo, Locator(geo), _kb(geo, "3"), top, _extent(geo, _kb(geo, "3"))).ok
     # Fuera de la envolvente (r > 1e7 cm), no.
     chk = check_move(geo, Locator(geo), _kb(geo, "3"), [0.0, 0.0, 2e7], _extent(geo, _kb(geo, "3")))
-    assert not chk.ok and "fuera" in chk.message
+    assert not chk.ok and "outside" in chk.message
     # Contra el cubo (solapándose) tampoco.
     chk = check_move(geo, Locator(geo), _kb(geo, "3"), np.array([100.0, 0, 0]), _extent(geo, _kb(geo, "3")))
-    assert not chk.ok and "«1»" in chk.message
+    assert not chk.ok and "“1”" in chk.message
     # Un cuerpo no se mueve.
     doc2, geo2 = _load()
-    with pytest.raises(EditError, match="Solo se pueden mover módulos"):
+    with pytest.raises(EditError, match="Only modules can be moved"):
         move_module(doc2, geo2, _kb(geo2, "1"), [1.0, 0, 0])
 
 
@@ -269,7 +269,7 @@ def test_delete_empty_module_and_faces():
     notes = delete_body(doc, geo, _kb(geo, lab))
     text, doc, geo = _roundtrip(doc)
     assert geo.find_body(lab.strip()) is None and "MODULE" not in text
-    assert any("Superficie" in n for n in notes)
+    assert any("Surface" in n for n in notes)
     assert nearest_face((np.zeros(3), np.array([10.0, 10, 10])), [9.0, 5, 5]) == "+x"
     assert face_from_normal([0.1, -0.9, 0.2]) == "-y"
 

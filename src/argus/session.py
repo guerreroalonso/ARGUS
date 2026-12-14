@@ -85,12 +85,12 @@ def open_case(in_path: str | os.PathLike, geometry: str | os.PathLike | None = N
         geo_path = Path(geometry)
     else:
         if not name:
-            return CaseFiles(doc, p, None, None, "El .in no indica el fichero de geometría (línea GEOMFN).",
+            return CaseFiles(doc, p, None, None, "The .in does not name the geometry file (GEOMFN line).",
                              input_stamp=stamp)
         geo_path = p.parent / name
         if not geo_path.is_file():
             return CaseFiles(doc, p, None, geo_path,
-                             f"No se encuentra la geometría '{name}' en la carpeta del .in ({p.parent}).",
+                             f"The geometry file {name} is not in the folder of the .in ({p.parent}).",
                              input_stamp=stamp)
     session = open_geometry(geo_path, parinp=parinp, input_file=p, work_dir=p.parent)
     return CaseFiles(doc, p, session, geo_path, input_stamp=stamp)
@@ -173,10 +173,11 @@ def work_dir_notes(path: Path, doc: GeoDocument, work_dir: Path | None) -> list[
         where = os.path.relpath(path, work_dir).replace(os.sep, "/")
     except ValueError:  # otra unidad (Windows)
         where = str(path)
+    files = ", ".join(dict.fromkeys(names))
     return [Diagnostic(Severity.WARNING,
-                       f"GEOMFN nombra la geometría en otra carpeta («{where}»): penhmain y PENGEOM buscan sus "
-                       "INCLUDE y su .ct (" + ", ".join(dict.fromkeys(names)) + ") en la carpeta de trabajo, la del "
-                       f".in ({work_dir}), y no junto a la geometría. ARGUS también los busca allí.", file=doc.path)]
+                       f"GEOMFN names a geometry file in another folder ({where}): penhmain and PENGEOM look for its "
+                       f"included files and .ct files ({files}) in the working directory, the folder of the .in "
+                       f"({work_dir}), not next to the geometry file. ARGUS looks for them there too.", file=doc.path)]
 
 
 def session_from_document(path: str | os.PathLike, doc: GeoDocument, parinp: list[float] | None = None,
@@ -227,17 +228,18 @@ def provisional_parinp_notes(doc: GeoDocument, ok: bool = True) -> list[Diagnost
     first = min(uses.values(), key=lambda u: (u.file != doc.path, u.line if u.line is not None else 1 << 30))
     values = ", ".join(f"PARINP({i}) = {u.value:g}" for i, u in uses.items())
     out = [Diagnostic(Severity.WARNING,
-                      "Sin .in: la geometría toma medidas de PARINP y se muestra con los números escritos en el "
-                      f"propio .geo ({values}). penhmain usará los de las líneas PARINP del .in.",
+                      "Without a .in: the geometry uses replacement parameters (PARINP) and is shown with the values "
+                      f"written in the .geo itself ({values}). penhmain will use the values of the PARINP lines in "
+                      "the .in.",
                       file=first.file, line=first.line)]
     for i, u in uses.items():
         if u.others:
             vals = ", ".join(f"{v:g}" for v in [u.value, *u.others])
             out.append(Diagnostic(Severity.INFO,
-                                  f"PARINP({i}) está escrito con números distintos en el .geo ({vals}); "
-                                  f"sin .in se usa el primero, {u.value:g}.", file=u.file, line=u.line))
+                                  f"PARINP({i}) is written with different values in the .geo ({vals}); "
+                                  f"without a .in the first one is used, {u.value:g}.", file=u.file, line=u.line))
     if not ok:
         out.append(Diagnostic(Severity.INFO,
-                              "Con los números escritos en el .geo la geometría no se puede construir; "
-                              "ábrala con su .in (el que da los valores PARINP).", file=first.file, line=first.line))
+                              "With the values written in the .geo the geometry cannot be built; open it with its "
+                              ".in (the one that gives the PARINP values).", file=first.file, line=first.line))
     return out

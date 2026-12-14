@@ -26,8 +26,8 @@ TINY = 1.0e-35  # penhmain escribe max(valor, 1e-35): un 1e-35 es un cero
 # eV: su probabilidad es el valor por 1e-15 eV.
 ZERO_WIDTH_EV = 1.0e-15
 
-PARTICLE_NAMES = {1: "electrones", 2: "fotones", 3: "positrones", 4: "protones", 5: "alfas", 6: "neutrones"}
-PARTICLE_SINGULAR = {1: "electrón", 2: "fotón", 3: "positrón", 4: "protón", 5: "alfa", 6: "neutrón"}
+PARTICLE_NAMES = {1: "electrons", 2: "photons", 3: "positrons", 4: "protons", 5: "alphas", 6: "neutrons"}
+PARTICLE_SINGULAR = {1: "electron", 2: "photon", 3: "positron", 4: "proton", 5: "alpha", 6: "neutron"}
 PARTICLE_SYMBOLS = {1: "e⁻", 2: "γ", 3: "e⁺", 4: "p", 5: "α", 6: "n"}
 PARTICLE_KEYS = {"el": 1, "ph": 2, "po": 3, "h": 4, "a": 5, "n": 6}  # sufijos de polar-angle-*.dat
 PARTICLE_FILE_WORDS = {"electron": 1, "photon": 2, "positron": 3, "proton": 4, "alpha": 5, "neutron": 6}
