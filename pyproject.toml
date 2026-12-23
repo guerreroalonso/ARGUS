@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "argus"
-version = "0.23.1"
+version = "0.23.3"
 description = "ARGUS: builder and viewer of PENGEOM geometries and penhan (PENELOPE) input files"
 readme = "README.md"
 requires-python = ">=3.11"

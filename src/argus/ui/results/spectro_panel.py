@@ -349,6 +349,9 @@ class SpectroPanel(QWidget):
         if self.settings is not None:
             self.settings.setValue("resultados/coeficientes", str(Path(path).parent))
         self._coef = (ce, cv)
+        unit = sp.energy_unit(cols[0]) if cols else None
+        if unit is not None:  # 0.23.2: the title of its first column says it («E (keV)»): it was read as MeV
+            self.coef_unit.setCurrentIndex(self.coef_unit.findData(unit))
         label = " / ".join(cols[:2]) if cols else ""
         self.coef_name.setText(f"{Path(path).name}: {plural(len(ce), 'row')}"
                                + (f" ({html.escape(label)})" if label else ""))

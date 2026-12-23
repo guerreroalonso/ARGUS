@@ -42,7 +42,8 @@ from pathlib import Path, PureWindowsPath
 
 from ..core.files import CopyCancelled, copy_new, same_content, write_new
 from ..core.numfmt import lower_first, plural
-from .inputfile import InDocument
+from .inputfile import InDocument, long_names
+from .materials import on_demand
 from .programs import (
     HOST,
     NO_WINDOW,
@@ -460,6 +461,8 @@ class RunPlan:
     jobs: int = 1  # processes («-j»; with the GPU, 1)
     parallel_resume: int = 0  # RESUME: processes of a previous «-j N» run that left their dump file
     gpu_blockers: list[str] = field(default_factory=list)  # «gpu»: why the card cannot do it (it runs on the CPU)
+    parallel_error: str = ""  # 0.23.2: why its processes would stop (RSEED, the dump files of the processes)
+    long_names: list[str] = field(default_factory=list)  # 0.23.2: file names that PENHAN 2026.5 does not accept
 
     @property
     def to_copy(self) -> list:
@@ -472,7 +475,7 @@ class RunPlan:
 
     @property
     def missing_mats(self) -> list:
-        return [it for it in self.missing if it.kind == "mat"]
+        return [it for it in self.missing if it.kind == "mat" and on_demand(it.name) is None]
 
     @property
     def problems(self) -> list[str]:
@@ -511,12 +514,18 @@ class RunPlan:
     def problems_with(self, exe: ExeChoice) -> list[str]:
         """Lo que impide ejecutar con el penhmain ``exe`` (en un conflicto, el de la carpeta o el elegido)."""
         out = list(self.hard)
+        if self.parallel_error:
+            out.append(self.parallel_error)
+        if self.long_names:
+            names = ", ".join(f"“{n}”" for n in self.long_names[:3]) + (" …" if len(self.long_names) > 3 else "")
+            out.append(f"PENHAN 2026 does not accept file names of more than 20 characters: {names} (leave a space "
+                       "between the name and the comment)")
         p = exe.problem
         if p:
             out.append(p)
         endf = [it for it in self.missing if it.kind == "endf"]
         for it in self.missing:
-            if it.kind in ("mat", "endf"):
+            if it.kind == "endf" or (it.kind == "mat" and on_demand(it.name) is None):
                 continue
             out.append(f"{it.name} is missing ({lower_first(it.kind_text)}" + (f": {it.note})" if it.note else ")"))
         if endf:
@@ -623,8 +632,12 @@ def plan_run(in_path: str | os.PathLike, doc: InDocument, *, penhmain: str | os.
     if target is not None and target.problem and not target.stops and _rel_key(target.name) in dump_in:
         what = f"DUMPTO {target.shown}" if target.explicit else f"the dump file ({target.shown}, without DUMPTO)"
         plan.hard.append(f"{what} is one of the files penhmain reads: penhmain would write the dump file over it")
-    if res_name is not None and use_bundle:
-        _parallel_resume(plan, doc, res_name)
+    if use_bundle:  # 0.23.2: after RESUME, what a run with several processes does differently
+        plan.long_names = [name for _ln, name in long_names(doc)]
+        jobs = processes(plan, doc)
+        _parallel_seeds(plan, doc, jobs)
+        if res_name is not None:
+            _parallel_resume(plan, doc, res_name, jobs, geo, inputs)
     if plan.resume is None and not plan.resume_error:
         plan.previous = previous_outputs(folder, doc, inputs)
     # penhmain lanzado desde ARGUS (0.19.0) se sabe por su proceso; si no, por lo reciente de sus resultados.
@@ -635,27 +648,128 @@ def plan_run(in_path: str | os.PathLike, doc: InDocument, *, penhmain: str | os.
     return plan
 
 
-def _parallel_resume(plan: RunPlan, doc: InDocument, res_name: str) -> None:
-    """0.23.0: RESUME with PENHAN of ARGUS. In a run with «-j N» each process keeps its dump file in
-    ``penhmain-par/wNNN`` and continues from it, but only with the same number of processes (with another number, or
-    in serial, the simulation starts from scratch and the dump file of the folder is the one of a serial run)."""
-    from . import bundle as bd
+def reads_phase_space(doc: InDocument) -> bool:
+    """Does the source come from phase-space files (IPSFN)? PENHAN 2026.5 then runs with a single process."""
+    return bool(doc.model.source.psf)
 
-    n = bd.parallel_dumps(plan.folder, res_name.strip())
+
+def processes(plan: RunPlan, doc: InDocument) -> int:
+    """The processes that will simulate: with IPSFN or on the card, one (penhmain says so and ignores «-j N»), and
+    never more than showers."""
+    from .bundle import ENGINE_CPU
+    from .resume import nsimsh
+
+    if plan.engine != ENGINE_CPU or reads_phase_space(doc):
+        return 1
+    n = nsimsh(doc)
+    return max(min(plan.jobs, int(n)), 1) if n < 1.9e9 else max(plan.jobs, 1)
+
+
+SEQUENCES = 1001  # independent sequences of random numbers that PENELOPE has (RAND0)
+
+
+def _parallel_seeds(plan: RunPlan, doc: InDocument, jobs: int) -> None:
+    """0.23.2 (17th review): the processes of «-j N» do not use the seeds of the .in. Each one takes a sequence of the
+    list of PENELOPE (RAND0): 1, 2... N, or k, k+1... with «RSEED -k 0». So two runs of the same case with different
+    (positive) seeds give exactly the same results, and combining them would halve the uncertainty for nothing: it has
+    to be said (checked with PENHAN 2026.5: RSEED 12345 54321 and RSEED 777 888 gave identical files)."""
+    from . import sections as sc
+
+    if jobs < 2:
+        return
+    v = sc.value(doc, "RSEED")
+    try:
+        first = int(v[0]) if v else 1
+    except (TypeError, ValueError, IndexError):
+        return  # (the reader already says that the line is wrong)
+    base = -first if first < 0 else 1
+    last = base + jobs - 1
+    if last > SEQUENCES:
+        plan.parallel_error = (f"RSEED {first}: each process needs its own sequence of random numbers ({base} to "
+                               f"{last}) and there are only {SEQUENCES}: with {jobs} processes, write at most “RSEED "
+                               f"-{SEQUENCES - jobs + 1} 0”")
+    elif first > 0 and v:
+        plan.notes.append(f"RSEED: a run with {jobs} processes does not use the seeds of the .in (each process has its "
+                          f"own sequence, 1 to {jobs}, the same in every run). For another, independent run, write "
+                          f"“RSEED -{jobs + 1} 0” (sequences {jobs + 1} to {2 * jobs}).")
+
+
+def _parallel_resume(plan: RunPlan, doc: InDocument, res_name: str, jobs: int, geo, inputs: set[str]) -> None:
+    """0.23.0: RESUME with PENHAN of ARGUS. In a run with «-j N» each process keeps its dump file in
+    ``penhmain-par/wNNN`` and continues from it; the one of the folder of the case belongs to the runs with one process.
+
+    0.23.2 (17th review, checked with PENHAN 2026.5): a run with several processes never reads the dump file of the
+    folder of the case. ARGUS said that it continued the simulation saved in it (or that it was already finished) and
+    did not offer to keep its results, and penhmain started from scratch and wrote over them. Now ARGUS looks at the
+    dump file of each process, as penhmain does: it says which ones continue, which are finished, which start from
+    scratch and which would stop; and the results in the folder that are not those of the simulation that goes on are
+    results of a previous simulation (they can be kept, as always)."""
+    from . import bundle as bd
+    from . import resume as rs
+
+    name = res_name.strip()
+    n = bd.parallel_dumps(plan.folder, name)
     plan.parallel_resume = n
-    if not n:
+    combined = _combined_results(plan.folder)
+    if jobs < 2:  # one process: the dump file of the folder, and the results of a «-j N» run are of another simulation
+        if n and plan.resume is None and not plan.resume_error:
+            plan.notes.append(f"RESUME: the dump files of a previous run with {plural(n, 'process', 'processes')} are "
+                              f"in {bd.PARALLEL_DIR}/; penhmain continues from them only in a run with {n} processes.")
+        elif n and plan.resume is not None and combined:
+            plan.previous = previous_outputs(plan.folder, doc, inputs | {_rel_key(res_name), _rel_key(bd.PARALLEL_DIR)})
+            plan.notes.append("The results in the folder are those of a run with several processes; this one continues "
+                              f"the simulation saved in {name} (one process), not that one.")
         return
-    if plan.engine == bd.ENGINE_CPU and plan.jobs == n and n > 1:
-        plan.resume = f"{bd.PARALLEL_DIR}/w001…w{n:03d}/{res_name.strip()}"
-        plan.resume_missing = None
-        plan.resume_note = ""
-        plan.resume_done = ""
-        plan.resume_diffs = []
+    had_serial = plan.resume is not None or bool(plan.resume_error)
+    plan.resume = plan.resume_missing = None
+    plan.resume_note = plan.resume_done = plan.resume_error = ""
+    plan.resume_diffs = []
+    total = rs.nsimsh(doc)
+    outs = []
+    for k in range(1, jobs + 1):
+        share = total if total >= 1.9e9 else max(total // jobs + (1 if k <= int(total) % jobs else 0), 1.0)
+        outs.append(rs.resume_outcome(doc, plan.folder / bd.PARALLEL_DIR / f"w{k:03d}", geo, target=share))
+    going = [k for k, o in enumerate(outs, 1) if o is not None and o.action in (rs.CONTINUE, rs.DONE)]
+    stops = [(k, o) for k, o in enumerate(outs, 1) if o is not None and o.action == rs.STOP and o.info is not None]
+    if stops:
+        k, o = stops[0]
+        plan.resume_error = (f"{bd.PARALLEL_DIR}/w{k:03d}/{name} {o.why}: "
+                             + ("no process could continue" if len(stops) == jobs else f"process {k} would stop"))
+        plan.parallel_error = ("RESUME: " + plan.resume_error + f"; to start from scratch, delete the folder "
+                               f"{bd.PARALLEL_DIR} or remove RESUME")
         return
-    if plan.resume is None:
-        plan.notes.append(f"RESUME: the dump files of a previous run with {n} processes are in {bd.PARALLEL_DIR}/; "
-                          f"penhmain continues from them only with {n} processes (with another number it starts from "
-                          "scratch).")
+    if not going:
+        plan.resume_missing = name
+        plan.resume_note = (f"belongs to a run with one process, and the {jobs} processes of this one do not continue "
+                            "from it" if had_serial else f"does not exist for these {jobs} processes")
+        return
+    one = len(going) == 1
+    last = f"w{going[0]:03d}" if one else f"w{going[0]:03d}…w{going[-1]:03d}"
+    plan.resume = f"{bd.PARALLEL_DIR}/{last}/{name}"
+    first = outs[going[0] - 1]
+    plan.resume_diffs = first.tallies
+    if len(going) == jobs and all(o.action == rs.DONE for o in outs):
+        plan.resume_done = "each process has simulated its share of NSIMSH"
+    elif len(going) < jobs:
+        plan.notes.append(f"RESUME: only {plural(len(going), 'process has', 'processes have')} a simulation to "
+                          "continue; the others start from scratch (the results of all of them are added).")
+    if n > jobs:
+        plan.notes.append(f"RESUME: the previous run had {n} processes: with {jobs}, the showers of the other "
+                          f"{n - jobs} are left out.")
+    if not combined:  # (results of a run with one process: penhmain would write over them)
+        plan.previous = previous_outputs(plan.folder, doc, inputs | {_rel_key(bd.PARALLEL_DIR)})
+
+
+def _combined_results(folder: Path) -> bool:
+    """Are the results in the folder those of a run with several processes (added by penhmain-sum)? True also when
+    there are none."""
+    from ..results.folder import ResultsFolder
+
+    try:
+        rf = ResultsFolder(folder, runs=False)
+        return rf.find("res") is None or rf.is_sum
+    except OSError:
+        return True
 
 
 def copy_needed(plan: RunPlan, progress: Callable[[int, int, str], None] | None = None,

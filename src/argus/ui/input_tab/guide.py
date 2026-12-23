@@ -93,7 +93,7 @@ def checklist(ctrl, session, rows, diags, *, source_text: str = "", unknown=()) 
     # 2. The materials.
     declared = [r for r in rows if r.declared]
     undeclared = [r for r in rows if not r.declared and r.used]
-    missing = [r for r in declared if not r.exists and r.fname]
+    missing = [r for r in declared if r.missing and r.fname]
     broken = [r for r in declared if any(p.error for p in r.problems)]
     if not declared:
         text = ("No material yet (MFNAME): they are added when the geometry is chosen, one for each material of the "

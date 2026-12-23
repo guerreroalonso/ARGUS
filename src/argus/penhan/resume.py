@@ -116,8 +116,9 @@ def _title(doc) -> str:
     return (doc.model.title or "")[:65].rstrip()
 
 
-def resume_outcome(doc, folder, geo=None) -> ResumeOutcome | None:
-    """Qué hará penhmain con el RESUME del .in en ``folder`` (None sin RESUME o sin carpeta)."""
+def resume_outcome(doc, folder, geo=None, target: float | None = None) -> ResumeOutcome | None:
+    """Qué hará penhmain con el RESUME del .in en ``folder`` (None sin RESUME o sin carpeta). ``target`` (0.23.2): the
+    showers it has to simulate, instead of NSIMSH (each process of a parallel run of PENHAN 2026.5 has its share)."""
     from . import sections as sc
     from .dumpfile import read_dump, source_diffs, tally_differences
 
@@ -171,8 +172,9 @@ def resume_outcome(doc, folder, geo=None) -> ResumeOutcome | None:
         return ResumeOutcome(name, STOP, "was not made with phase-space files and the .in reads them (IPSFN)",
                              "penhmain would continue with the source of the dump file, which the .in does not define, "
                              "and would fail (Segmentation fault)", info)
-    elif info.showers > nsimsh(doc) - 0.5:
-        done = f"it has {count_text(info.showers, info.kparp == 0)} and NSIMSH = {fmt_count(nsimsh(doc))}"
+    elif info.showers > (nsimsh(doc) if target is None else target) - 0.5:
+        done = f"it has {count_text(info.showers, info.kparp == 0)} and " + (
+            f"NSIMSH = {fmt_count(nsimsh(doc))}" if target is None else f"its share of NSIMSH is {fmt_count(target)}")
     t = info.tallies
     psf = _psf_writer(doc)
     if psf is not None and t is not None and t.rwrite > 0.5:

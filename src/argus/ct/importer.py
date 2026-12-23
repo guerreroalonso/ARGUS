@@ -955,13 +955,14 @@ def shared_mat_problems(calibration: Calibration, existing: list[str] | None = N
             for group in groups.values() if len(group) > 1]
 
 
-def isotope_summary(calibration: Calibration, used: list[int] | None = None, others: set | None = None
-                    ) -> tuple[int, str]:
-    """(isótopos ENDF distintos, texto) de los tejidos más ``others`` (los del resto de materiales)."""
+def isotope_summary(calibration: Calibration, used: list[int] | None = None, others: set | None = None,
+                    limit: int = MNIS) -> tuple[int, str]:
+    """(isótopos ENDF distintos, texto) de los tejidos más ``others`` (los del resto de materiales). ``limit``
+    (0.23.2): those that penhmain accepts (400 with PENHAN of ARGUS)."""
     iso = calibration.isotopes(used) | set(others or set())
     n = len(iso)
-    txt = f"Isotopes with ENDF data (protons): {n} of {MNIS}"
-    if n > MNIS:
+    txt = f"Isotopes with ENDF data (protons): {n} of {limit}"
+    if n > limit:
         txt += " — with protons or alphas, penhmain would stop (IRETRN 40029)"
     return n, txt
 

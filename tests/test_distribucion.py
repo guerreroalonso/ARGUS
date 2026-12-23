@@ -365,7 +365,7 @@ def test_the_windows_installer_script():
 def test_the_readme_names_every_package(construir):
     readme = " ".join((PACKAGING / "LEEME.txt").read_text(encoding="utf-8").split())  # (a name may wrap lines)
     for tail in ("Windows-installer.exe", "Linux-x86_64.tar.gz", "--check", "argus_check.txt", '"Run anyway"',
-                 "./install.sh", "PENHAN 2026.5"):
+                 "./install.sh", "PENHAN 2026.6"):
         assert tail in readme
     # 0.23.0 (ADR-036): only Windows and Linux (Rafael, 14-12-2026).
     assert ".dmg" not in readme and "no more packages for macOS" in readme

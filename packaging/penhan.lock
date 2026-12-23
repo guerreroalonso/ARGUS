@@ -1,16 +1,16 @@
 {
-  "comment": "PENHAN 2026.5 (Rafael's improved penhan) inside the ARGUS packages (0.23.0, ADR-036). packaging/construir.py --penhan PACKAGE accepts only these packages (SHA-256). The packages are not in this repository (PENELOPE is not distributed with the source of ARGUS): the GitHub workflow downloads them from REPO_PENHAN or, without it (0.23.1, ADR-037), from the draft release penhan-v2026.5 of this repository.",
-  "version": "2026.5",
+  "comment": "PENHAN 2026.6 (Rafael's improved penhan; 0.23.3, ADR-039) inside the ARGUS packages (0.23.0, ADR-036). packaging/construir.py --penhan PACKAGE accepts only these packages (SHA-256). The packages are not in this repository (PENELOPE is not distributed with the source of ARGUS): the GitHub workflow downloads them from REPO_PENHAN or, without it (0.23.1, ADR-037), from the draft release penhan-v2026.6 of this repository.",
+  "version": "2026.6",
   "packages": {
     "windows": {
-      "file": "penhan-2026.5-windows-x64-portable.zip",
-      "sha256": "9d039e23d4d668c431865aaaded26c393e7b28588d775a47ca31d10ab01516a3",
-      "bytes": 318999691
+      "file": "penhan-2026.6-windows-x64-portable.zip",
+      "sha256": "2cffe55bba67824680fc922ea1fb6ece92e61ddb62fa00732b5e082d62d689db",
+      "bytes": 319124728
     },
     "linux": {
-      "file": "penhan-2026.5-linux-x86_64.run",
-      "sha256": "8b667bf035542a2d45b1ae0b310b4a9d37a8f859cbab056da786cb2a90e1061e",
-      "bytes": 207560639
+      "file": "penhan-2026.6-linux-x86_64.run",
+      "sha256": "0122e5e85f28806deff3bb0ea80189817a09339aa890914f256c56dea7bc51a9",
+      "bytes": 209311915
     }
   }
 }

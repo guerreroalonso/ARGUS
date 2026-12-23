@@ -16,7 +16,6 @@ runs from its own folder with its own database (nothing is copied for it).
 from __future__ import annotations
 
 import html
-import re
 import threading
 import time
 from pathlib import Path
@@ -810,6 +809,11 @@ class RunDialog(QDialog):
                    and it.kind not in ("exe", "dll", "txt", "ctjson"))  # lo que lee penhmain (no materiales.txt…)
         parts.append(f"{n_ok} already in the folder.")
         db = [it for it in plan.files.items if it.status == "database"]  # 0.23.0: PENHAN of ARGUS reads them there
+        made = [it for it in db if it.kind == "mat"]  # 0.23.2: «MFNAME @191»
+        if made:
+            parts.append("PENHAN of ARGUS generates " + _names([it.name for it in made], 6) + " with its penhmat (the "
+                         "first time; then it keeps it).")
+            db = [it for it in db if it.kind != "mat"]
         if db:
             parts.append(f"{len(db)} read from the database of PENHAN of ARGUS: "
                          + _names([Path(it.name).name for it in db], 6) + ".")
@@ -881,7 +885,7 @@ class RunDialog(QDialog):
                                        "would write the same files.", BAD_COLOR))
 
     def _diagnostics(self) -> list:
-        from ..penhan.validate import validate_case
+        from ..penhan.validate import solved_by_copy, validate_case
         from .settings import cttrack_fixed
 
         doc = self.ctrl.doc
@@ -890,7 +894,9 @@ class RunDialog(QDialog):
         try:
             out += [d for d in validate_case(doc, geo, self.in_path.parent,
                                              cttrack_fixed=cttrack_fixed(self.settings),
-                                             database=self._database()) if d.severity == 2]
+                                             database=self._database(),
+                                             penhan=self.bundle.database if self._engine() != bd.ENGINE_OWN
+                                             and self.bundle is not None else None) if d.severity == 2]
         except (OSError, ValueError):
             pass
         if self.session is not None and not self.session.ok:
@@ -909,19 +915,17 @@ class RunDialog(QDialog):
             nucs |= {Path(it.name).name.lower() for it in db if it.kind == "nuc"}
 
         bundled = self._engine() != bd.ENGINE_OWN
+        # 0.23.2: a run with several processes does not read the dump file of the folder of the case (RESUME): what
+        # its own dump files say is in the plan (``RunPlan.parallel_error``).
+        resume = doc.first("RESUME") if bundled and self.plan is not None and rn.processes(self.plan, doc) > 1 else None
 
         def solved(d) -> bool:
             text = d.message.lower()
+            if resume is not None and text.startswith("resume:"):
+                return True
             if mats and any(m in text for m in mats):
                 return True
-            # 0.23.0: PENHAN 2026.5 has no limit of 30 isotopes with ENDF data (MNIS): up to 300 per material and 400
-            # in all (its LEEME, change 1); ICRP lung or soft tissue with protons ran only with it.
-            if bundled and (d.code == 40029 or "(mnis)" in text):
-                return True
-            if d.code == 3120 and "is not in the folder" in text and any(f"'{n}'" in text for n in nucs):
-                return True
-            endf = set(re.findall(r"[\w.+\-]+\.endf", text))
-            return bool(endf) and endf <= copied
+            return solved_by_copy(text, d.code, copied, nucs)
 
         return [d for d in out if not solved(d)]
 

@@ -218,9 +218,17 @@ def blank_ref_why(label: str | None, kb: int | None, *, blank_search: bool = Tru
 
 
 class _Ctx:
-    def __init__(self, doc: InDocument, geo, folder: Path | None, d: DiagnosticList, cttrack_fixed: bool = False):
+    def __init__(self, doc: InDocument, geo, folder: Path | None, d: DiagnosticList, cttrack_fixed: bool = False,
+                 penhan: bool = False, penhan_version: str = ""):
+        from .bundle import ct_fixed
+
         self.doc = doc
-        self.cttrack_fixed = cttrack_fixed  # el usuario ha corregido CTTRACK en su penhmain (ADR-011)
+        self.penhan = penhan  # 0.23.2: PENHAN of ARGUS will run the case, not the original penhmain
+        # 0.23.3 (ADR-039): PENHAN from 2026.6 on (CTTRACK, times of flight and what leaves a CT: corrected).
+        self.corrected = penhan and ct_fixed(penhan_version)
+        # El usuario ha corregido CTTRACK en su penhmain (ADR-011). 0.23.2: that option says nothing of PENHAN of ARGUS,
+        # which had it as penhmain 2025 (up to 2026.5, «DEE=MIN(SSOFT*DSEF,EORIG)»); 0.23.3: its version says it.
+        self.cttrack_fixed = self.corrected if penhan else cttrack_fixed
         self.geo = geo if geo is not None and getattr(geo, "ok", False) else None
         self.folder = folder
         self.d = d
@@ -265,16 +273,17 @@ class _Ctx:
 
 
 def check_sections(doc: InDocument, geo=None, folder: str | Path | None = None,
-                   d: DiagnosticList | None = None, cttrack_fixed: bool = False) -> DiagnosticList:
+                   d: DiagnosticList | None = None, cttrack_fixed: bool = False,
+                   penhan: bool = False, penhan_version: str = "") -> DiagnosticList:
     """Comprobaciones de PMRDR posteriores a la fuente (materiales, cuerpos, detectores, dosis, trabajo).
 
     ``cttrack_fixed``: el penhmain del usuario tiene corregido CTTRACK (no se avisa de la densidad de los .mat
-    del TAC).
+    del TAC). ``penhan`` (0.23.2): PENHAN of ARGUS will run the case; ``penhan_version`` (0.23.3): which one («2026.6»).
     """
     d = d if d is not None else DiagnosticList()
     if not doc.model.ok:
         return d
-    c = _Ctx(doc, geo, Path(folder) if folder is not None else None, d, cttrack_fixed)
+    c = _Ctx(doc, geo, Path(folder) if folder is not None else None, d, cttrack_fixed, penhan, penhan_version)
     _title(c)
     _materials(c)
     fields = _local_lists(c)
@@ -303,11 +312,11 @@ def _title(c: _Ctx) -> None:
 
 
 def _materials(c: _Ctx) -> None:
-    from .materials import _material_groups
+    from .materials import _material_groups, heavy_psf
 
     doc = c.doc
     groups = _material_groups(doc)
-    hadrons = c.kparp == 0 or c.kparp > 3
+    hadrons = c.kparp == 0 or c.kparp > 3 or (c.penhan and bool(doc.model.source.psf) and heavy_psf(doc))
     absorbed = []
     all_eabs: list[float] = []  # 0.22.4: EABS(1:3,M) de todos los materiales, para el intervalo de PEINIT
     all_eabsh: list[float] = []  # 0.22.4: y EABSH(1:3,M), para el de PHINIT
@@ -556,6 +565,12 @@ def _ct(c: _Ctx, fields: dict[int, list]) -> None:
             if resolve_body_ref(geo, b.label, b.kb, blank_search=False) == kb:
                 c.info(f"Impact detector {i} with the CT box: it counts the particles that enter the box; inside the "
                        "CT penhmain does not calculate the fluence (IDCUT = 2).", b.line)
+                break
+        else:
+            if det.bodies and not c.corrected:  # 0.23.3 (ADR-039), measured with penhmain 2025
+                c.warn(f"Impact detector {i}: {OLD_PENHMAIN} do not count in it the particles that leave the CT box: "
+                       "those that go out to vacuum are lost, even with this body farther on, and those that go from "
+                       "the CT to a body in contact with it are not counted. PENHAN 2026.6 or later does.", det.line)
     psf = c.doc.first("IPSFN ")
     if psf is not None:
         c.info("With a CT, the particles of the phase-space file must start outside the CT box (otherwise penhmain "
@@ -568,17 +583,25 @@ def _ct(c: _Ctx, fields: dict[int, list]) -> None:
         c.info("Inside the CT, the absorption energy is the lowest of all materials (MSIMPA/MSIMPH are not applied; it "
                "can be raised with EABSB/EABSBH for the CT box).", ct_line)
         if not c.cttrack_fixed:
-            ok, text = cttrack_text(geo)
+            ok, text = cttrack_text(geo, c.penhan)
             (c.info if ok else c.warn)(text, ct_line)
 
 
-def cttrack_text(geo) -> tuple[bool, str]:
+# 0.23.3 (ADR-039): the programs with the faults that PENHAN 2026.6 corrected (CTTRACK, times of flight, what leaves
+# a CT).
+OLD_PENHMAIN = "penhmain (2025) and PENHAN before 2026.6"
+
+
+def cttrack_text(geo, penhan: bool = False) -> tuple[bool, str]:
     """(¿está partido por densidad todo lo que hace falta?, texto) del problema de CTTRACK para el CT de la
-    geometría. Con False, el texto es un aviso."""
-    head = ("Inside the CT, penhmain (2025) subtracts the continuous energy loss of charged particles computed with "
-            "the density in the .mat file of each material, not with the density of each voxel (CTTRACK; ARGUS ADR-010 "
-            "and ADR-011).")
-    fix = " To remove the problem, fix penhmain and check Options → “My penhmain has CTTRACK fixed (DEE = EORIG − E)”."
+    geometría. Con False, el texto es un aviso. ``penhan`` (0.23.2): it will be run with PENHAN of ARGUS (0.23.3: with
+    one before 2026.6; the newer ones do not have the problem)."""
+    head = (f"Inside the CT, {OLD_PENHMAIN} subtract the continuous energy loss of charged particles computed with "
+            "the density in the .mat file of each material, not with the density of each voxel (CTTRACK; ARGUS "
+            "ADR-010, ADR-011 and ADR-039).")
+    fix = " To remove the problem, run it with PENHAN 2026.6 or later (the one that comes with ARGUS since 0.23.3)" + (
+        "." if penhan else
+        ", or fix your penhmain and check Options → “My penhmain has CTTRACK fixed (DEE = EORIG − E)”.")
     ok, text = cttrack_state_text(geo)
     return ok, head + text + fix
 
@@ -845,6 +868,10 @@ def _impact(c: _Ctx) -> None:
                 c.err(f"Impact detector {i}: {abs(int(det.age[2])):,} age bins; penhmain allows at most {NBEM:,} and, "
                       "with more, writes outside its array (the results of the detector would be useless).",
                       det.lines.get("IDAGEL", ln))
+        if det.age is not None and det.age[2] != 0 and not c.corrected:  # 0.23.3 (ADR-039): SHOWER calls DPAGE twice
+            c.warn(f"Impact detector {i}: {OLD_PENHMAIN} add the time of each step twice: the times of the age "
+                   "distribution (IDAGEL) will be twice the real ones. PENHAN 2026.6 or later gives the real ones.",
+                   det.lines.get("IDAGEL", ln))
         if det.flnc:
             c.warn(f"Impact detector {i}: penhmain 2025 reads IDFLNC but does not use it: the fluence file (IDCUT = 2) "
                    f"gets the name given in IDPSF or, without IDPSF, fln-impdet-{i:02d}.dat.",
@@ -1274,7 +1301,7 @@ def _psf_input(c: _Ctx) -> None:
                   "so): penhmain would stop.", ln, 3117, "The file is empty or corrupted.")
         else:
             _psf_records(c, ln, name, path, first)
-            if _psf_kinds(path) & {4, 5}:
+            if not c.penhan and _psf_kinds(path) & {4, 5}:  # (0.23.2: PENHAN 2026.5 does initialize it)
                 c.warn(f"The phase-space file '{name}' contains protons or alphas, but with IPSFN penhmain does not "
                        "initialize PENHAN (KPARP stays at 1 and PHINIT is not called): it does not load their cross "
                        "sections or the ENDF files, and those particles would not be simulated correctly.", ln)

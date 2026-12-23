@@ -60,7 +60,7 @@ VIS_CYCLE = {OPAQUE: TRANSLUCENT, TRANSLUCENT: HIDDEN, HIDDEN: OPAQUE}
 VIS_GLYPH = {OPAQUE: "●", TRANSLUCENT: "◐", HIDDEN: "○"}
 ROLE_NUMBER = Qt.ItemDataRole.UserRole + 3
 ADD_ROW = -1  # ROLE_NUMBER de la fila «＋ Añadir un material…»
-STATE_COLORS = {"existe": "#1a7f37", "falta": "#b42318", "sin línea MFNAME": "#b42318",
+STATE_COLORS = {"existe": "#1a7f37", "lo genera PENHAN": "#1a7f37", "falta": "#b42318", "sin línea MFNAME": "#b42318",
                 "con problemas": "#b42318"}
 
 
@@ -138,6 +138,7 @@ class MaterialsPanel(QWidget):
         self._missing_short = ""
         self._help_line: str | None = None  # (0.22.3)
         self.library = None  # los materiales personalizados del usuario (argus.penhan.library.Library)
+        self.penhan_fn = None  # 0.23.2: () -> the database that PENHAN of ARGUS reads, if it runs the case
         self.database_fn = None  # () -> carpeta database de penhan del usuario (Opciones → Programas de penhan)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(4, 4, 4, 4)
@@ -258,7 +259,8 @@ class MaterialsPanel(QWidget):
         geo = self.geo
         doc = self.ctrl.doc if self.ctrl is not None else None
         rows = materials_table(doc, geo, self._folder(),
-                               self.database_fn() if self.database_fn is not None else None)
+                               self.database_fn() if self.database_fn is not None else None,
+                               penhan=self.penhan_fn() if self.penhan_fn is not None else None)
         editable = self.ctrl is not None
         void_bodies = []
         if geo is not None:
@@ -302,7 +304,7 @@ class MaterialsPanel(QWidget):
             self._add_new_row()
         # Resumen.
         self.unknown = unidentified(rows, self._mlist) if self.ctrl is not None else []
-        missing = [r for r in rows if r.declared and not r.exists]
+        missing = [r for r in rows if r.missing]
         undeclared = [r for r in rows if not r.declared]
         broken = [r for r in rows if r.problems]
         parts = []
@@ -376,6 +378,9 @@ class MaterialsPanel(QWidget):
         if r is None or not r.declared or self.ctrl is None:
             return ""
         who = f"<b>Material {n}</b> · <tt>{html.escape(r.fname or '—')}</tt>"
+        if r.on_demand is not None:  # 0.23.2
+            return (f"{who}: PENHAN 2026 generates it by itself (No. {r.on_demand[0]} of the PENELOPE list); or "
+                    f"<a href='usar:{n}'>use a .mat file you already have</a>.")
         if not r.exists:
             return (f"{who} is not in the folder of the .in: <a href='generar'>generate it with penhmat</a> or "
                     f"<a href='usar:{n}'>use a .mat file you already have</a>.")
@@ -416,11 +421,12 @@ class MaterialsPanel(QWidget):
         key = state.split(" ·")[0]
         if number > 0 and key in STATE_COLORS:
             it_f.setForeground(QBrush(QColor(STATE_COLORS[key])))
-            if key != "existe":
+            if key not in ("existe", "lo genera PENHAN"):
                 f = it_f.font()
                 f.setBold(True)
                 it_f.setFont(f)
         state_text = {"existe": "The file is in the folder.",
+                      "lo genera PENHAN": "Not a file: PENHAN 2026 (that of ARGUS) generates it by itself.",
                       "falta": "The file is missing from the folder: generate it with penhmat.",
                       "sin línea MFNAME": "The .in has no MFNAME line for this material (IRETRN 3054).",
                       "con problemas": "The file is in the folder, but penhmain could not use it:"}

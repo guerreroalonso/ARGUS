@@ -41,7 +41,7 @@ from PySide6.QtWidgets import (
 from ..core.numfmt import fmt_num
 from ..penhan import composition as cp
 from ..penhan.material_names import ListEntry, search
-from ..penhan.materials import MNIS
+from .settings import isotope_limit
 
 OK_COLOR, BAD_COLOR, WARN_COLOR = "#1a7f37", "#b42318", "#8a5a00"
 ROLE_SECONDARY = Qt.ItemDataRole.UserRole + 1
@@ -468,9 +468,10 @@ class CompositionEditor(QWidget):
                 notes.append(html.escape("Below 0.02 g/cm³ it is a gas: the ARGUS rule uses the value calculated "
                                          "by PENELOPE (that of the gas phase)."))
             n_iso = len(comp.isotopes())
-            if n_iso > MNIS:
+            limit = isotope_limit()  # 0.23.2: 30, or 400 with PENHAN of ARGUS
+            if n_iso > limit:
                 notes.append(_span(html.escape(f"With protons or alphas, this material has {n_iso} isotopes with "
-                                               f"ENDF data and penhmain accepts {MNIS} among all the materials."),
+                                               f"ENDF data and penhmain accepts {limit} among all the materials."),
                                    WARN_COLOR))
         self.state.setText("<br>".join(notes))
         return err

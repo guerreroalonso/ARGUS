@@ -97,7 +97,14 @@ from .panels import (
     body_title,
 )
 from .screen_fit import fit_to_screen
-from .settings import app_settings, cttrack_fixed, remember_sim_folder, results_folder_for, set_cttrack_fixed
+from .settings import (
+    app_settings,
+    ct_density_fixed,
+    cttrack_fixed,
+    remember_sim_folder,
+    results_folder_for,
+    set_cttrack_fixed,
+)
 from .sim_panel import SimulationPanel
 from .slice_view import SliceViewWidget
 from .source_panel import SourcePanel
@@ -342,6 +349,7 @@ class MainWindow(QMainWindow):
         self.materials.libraryRequested.connect(self.material_library)
         self.materials.existingRequested.connect(self.use_existing_mat)  # 0.22.3
         self.materials.database_fn = self._penhan_database
+        self.materials.penhan_fn = self._run_database
         # Durante los arrastres, el texto y los mensajes se actualizan con un pequeño retraso.
         self._slow_timer = QTimer(self)
         self._slow_timer.setSingleShot(True)
@@ -744,8 +752,9 @@ class MainWindow(QMainWindow):
         self.act_cttrack.setChecked(cttrack_fixed(self.settings))
         self.act_cttrack.setToolTip("Check it only if you have replaced, in penhmain.f (CTTRACK, lines 11082–11084), "
                                     "“DEE=MIN(SSOFT*DSEF,EORIG)” and “E=MAX(EORIG-DEE,2.0D-16)” with “DEE=EORIG-E” and "
-                                    "recompiled it: then the tissues of a CT need not be split by density and ARGUS "
-                                    "stops warning.")
+                                    "recompiled it, or if your penhmain is that of PENHAN 2026.6 or later: then the "
+                                    "tissues of a CT need not be split by density and ARGUS stops warning. It is only "
+                                    "about your own penhmain: ARGUS knows whether PENHAN of ARGUS needs it.")
         self.act_cttrack.toggled.connect(self._on_cttrack)
         o.addAction(self.act_cttrack)
         self.act_penhan = QAction("penhan programs (penhmat and penhmain)…", self)
@@ -1428,7 +1437,7 @@ class MainWindow(QMainWindow):
             geo = s.geo if s is not None and s.ok else None
             if folder is not None or geo is not None:
                 diags.extend(validate_case(doc, geo, folder, cttrack_fixed=cttrack_fixed(self.settings),
-                                           database=self._penhan_database()))
+                                           database=self._penhan_database(), penhan=self._run_database()))
             msg = f"Input file: {ctrl.name}"
             if doc.model.geomfn:
                 msg += f" (GEOMFN {doc.model.geomfn}"
@@ -1949,11 +1958,12 @@ class MainWindow(QMainWindow):
         s = self.session
         geo = s.geo if s is not None and s.ok else None
         db = self._penhan_database()
-        rows = materials_table(ctrl.doc, geo, ctrl.folder, db)
+        ours = self._run_database()  # 0.23.2: PENHAN of ARGUS will run it (what it reads by itself is not missing)
+        rows = materials_table(ctrl.doc, geo, ctrl.folder, db, penhan=ours)
         text = materials_txt(rows, ctrl.name, geo, s.name if s is not None else ctrl.doc.model.geomfn,
-                             hadrons=hadron_data_needed(ctrl.doc, db),
-                             cttrack_fixed=cttrack_fixed(self.settings),
-                             mlist=self.materials._mlist, no_endf=no_endf_reason(ctrl.doc))
+                             hadrons=hadron_data_needed(ctrl.doc, db, penhan=ours),
+                             cttrack_fixed=ct_density_fixed(self.settings),  # (0.23.3: of the one that will run it)
+                             mlist=self.materials._mlist, no_endf=no_endf_reason(ctrl.doc, ours))
         try:
             return write_materials_txt(ctrl.folder, text)
         except OSError as exc:
@@ -4371,7 +4381,7 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(
             "Your penhmain is assumed to have CTTRACK fixed: CTs are imported without splitting the tissues by "
             "density." if on else "The standard penhmain is assumed: CTs are imported splitting the tissues by "
-            "density (CTTRACK).", 8000)
+            "density (CTTRACK), unless they will be run with PENHAN of ARGUS (2026.6 or later).", 8000)
 
     def _hide_ct_air(self) -> None:
         """Oculta en 3D el aire del CT (si no, la caja se ve llena de aire)."""
@@ -5066,6 +5076,12 @@ class MainWindow(QMainWindow):
         from .settings import effective_penhan_setup
 
         return effective_penhan_setup(self.settings).database  # 0.23.0: that of PENHAN of ARGUS if none is chosen
+
+    def _run_database(self):
+        """0.23.2: the database that PENHAN of ARGUS reads by itself, if it is the program that will run the case."""
+        from .settings import run_database
+
+        return run_database(self.settings)
 
     def edit_material_dialog(self, n: int) -> bool:
         """Panel Materiales → «Composición del material N…»: de la lista de PENELOPE o propia (fórmula o elementos,

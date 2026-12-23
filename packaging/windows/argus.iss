@@ -83,13 +83,13 @@ Name: "en"; MessagesFile: "compiler:Default.isl"
 
 #ifdef Penhan
 [Types]
-Name: "full"; Description: "ARGUS with PENHAN 2026.5 (recommended)"
+Name: "full"; Description: "ARGUS with PENHAN 2026.6 (recommended)"
 Name: "compact"; Description: "ARGUS only (you will use your own penhan)"
 Name: "custom"; Description: "Custom"; Flags: iscustom
 
 [Components]
 Name: "main"; Description: "ARGUS"; Types: full compact custom; Flags: fixed
-Name: "penhan"; Description: "PENHAN 2026.5: penhmain on the processors and on NVIDIA graphics cards, penhmat and the database"; Types: full custom
+Name: "penhan"; Description: "PENHAN 2026.6: penhmain on the processors and on NVIDIA graphics cards, penhmat and the database"; Types: full custom
 #endif
 
 [Tasks]

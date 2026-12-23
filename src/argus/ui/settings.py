@@ -245,6 +245,35 @@ def run_engine(settings: QSettings | None = None, bundle=None) -> str:
     return prof.recommended_engine() if prof is not None else bd.ENGINE_CPU
 
 
+def run_database(settings: QSettings | None = None) -> Path | None:
+    """0.23.2: the database that penhmain reads by itself when the case is run with PENHAN of ARGUS (the program chosen
+    in the Run window, or the one ARGUS would choose); None with the user's own penhmain, which reads the ENDF files
+    in the folder of the case."""
+    from ..penhan import bundle as bd
+
+    b = bd.find_bundle()
+    if b is None or not b.ok or run_engine(settings, b) == bd.ENGINE_OWN:
+        return None
+    return b.database
+
+
+def ct_density_fixed(settings: QSettings | None = None) -> bool:
+    """0.23.3 (ADR-039): does the penhmain that will run the case use the density of each voxel inside a CT? With PENHAN
+    of ARGUS, its version says it (2026.6 or later); with the user's own one, what they said (``cttrack_fixed``)."""
+    from ..penhan.bundle import ct_fixed, version_of_database
+
+    db = run_database(settings)
+    return cttrack_fixed(settings) if db is None else ct_fixed(version_of_database(db))
+
+
+def isotope_limit(settings: QSettings | None = None) -> int:
+    """0.23.2: how many isotopes with ENDF data the penhmain that will run the case accepts among all the materials: 30
+    (MNIS), or 400 with PENHAN of ARGUS (up to 300 in one material)."""
+    from ..penhan.materials import MNIS, MNIS_PENHAN
+
+    return MNIS if run_database(settings) is None else MNIS_PENHAN[1]
+
+
 def run_engine_chosen(settings: QSettings | None = None) -> bool:
     """0.23.1: has the user chosen a program already (if not, ARGUS chooses what suits this computer and the case)?"""
     from ..penhan import bundle as bd

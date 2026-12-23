@@ -45,6 +45,7 @@ MATERIALS_TXT = "materials.txt"  # «materiales.txt» before 0.18.0
 TXT_MARK = "ARGUS · materials"
 MAXMAT = 10  # PENELOPE_mod (penhmain 2025)
 MNIS = 30  # isótopos con datos ENDF, entre todos los materiales (penhan.f)
+MNIS_PENHAN = (300, 400)  # 0.23.2: in PENHAN 2026.5, those of a material and of all of them
 _ENDF_HEADER = re.compile(r"ENDF filenames and abundances of isotopes,\s*NISOT\s*=\s*(-?\d+)")
 _NALPHA = re.compile(r"^\s*(-?\d+)\s*=\s*NALPHA")
 _VALID_NAME = re.compile(r"^[A-Za-z0-9._+\-()\[\]#@~]+$")
@@ -552,7 +553,7 @@ class MatProblem:
 
 
 def hadron_data_needed(doc: InDocument | None, database: str | os.PathLike | None = None,
-                       extra_dirs: list | tuple = ()) -> bool | None:
+                       extra_dirs: list | tuple = (), penhan: str | os.PathLike | bool | None = None) -> bool | None:
     """¿Leerá penhmain los datos de hadrones y los ENDF de los .mat (PHINIT)?
 
     True con protones o alfas (SKPAR 4 o 5); False con electrones, fotones o
@@ -564,11 +565,14 @@ def hadron_data_needed(doc: InDocument | None, database: str | os.PathLike | Non
     Con espacios de fases (IPSFN) penhmain no lee la fuente: KPARP se queda en 1
     (penhmain.f, «GO TO 1702») y PHINIT no se llama, aunque el fichero tenga
     protones: False.
+
+    ``penhan`` (0.23.2): PENHAN of ARGUS will run the case (:func:`materials_table`). PENHAN 2026.5 does call PHINIT
+    when a phase-space file has protons, alphas or neutrons (PSFHVY in its penhmain.f).
     """
     if doc is None:
         return True
     if doc.model.source.psf:
-        return False
+        return bool(penhan) and heavy_psf(doc)
     kp = doc.model.source.kparp
     if kp > 3:
         return True
@@ -577,10 +581,23 @@ def hadron_data_needed(doc: InDocument | None, database: str | os.PathLike | Non
     return False
 
 
-def no_endf_reason(doc: InDocument | None) -> str:
+def heavy_psf(doc: InDocument) -> bool:
+    """0.23.2: do the input phase-space files (IPSFN) in the folder of the .in have protons, alphas or neutrons?"""
+    from .simcheck import _psf_kinds
+
+    if not doc.path:
+        return False
+    folder = Path(doc.path).parent
+    return any(max(_psf_kinds(folder / f.strip()), default=0) > 3 for f in doc.model.source.psf if f.strip())
+
+
+def no_endf_reason(doc: InDocument | None, penhan: str | os.PathLike | bool | None = None) -> str:
     """Por qué penhmain no leerá los ficheros ENDF (con :func:`hadron_data_needed` False), para los textos."""
     src = doc.model.source if doc is not None else None
     if src is not None and src.psf:
+        if penhan:
+            return ("The input phase-space files (IPSFN) have no protons, alphas or neutrons: penhmain does not read "
+                    "the ENDF files")
         return ("With input phase-space files (IPSFN) penhmain does not initialize the heavy-particle data (PENHAN): "
                 "it does not read the ENDF files")
     if src is not None and src.kparp == 0:
@@ -619,6 +636,25 @@ def nuclide_heavy(doc: InDocument, database: str | os.PathLike | None = None,
     return None
 
 
+_ON_DEMAND = re.compile(r"^@\s*(\d{1,3})\s*(?:,\s*([0-9.]+(?:[eEdD][+-]?\d{1,2})?)\s*)?$")
+
+
+def on_demand(fname: str) -> tuple[int, float | None] | None:
+    """0.23.2: «MFNAME @191» or «MFNAME @191,0.3» (PENHAN 2026.5, its guide and its example «pulmon»): not a file, but a
+    material of the PENELOPE list (and its density) that penhmain generates with its penhmat the first time and keeps
+    in its cache. (number, density or None), or None if it is a file name. The original penhmain does not know it."""
+    m = _ON_DEMAND.match((fname or "").strip())
+    if m is None or not 1 <= int(m.group(1)) <= 300:  # (as PMAUTOM, penpar.f)
+        return None
+    try:
+        rho = float(re.sub("[dD]", "e", m.group(2))) if m.group(2) else None
+    except ValueError:
+        return None
+    if rho is not None and (rho <= 0 or len(m.group(2)) > 10):
+        return None
+    return int(m.group(1)), rho
+
+
 @dataclass
 class MaterialRow:
     number: int
@@ -643,11 +679,24 @@ class MaterialRow:
         return self.line is not None
 
     @property
+    def on_demand(self) -> tuple[int, float | None] | None:
+        """0.23.2: «@N» or «@N,density»: PENHAN 2026.5 generates it (:func:`on_demand`)."""
+        return on_demand(self.fname)
+
+    @property
+    def missing(self) -> bool:
+        """The .in names a .mat file that is not there (0.23.2: «@N» is not a file)."""
+        return self.declared and not self.exists and self.on_demand is None
+
+    @property
     def display_name(self) -> str:
         if self.description:
             return self.description
         if self.header is not None:
             return self.header.name + (f" (PENELOPE {self.header.penelope_id})" if self.header.penelope_id else "")
+        if self.on_demand is not None:
+            n, rho = self.on_demand
+            return f"PENELOPE {n}" + (f", {rho:g} g/cm³" if rho else "")
         return ""
 
     @property
@@ -656,17 +705,19 @@ class MaterialRow:
             return "sin línea MFNAME"
         if self.exists:
             return "con problemas" if any(p.error for p in self.problems) else "existe"
-        return "falta"
+        return "falta" if self.missing else "lo genera PENHAN"
 
 
 def materials_table(doc: InDocument | None, geo=None, folder: str | Path | None = None,
-                    database: str | os.PathLike | None = None) -> list[MaterialRow]:
+                    database: str | os.PathLike | None = None,
+                    penhan: str | os.PathLike | None = None) -> list[MaterialRow]:
     """Una fila por material: los de las líneas MFNAME y los que usa la geometría. ``database``: la de penhan (con
     una fuente radiactiva, su .nuc dice si hacen falta los datos de hadrones; si no se da, la que se encuentre desde la
-    carpeta del .in)."""
+    carpeta del .in). ``penhan`` (0.23.2): the database of PENHAN of ARGUS, when it is the program that will run the
+    case: it reads the ENDF files from there (they are not missing) and has no limit of 30 isotopes."""
     rows: dict[int, MaterialRow] = {}
     folder = Path(folder) if folder is not None else None
-    hadrons = hadron_data_needed(doc, database)
+    hadrons = hadron_data_needed(doc, database, penhan=penhan)
     if doc is not None:
         found = recipes(doc)
         for i, ln in enumerate(doc.find("MFNAME"), start=1):
@@ -682,7 +733,7 @@ def materials_table(doc: InDocument | None, geo=None, folder: str | Path | None 
                 r.exists = p.is_file()
                 if r.exists:
                     r.header = read_mat_header(p)
-                    _check_mat(r, p, folder, hadrons)
+                    _check_mat(r, p, folder, hadrons, Path(penhan) if penhan else None)
                     if r.recipe is not None:
                         _check_recipe(r, p)
                     else:
@@ -741,7 +792,7 @@ def unidentified(rows: list[MaterialRow], mlist: list[tuple[int, str]]) -> list[
     ni de la lista de PENELOPE por su nombre): no los puede generar hasta que se les asigne uno (0.16.0)."""
     out = []
     for r in rows:
-        if not r.declared or r.exists or r.recipe is not None or r.recipe_error or r.tissue is not None:
+        if not r.missing or r.recipe is not None or r.recipe_error or r.tissue is not None:
             continue
         if known_number(r.description, mlist) is not None:  # su número está en el nombre (aunque no haya lista)
             continue
@@ -870,7 +921,8 @@ def ct_tissues(geo) -> dict:
     return sidecar_tissues(_ct_card(geo))
 
 
-def _check_mat(r: MaterialRow, path: Path, folder: Path, hadrons: bool | None = True) -> None:
+def _check_mat(r: MaterialRow, path: Path, folder: Path, hadrons: bool | None = True,
+               penhan: Path | None = None) -> None:
     """Lo que haría fallar a penhmain al leer este .mat (PEINIT y, con hadrones, PHINIT)."""
     if r.header is None:
         r.problems.append(MatProblem("it is not a PENELOPE material data file (the “Material data file” header is "
@@ -899,11 +951,15 @@ def _check_mat(r: MaterialRow, path: Path, folder: Path, hadrons: bool | None = 
         r.problems.append(MatProblem(f"the list of ENDF files is incomplete ({len(nuc.isotopes)} of "
                                      f"{abs(nuc.nisot)} isotopes): the file is truncated" + note + ".",
                                      None, error))
-    if abs(nuc.nisot) > MNIS:
-        r.problems.append(MatProblem(f"it has {abs(nuc.nisot)} isotopes with ENDF data and penhan accepts {MNIS} "
+    limit = MNIS if penhan is None else MNIS_PENHAN[0]
+    if abs(nuc.nisot) > limit:
+        r.problems.append(MatProblem(f"it has {abs(nuc.nisot)} isotopes with ENDF data and penhan accepts {limit} "
                                      "(MNIS): penhmain fails when reading it; remove the least abundant ones from "
                                      "the final list" + note + ".", None, error))
-    r.missing_endf = [f for f, _, _ in nuc.isotopes if not (folder / f).is_file()]
+    # 0.23.2: the main window gave as errors the ENDF files that PENHAN of ARGUS reads from its database (each example
+    # of PENHAN with protons was red, although it ran).
+    r.missing_endf = [f for f, _, _ in nuc.isotopes if not (folder / f).is_file()
+                      and not (penhan is not None and (penhan / "ENDF_data" / f).is_file())]
     if r.missing_endf:
         n = len(r.missing_endf)
         r.problems.append(MatProblem(f"{plural(n, 'ENDF file')} that it lists {'is' if n == 1 else 'are'} "
@@ -938,15 +994,16 @@ def _bodies_text(geo, kbs: list[int], limit: int = 6) -> str:
 def _cttrack_paragraph(geo, cttrack_fixed: bool) -> str:
     """Lo que hay que saber de la densidad de los .mat del TAC (penhmain 2025, CTTRACK)."""
     if cttrack_fixed:
-        return ("The density of each .mat is the mean of its voxels; with CTTRACK fixed in penhmain, the ranges do "
-                "not change.")
+        return ("The density of each .mat is the mean of its voxels; with CTTRACK fixed in penhmain (as in PENHAN "
+                "2026.6 or later), it uses the density of each voxel and the ranges do not change.")
     from .simcheck import cttrack_state_text
 
     ok, text = cttrack_state_text(geo)
-    head = ("The density of each .mat is the mean of its voxels: penhmain (2025) subtracts the continuous energy "
-            "loss of charged particles inside the CT with the density of the .mat, not with that of each voxel "
-            "(CTTRACK; ARGUS ADR-010 and ADR-011).")
-    return head + text + (" The complete correction has to be made in penhmain." if ok else " Or fix penhmain.")
+    head = ("The density of each .mat is the mean of its voxels: penhmain (2025) and PENHAN before 2026.6 subtract the "
+            "continuous energy loss of charged particles inside the CT with the density of the .mat, not with that of "
+            "each voxel (CTTRACK; ARGUS ADR-010, ADR-011 and ADR-039).")
+    return head + text + (" The complete correction is in PENHAN 2026.6 (0.23.3)." if ok else
+                          " Or run it with PENHAN 2026.6 or later.")
 
 
 def _paragraph(text: str, width: int = 95, indent: str = "") -> list[str]:
@@ -963,7 +1020,7 @@ def materials_txt(rows: list[MaterialRow], in_name: str, geo=None, geo_name: str
 
     ``hadrons``: si penhmain leerá los datos de hadrones (ver :func:`hadron_data_needed`); si no, ``no_endf`` dice
     por qué (:func:`no_endf_reason`).
-    ``cttrack_fixed``: el penhmain del usuario tiene corregido CTTRACK (ADR-011).
+    ``cttrack_fixed``: el penhmain que lo ejecutará tiene corregido CTTRACK (ADR-011; 0.23.3: or PENHAN 2026.6).
     ``mlist``: la lista de materiales de PENELOPE (para dar el número de los que tienen su nombre).
     """
     now = now or _dt.datetime.now()
@@ -1013,6 +1070,8 @@ def materials_txt(rows: list[MaterialRow], in_name: str, geo=None, geo_name: str
                 state += f", {plural(abs(r.nuclear.nisot), 'ENDF isotope')}"
             if r.problems:
                 problems.append(r)
+        elif not r.missing:  # 0.23.2: «@N»
+            state = f"PENHAN 2026 generates it (No. {r.on_demand[0]} of the PENELOPE list)"
         else:
             state = "MISSING: generate it"
             missing.append(r)

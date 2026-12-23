@@ -155,7 +155,7 @@ def plan_materials(doc: InDocument, geo, folder: str | os.PathLike, database: st
         if key in seen:
             continue
         seen.add(key)
-        if r.exists and not r.stale:
+        if not r.missing and not r.stale:  # (0.23.2: PENHAN 2026.5 generates «@N» by itself)
             continue
         job = MatJob(r.number, r.fname)
         if r.stale:

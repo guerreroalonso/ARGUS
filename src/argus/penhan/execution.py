@@ -44,7 +44,7 @@ from pathlib import Path
 
 from ..core.files import write_new
 from . import cascade as cs
-from .programs import HOST, NO_WINDOW, Launch, decode_output, wsl_executable
+from .programs import CHILD_ENV, HOST, NO_WINDOW, Launch, decode_output, wsl_executable
 
 RECORD = "argus-run.json"
 SCRIPT = "argus-penhmain.sh"
@@ -75,6 +75,7 @@ _REPORT = re.compile(r"No\.\s*of\s+simulated\s+showers\s*=\s*([-+0-9.EeDd]+)\s*,
 _PAR_REPORT = re.compile(r"^\s*(\d{1,2}):(\d\d):(\d\d)\s+([-+0-9.EeDd]+)\s+showers\b", re.I)
 _PAR_INIT = re.compile(r"^\s*(\d{1,2}):(\d\d):(\d\d)\s+initiali[sz]ing\b", re.I)
 GRACE_WAIT = 30.0  # s: PENHAN 2026.5 ends by itself (and writes its results) when it finds penhmain.stop
+ENDING_WAIT = 600.0  # s: ... once it has said that it is ending, what it can take to write or add up its results
 
 
 def _sh_quote(s: str) -> str:
@@ -269,7 +270,10 @@ def script_text(in_name: str, exe_name: str, exe_path: str = "", args: list[str]
         chmod = []
     else:
         exe = _sh_quote("./" + exe_name)
-        run_line = f"GFORTRAN_UNBUFFERED_PRECONNECTED=y {exe} < {_sh_quote(in_name)} > {OUTPUT} 2>&1 &"
+        # 0.23.2: PENHAN_JOBS=1 (``programs.CHILD_ENV``): with that variable in the environment of the user, their own
+        # PENHAN 2026.5 stopped at once (a parallel run needs penhmain-sum next to penhmain; ARGUS copies penhmain).
+        run_line = (f"GFORTRAN_UNBUFFERED_PRECONNECTED=y PENHAN_JOBS=1 {exe} < {_sh_quote(in_name)} > {OUTPUT} "
+                    "2>&1 &")
         chmod = [f"chmod +x {exe} 2>/dev/null"]
     return "\n".join([
         "#!/bin/sh",
@@ -539,12 +543,21 @@ class OutputTail:
                 data = f.read(max(0, st.st_size - self.offset))
         except OSError:
             return False
-        self.offset += len(data)
         self.mtime = st.st_mtime
+        chunk = ""
         try:
             chunk = data.decode("utf-8")
-        except UnicodeDecodeError:
-            chunk = data.decode("latin-1")
+        except UnicodeDecodeError as exc:
+            # 0.23.2: a character of several bytes cut at the end of what is written so far waits for the rest (the
+            # whole piece was read as Latin-1: «ComparaciÃ³n»).
+            if exc.reason == "unexpected end of data" and len(data) - exc.start < 4:
+                data = data[:exc.start]
+                chunk = data.decode("utf-8")
+            else:
+                chunk = data.decode("latin-1")
+        self.offset += len(data)
+        if not data:
+            return False
         self.parser.feed(chunk)
         self.text += chunk
         if len(self.text) > self.keep:
@@ -978,10 +991,18 @@ class Execution:
         # request, and it is not news the next time ARGUS opens).
         self.record.stopped = time.time()
         self.save()
-        deadline = time.time() + grace
-        while self._still_running() and time.time() < deadline:
+        asked = time.time()
+        while self._still_running() and time.time() - asked < grace:
             time.sleep(0.2)
+        # 0.23.2: it has found the file and it is writing its results (with a dose map of many voxels or many
+        # processes, adding them up takes longer than ``grace``): ARGUS stopped it then and everything was lost.
+        while self._still_running() and self.ending() and time.time() - asked < grace + ENDING_WAIT:
+            time.sleep(0.5)
         if self._still_running():
+            try:  # (it is not going to end by itself: without the file, which would stop it later or the next run)
+                stop.unlink()
+            except OSError:
+                pass
             return False
         if self.process is not None:
             self._done.wait(2.0)
@@ -992,6 +1013,26 @@ class Execution:
             pass
         self.observe()
         return True
+
+    def ending(self) -> bool:
+        """0.23.2: has PENHAN found ``penhmain.stop`` and is it ending (it says so on the screen; in a parallel run, the
+        processes say it in their own logs, and penhmain when it adds up their results)?"""
+        from .bundle import PARALLEL_DIR
+
+        info = self.info()
+        if info.stop_file or info.step.lower().startswith("adding up"):
+            return True
+        for log in sorted((self.folder / PARALLEL_DIR).glob("w*/worker.log")):
+            try:
+                if log.stat().st_mtime < self.record.launched - 1.0:
+                    continue
+                with open(log, "rb") as f:
+                    f.seek(max(log.stat().st_size - 4096, 0))
+                    if b"Stop file found" in f.read():
+                        return True
+            except OSError:
+                continue
+        return False
 
     def _kill_process(self) -> None:
         p = self.process
@@ -1094,6 +1135,7 @@ def start(plan, *, on_close: str, host: str = HOST, popen: Callable[..., subproc
             fout = open(out, "wb")
             env = dict(os.environ)
             env["GFORTRAN_UNBUFFERED_PRECONNECTED"] = "y"
+            env.update(CHILD_ENV)  # 0.23.2: also for the user's own PENHAN 2026.5
             env.update(env_add)
             kw.update(stdin=fin if fin is not None else subprocess.DEVNULL, stdout=fout, stderr=subprocess.STDOUT,
                       env=env)
@@ -1393,6 +1435,7 @@ def _spawn_native(folder: Path, in_name: str, exe_name: str, popen=subprocess.Po
     """Starts a Windows penhmain in its folder without a window (its output in penhmain.out) and notes its PID."""
     env = dict(os.environ)
     env["GFORTRAN_UNBUFFERED_PRECONNECTED"] = "y"
+    env.update(CHILD_ENV)  # 0.23.2: each run of the batch is a single process, and it does not wait for a key
     with open(folder / in_name, "rb") as fin, open(folder / OUTPUT, "wb") as fout:
         p = _popen_windows([str(folder / exe_name)], popen, cwd=str(folder), stdin=fin, stdout=fout,
                            stderr=subprocess.STDOUT, env=env)

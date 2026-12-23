@@ -47,7 +47,7 @@ from ..core.files import CopyCancelled as _Cancelled
 from ..core.files import copy_new as _copy_new
 from ..core.numfmt import lower_first, plural
 from .inputfile import InDocument
-from .materials import MATERIALS_TXT, hadron_data_needed, no_endf_reason, read_mat_nuclear
+from .materials import MATERIALS_TXT, hadron_data_needed, no_endf_reason, on_demand, read_mat_nuclear
 
 KINDS = {
     "in": "Input file", "geo": "Geometry file", "include": "Included geometry file", "ct": "CT (voxels)",
@@ -437,7 +437,7 @@ def plan_folder(in_path: str | os.PathLike, doc: InDocument, dest: str | os.Path
             if it is not None and it.source is None and it.where == "ok" and _find(name, [beside]) is not None:
                 it.note = (f"it is next to the geometry file ({beside.name}/), but penhmain looks for it in the "
                            "folder of the .in; copy it there")
-    hadrons = _hadrons_016(doc) if legacy else hadron_data_needed(doc, db, [src] + extra)
+    hadrons = _hadrons_016(doc) if legacy else hadron_data_needed(doc, db, [src] + extra, penhan=from_database)
     endf_dirs = [src] + extra + ([Path(endf_dir)] if endf_dir else []) + ([db / "ENDF_data"] if db else [])
     for md in m.materials:
         it = add("mat", md.fname, [src] + extra)
@@ -450,7 +450,7 @@ def plan_folder(in_path: str | os.PathLike, doc: InDocument, dest: str | os.Path
         for fname, _iza, _ab in nuc.isotopes:  # penhmain los abre por su nombre en la carpeta de trabajo
             add("endf", fname, [it.source.parent] + endf_dirs, required=bool(hadrons), note=note)
     if hadrons is False:
-        plan.notes.append(no_endf_reason(doc) + " (not copied).")
+        plan.notes.append(no_endf_reason(doc, from_database) + " (not copied).")
     src_def = m.source
     if src_def.kparp == 0 and src_def.nuclide and not src_def.psf:
         add("nuc", src_def.nuclide, [src] + extra + ([db / "nucleide-files"] if db else []))
@@ -470,6 +470,11 @@ def plan_folder(in_path: str | os.PathLike, doc: InDocument, dest: str | os.Path
         for lib in _exe_libraries(exe):
             items.setdefault(lib.name.lower(), Item("dll", lib.name, lib, False,
                                                     "it was next to the executable (MinGW): it may need it"))
+        if from_database and any(on_demand(md.fname) is not None for md in m.materials):
+            # 0.23.2: a copy of the penhmain of PENHAN of ARGUS (those of the showers in 3D) generates «MFNAME @191»
+            # the first time with the penhmat that is next to it.
+            mat = exe.with_name("penhmat" + exe.suffix)
+            items["\0penhmat"] = Item("exe", mat.name, mat if mat.is_file() else None, False)
     in_place = os.path.normcase(os.path.abspath(dest)) == os.path.normcase(os.path.abspath(src))
     for it in items.values():
         if it.lead:
@@ -486,6 +491,14 @@ def plan_folder(in_path: str | os.PathLike, doc: InDocument, dest: str | os.Path
         if it.where == "outside":
             # Ejecutando en la carpeta del .in, «../mats/agua.mat» es justo ese fichero: penhmain lo lee de allí.
             it.status = "up" if in_place and it.source is not None and _only_up(it.name) else "outside"
+            continue
+        if it.source is None and it.kind == "mat" and on_demand(it.name) is not None:
+            # 0.23.2: «MFNAME @191» (PENHAN 2026.5): only PENHAN of ARGUS can generate it (it needs its penhmat and
+            # its database).
+            it.status = "database" if from_database else "missing"
+            it.note = ("PENHAN generates it with its penhmat the first time and keeps it" if from_database else
+                       "only PENHAN 2026 in its own folder understands “@N” (it generates the material): run it with "
+                       "PENHAN of ARGUS, or write the name of a .mat file in MFNAME")
             continue
         if it.source is None:
             it.status = "missing"

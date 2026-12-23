@@ -279,8 +279,11 @@ def identify_text(head: str, name: str = "") -> Identified | None:
         return Identified("pennuc")
     if "reading the dump file" in h and ("number of independent runs" in h or "number of simulated showers" in h):
         return Identified("run-log", variant="sum")
+    # 0.23.2: that of a run of PENHAN 2026.5 with several processes («-j N») was not recognized: the results window did
+    # not know that it was simulating, that it had been stopped or why it had failed.
     if ("no. of simulated showers" in h or "the simulation is started" in h or "initialising pengeom" in h
-            or "initialising penelope" in h) and len(head) < 200000:
+            or "initialising penelope" in h or re.search(r"parallel job with\s+\d+\s+processes", h)) \
+            and len(head) < 200000:
         return Identified("run-log")
     if low.endswith(".rep") and "0000000000" in head and "surface" in h:
         return Identified("geometry-rep")

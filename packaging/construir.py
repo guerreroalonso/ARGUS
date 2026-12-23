@@ -400,7 +400,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--solo-paquete", action="store_true", help="no volver a hacer el ejecutable (usa dist/)")
     ap.add_argument("--sin-numba", action="store_true", help="el paquete no lleva Numba")
     ap.add_argument("--iscc", help="ruta de ISCC.exe (Windows)")
-    ap.add_argument("--penhan", help="el paquete de PENHAN 2026.5 de este sistema (.zip portable, .run o carpeta)")
+    ap.add_argument("--penhan", help="el paquete de PENHAN de este sistema que dice packaging/penhan.lock (.zip "
+                    "portable, .run o carpeta)")
     ap.add_argument("--sin-penhan", action="store_true", help="un paquete sin PENHAN")
     ap.add_argument("--penhan-otro", action="store_true", help="aceptar un paquete de PENHAN que no es el de "
                     "penhan.lock")

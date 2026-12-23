@@ -203,8 +203,8 @@ class FwordHang(Exception):
 
 
 HANG_MESSAGE = ("There is nothing after the label in apostrophes: the subroutine FWORD of penhmain enters an infinite "
-                "loop and the program hangs without a message. Add a comment after the label (e.g. [Active body]) or "
-                "use the number of the body.")
+                "loop and the program hangs without a message (corrected in PENHAN of ARGUS). Add a comment after the "
+                "label (e.g. [Active body]) or use the number of the body.")
 
 
 def _fword(buf: str) -> tuple[str | None, str]:
@@ -524,6 +524,20 @@ def _buffer(ln: InLine) -> str:
     """Columnas 8-127 de una línea tal como se escribiría."""
     text = format_line(ln) if ln.modified or ln.raw is None else ln.raw
     return text.rstrip("\r\n")[7:127].ljust(120)
+
+
+def long_names(doc: InDocument) -> list[tuple[InLine, str]]:
+    """0.23.2: the lines whose file name PENHAN 2026.5 does not accept (IRETRN 3199: more than 20 characters up to the
+    first blank, PMFNAM of penpar.f; the original penhmain cuts them and goes on)."""
+    out = []
+    for ln in doc.lines:
+        if ln.spec is None or ln.spec.mode != "a20":
+            continue
+        words = _buffer(ln).split(" ")
+        word = next((w for w in words if w), "")
+        if len(word) > A20_WIDTH and not word.startswith("["):
+            out.append((ln, word))
+    return out
 
 
 class _Reader:

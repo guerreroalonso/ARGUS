@@ -203,7 +203,8 @@ def test_the_record_and_the_script(tmp_path):
     (tmp_path / ex.RECORD).write_text("not json")
     assert ex.read_record(tmp_path) is None
     text = ex.script_text("my case.in", "penhmain.x")
-    assert "GFORTRAN_UNBUFFERED_PRECONNECTED=y './penhmain.x' < 'my case.in' > penhmain.out 2>&1 &" in text
+    assert ("GFORTRAN_UNBUFFERED_PRECONNECTED=y PENHAN_JOBS=1 './penhmain.x' < 'my case.in' > penhmain.out 2>&1 &"
+            in text)
     assert 'echo "$argus_pid" > argus-pid' in text and ex.SCRIPT_MARK in text
     # Another file with its name, that ARGUS did not write, is not touched.
     (tmp_path / ex.SCRIPT).write_text("#!/bin/sh\necho mine\n")

@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -322,6 +323,12 @@ def load_coefficients(path) -> tuple[np.ndarray, np.ndarray, list[str]]:
     return e[ok][order], c[ok][order], t.columns
 
 
+def energy_unit(label: str) -> str | None:
+    """La unidad de la energía que dice el título de una columna («E (keV)», «energy_MeV»…); None si no la dice."""
+    m = re.search(r"(?<![a-z])([km]?ev)(?![a-z])", label.lower())
+    return {"ev": "eV", "kev": "keV", "mev": "MeV"}[m.group(1)] if m else None
+
+
 def conversion(edges: np.ndarray, y: np.ndarray, err: np.ndarray | None, ce: np.ndarray, cv: np.ndarray,
                loglog: bool = True) -> tuple[float, float, float]:
     """∫ y(E)·c(E) dE con la tabla (``ce``, ``cv``) interpolada (log-log si todo es positivo) en el centro de cada
@@ -345,5 +352,5 @@ def conversion(edges: np.ndarray, y: np.ndarray, err: np.ndarray | None, ce: np.
     return val, sig, out
 
 
-__all__ = ["DETECTORS", "Convolved", "Window", "conversion", "convolve", "custom_fwhm", "load_coefficients",
-           "window"]
+__all__ = ["DETECTORS", "Convolved", "Window", "conversion", "convolve", "custom_fwhm", "energy_unit",
+           "load_coefficients", "window"]

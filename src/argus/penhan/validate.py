@@ -8,6 +8,7 @@ los materiales, con los mismos códigos IRETRN.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from ..core.diagnostics import DiagnosticList
@@ -33,14 +34,27 @@ def source_energy_max(doc: InDocument) -> float | None:
     return src.energy
 
 
+def solved_by_copy(text: str, code: int | None, copied: set[str], nucs: set[str]) -> bool:
+    """0.23.2 (it was in the Run dialog): is this error solved when ARGUS copies ``copied`` to the folder where the case
+    is run (file names in lower case; ``nucs``: the .nuc ones)? A .mat that lists ENDF files that are not in the folder
+    of the case, or a radioactive source whose .nuc is not."""
+    low = text.lower()
+    if code == 3120 and "is not in the folder" in low and any(f"'{n}'" in low for n in nucs):
+        return True
+    endf = set(re.findall(r"[\w.+\-]+\.endf", low))
+    return bool(endf) and endf <= copied
+
+
 def validate_case(doc: InDocument, geo: CompiledGeometry | None = None,
                   folder: str | Path | None = None, cttrack_fixed: bool = False,
-                  database: str | Path | None = None) -> DiagnosticList:
+                  database: str | Path | None = None, penhan: str | Path | None = None) -> DiagnosticList:
     """Comprueba el .in frente a la geometría y a la carpeta de trabajo.
 
     ``cttrack_fixed``: el penhmain del usuario tiene corregido CTTRACK (ADR-011). ``database``: la base de datos de
     penhan del usuario (0.22.0): lo que falta en la carpeta y ARGUS copia de ella al ejecutar (el .nuc de una fuente
-    radiactiva y sus ficheros de relajación) no es un error, se dice que se copiará.
+    radiactiva y sus ficheros de relajación) no es un error, se dice que se copiará. ``penhan`` (0.23.2): the database
+    of PENHAN of ARGUS when it is the program that will run the case (``materials_table``); 0.23.3: its version says
+    whether it has CTTRACK corrected (``cttrack_fixed`` is only about the user's penhmain).
     """
     d = DiagnosticList()
     if not doc.model.ok:
@@ -93,9 +107,9 @@ def validate_case(doc: InDocument, geo: CompiledGeometry | None = None,
                     _source_box_hits(doc, geo, d)
     # Ficheros de material en la carpeta (ARGUS no los genera: van a materiales.txt).
     if folder is not None:
-        from .materials import MNIS, distinct_isotopes, hadron_data_needed, materials_table
+        from .materials import MNIS, MNIS_PENHAN, distinct_isotopes, hadron_data_needed, materials_table
 
-        rows = materials_table(doc, None, folder)
+        rows = materials_table(doc, None, folder, penhan=penhan)
         for r in rows:
             if not r.declared or not r.fname:  # en blanco: ya se ha dicho (1006)
                 continue
@@ -105,6 +119,13 @@ def validate_case(doc: InDocument, geo: CompiledGeometry | None = None,
                                                                  "is in a folder that does not exist")
                         + ": PENELOPE (PEINIT) cannot open the material data file.", code=1006,
                         fortran_reason="The material data file could not be opened", **_loc(doc, r.line))
+            elif r.on_demand is not None:
+                # 0.23.2: it said that the file “@191” was missing and that it had to be generated with penhmat.
+                n, rho = r.on_demand
+                d.info(f"Material {r.number}: “{r.fname}” is not a file: PENHAN 2026 (the one of ARGUS, in “Run "
+                       f"penhmain…”) generates No. {n} of the PENELOPE list" + (f" with {rho:g} g/cm³" if rho else "")
+                       + " by itself the first time. The original penhmain would look for a file with that name.",
+                       **_loc(doc, r.line))
             elif not r.exists:
                 # 0.22.3: o el .mat que el usuario ya tiene (el panel Materiales lo copia a la carpeta).
                 d.info(f"Material {r.number}: the file '{r.fname}' is missing from the folder (it has to be generated "
@@ -115,17 +136,20 @@ def validate_case(doc: InDocument, geo: CompiledGeometry | None = None,
             for prob in r.problems:
                 add = d.error if prob.error else d.warning
                 add(f"Material {r.number} ({r.fname}): {prob.message}", code=prob.code, **_loc(doc, r.line))
-        hadrons = hadron_data_needed(doc)
+        hadrons = hadron_data_needed(doc, penhan=penhan)
         iso = distinct_isotopes(rows)
-        if hadrons is not False and len(iso) > MNIS:
+        limit = MNIS if penhan is None else MNIS_PENHAN[1]
+        if hadrons is not False and len(iso) > limit:
             add = d.error if hadrons else d.warning
             add(f"All the materials together have {len(iso)} different isotopes with ENDF data and penhan allows at "
-                f"most {MNIS} (MNIS).", code=40029, fortran_reason="Too many isotopes.",
+                f"most {limit} (MNIS).", code=40029, fortran_reason="Too many isotopes.",
                 **_loc(doc, doc.first("MFNAME")))
     # Resto de secciones: parámetros, cuerpos, campos, reducción de varianza, detectores, dosis y trabajo.
+    from .bundle import version_of_database
     from .simcheck import check_sections
 
-    check_sections(doc, geo, folder, d, cttrack_fixed=cttrack_fixed)
+    check_sections(doc, geo, folder, d, cttrack_fixed=cttrack_fixed, penhan=penhan is not None,
+                   penhan_version=version_of_database(penhan))
     return d
 
 

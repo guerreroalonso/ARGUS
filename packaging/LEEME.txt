@@ -3,10 +3,15 @@ ARGUS: how to install it
 
 ARGUS builds and shows PENGEOM geometries and penhan (PENELOPE) input files, runs them and reads their results.
 
-Since version 0.23.0 it comes with PENHAN 2026.5, an improved penhan, already compiled: penhmain on the processors
+Since version 0.23.0 it comes with an improved penhan (now PENHAN 2026.6), already compiled: penhmain on the processors
 (several at once) or on an NVIDIA graphics card (GTX 10xx or later), penhmat and the PENELOPE/PENHAN database. When
 you run a simulation, you choose your own penhmain, PENHAN on the processors or PENHAN on the graphics card. You can
 still use your own penhan (Options > "penhan programs").
+
+PENHAN 2026.6 (from version 0.23.3 of ARGUS) corrects the dose in CTs. The original penhmain 2025 and PENHAN up to
+2026.5 (ARGUS 0.23.0 and 0.23.1) take the energy lost by charged particles with the density of the .mat file, not with
+that of each voxel: where the two are different, the simulation should be run again. It also corrects the times of
+flight of the impact detectors, which were twice the real ones, and the detectors behind a CT.
 
 From version 0.23.1 ARGUS prepares PENHAN for your computer: it looks at its processors and its NVIDIA card, if it
 has one, and runs a short test of PENHAN on each. The installer of Windows does it at the end; on Linux, ARGUS does it
@@ -33,7 +38,7 @@ Windows
 2. If it asks for it, type the password.
 3. By default it is installed for you only, without administrator rights. ARGUS appears in the Start menu
    and in "Open with" for .geo and .in files.
-4. "PENHAN 2026.5" is checked in the list of components (about 1 GB). Uncheck it only if you will always use
+4. "PENHAN 2026.6" is checked in the list of components (about 1 GB). Uncheck it only if you will always use
    your own penhan.
 5. At the end, "Preparing PENHAN for this computer" takes a few seconds (up to a few minutes the first time on a
    card such as the H100, while its driver prepares the code). Nothing it finds can stop the installation.
@@ -50,7 +55,7 @@ Linux
 2. To have it in the applications menu:   ./install.sh   (without administrator rights)
    Or open it directly:   ./ARGUS/ARGUS
    (To prepare PENHAN for this computer at once and see what it found:   ./ARGUS/ARGUS --equipo )
-PENHAN 2026.5 is in ARGUS/penhan (penhmain, penhmat and penhmain-sum are static programs; those of the graphics
+PENHAN 2026.6 is in ARGUS/penhan (penhmain, penhmat and penhmain-sum are static programs; those of the graphics
 card need only the C libraries of the system and the NVIDIA driver).
 For PENHAN on the graphics card: an NVIDIA driver 525 or later.
 

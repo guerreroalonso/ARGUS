@@ -15,8 +15,8 @@ are open at once, each in its tab, and ARGUS offers the files of the last
 session when it is opened. With the same penhmain it separately simulates the
 **showers**: the real tracks of the first showers, in 3D and animated.
 
-Since 0.23.0 (ADR-036) the packages of ARGUS come with **PENHAN 2026.5**, the
-improved penhan, already compiled: when simulating, the user chooses **their
+Since 0.23.0 (ADR-036) the packages of ARGUS come with **PENHAN** (2026.6 since
+0.23.3), the improved penhan, already compiled: when simulating, the user chooses **their
 own penhmain**, **PENHAN of ARGUS on the processors** (several processes at
 once) or **PENHAN of ARGUS on an NVIDIA graphics card**. Its penhmat
 generates the `.mat` files of those who have no penhan of their own. The
@@ -28,24 +28,26 @@ the GTX 10xx to the RTX 50xx.
 
 ## Status
 
-Version 0.23.1:
+Version 0.23.3:
 
 * phases F0 to F8;
 * the executables for Windows and Linux (no need to install Python), with
-  PENHAN 2026.5 inside (ADR-036; no more macOS packages from 0.23.0),
+  PENHAN 2026.6 inside (ADR-036, ADR-039; no more macOS packages from 0.23.0),
   prepared for each computer (ADR-037);
 * the complete `.in`;
 * the complete editor;
 * the “Complex geometries (PenGeomJar)” tab, with the PenGeomJar format;
 * detectors with common shapes, and detector cells;
-* sixteen bug reviews and a second pass (the thirteenth, of the “.in” tab, the extended sources
+* seventeen bug reviews and a second pass (the thirteenth, of the “.in” tab, the extended sources
   and the shower viewer, the fourteenth, of everything again, of the
   Terminal with the real penhmain on Linux and on Windows with WSL, and of the
   tests on Windows, both by a different model from the one that writes
   ARGUS, the fifteenth, of everything again, by the same model in a
-  session of its own, and the sixteenth, with random `.in` files run with the
-  real penhmain: ADR-031, ADR-032, ADR-033, ADR-034 and ADR-035);
-* the CT importer, with the tissues split by density;
+  session of its own, the sixteenth, with random `.in` files run with the
+  real penhmain, and the last one, of everything again with PENHAN 2026.5, by
+  another model: ADR-031 to ADR-035 and ADR-038);
+* the CT importer, with the tissues split by density when the penhmain that
+  will run them needs it (PENHAN 2026.6 does not: ADR-039);
 * the simulation folder;
 * the `.mat` files generated with the user's penhmat (from the PENELOPE
   material list, which is searched while typing, from each user's custom
@@ -145,6 +147,8 @@ Version 0.23.1:
 | Sixteenth review: random `.in` files run with the real penhmain (ADR-035, 0.22.4): a new differential oracle runs random variants of the test cases with the real penhmain and compares how it ends (`*** END ***`, an IRETRN, a crash, a hang) with what ARGUS predicts. 500 variants of electrons, 300 of photons and the proton example of penhan (MSIMPH, MSIMPN, EPROF, PARINP). Four things ARGUS did not see coming: an **electric field that accelerates the particles above the energy of the tables** (penhmain stops with “START. E out of range”, IRETRN 1201, or crashes: now a warning, with how to leave room: a spectrum whose last energy is the highest one reachable); **a source below the absorption energies of every material** (“The energy interval is too narrow.”, IRETRN 1004; protons of exactly 100 keV, IRETRN 40005: now errors, before ARGUS only said that the primaries are absorbed); **RSEED 0 0**, with which the random-number generator always gives the same number and penhmain hangs (now an error; it was a warning); and the message of an empty NBE window, which suggested that penhmain would stop (it runs and writes a useless spectrum). The oracle stays as `tools/run_oracle.py` (`CASE.in --out DIR --n N --penhmain EXE`): it copies the files of the case to each variant, never linking them, so that penhmain never writes in the folder of the case | done, with 10 new tests |
 | PENHAN of ARGUS (ADR-036, 0.23.0): Rafael's improved penhan, **PENHAN 2026.5**, ships with ARGUS, already compiled (its static programs as they were validated, identified by the SHA-256 of its package in `packaging/penhan.lock`), in `penhan` next to ARGUS: penhmain, penhmat, penhmain-sum, the two programs for NVIDIA cards and its database. “Run penhmain” chooses **your penhmain** (copied to the folder, as before), **PENHAN of ARGUS on the processors** (“Processes: N of M”, `-j N`, one processor left free) or **on the NVIDIA graphics card** (fast or exact; which card, and why a case cannot run on it yet: penhmain then simulates on the CPU). PENHAN of ARGUS runs in its place with its database (nothing copied: ENDF and `.nuc` files are read from it); the Terminal follows its parallel progress lines and the card; “Stop” first asks it to end in order (`penhmain.stop`: it writes its results); RESUME continues a parallel run with its processes; its penhmat generates `.mat` files (in a temporary folder: its database may be read-only); the showers in 3D use it too; more than 30 isotopes do not stop it. Packages: `construir.py --penhan` (Windows `.zip` or Linux `.run`, checked against the lock), a checked component of the Windows installer, `ARGUS/penhan` in the Linux `.tar.gz`, `ARGUS --check` runs it; macOS packages dropped (Rafael, 14-12-2026); the workflow takes PENHAN from a private repository; `revisar_repo.py` keeps it out of the public one | done, with 34 new tests (6 with the real PENHAN 2026.5 of Linux: parallel run stopped in order, RESUME in parallel, GPU falling back to the CPU, penhmat, showers, the package); Windows installer and GPU untested here |
 | PENHAN of ARGUS for each computer (ADR-037, 0.23.1): Rafael asked for PENHAN to be installed “compiled and optimised” for each computer — a GTX 1060 or an RTX 5060, or a good processor without NVIDIA. Measured: compiled here with PENHAN's options or `-march=native` it gives the same 18 files byte for byte and the same speed (423 against 425 showers/s); without its options, about 4 % more and different results; `-O3 -march=native` crashes. Its GPU programs (read from their fat binaries) already carry code made for 6.1, 7.0, 7.5, 8.0, 8.6, 8.9 and 12.0 (GTX 10xx to RTX 50xx) and PTX 9.0 for later cards. So ARGUS does not compile it: it examines the computer (`argus/penhan/machine.py`: processor, processors, NVIDIA cards and whether PENHAN has code for each, a 1.5-s test on the processors and one on the card) and saves it in `penhan-equipo.json`; the Windows installer runs `ARGUS --equipo` at the end and ARGUS does it again in the background when PENHAN, the processor, the cards or the driver change (on Linux, at the first start). The Run window shows it and, the first time, chooses the card when its test ran there and the processors (all but one) otherwise, or when the case cannot run on the card. `construir.py` refuses GPU programs built for one card only; `--check` says which cards they cover | done, with 22 new tests (2 with the real PENHAN 2026.5 of Linux); the installer step and a real card untested here; Rafael chose not to compile on each computer (14-12-2026) |
+| Review of everything with PENHAN 2026.5 (ADR-038, 0.23.2): what ARGUS says before and after running had never been compared with the rules of the PENHAN it ships. Corrected: **`PENHAN_JOBS`** in the environment (“1 process” used several; the user's own PENHAN 2026.5 failed at once); with **several processes**, `RSEED` and `RESUME` do not do what the `.in` says, and ARGUS now says it and offers to keep the results; **`MFNAME @N`** (materials that PENHAN generates) can be run, also in the showers in 3D; names of more than 20 characters are an error; the ENDF files and isotopes that PENHAN reads from its database are not errors in the main window; **batches and campaigns** run with the penhmain of ARGUS when the user has none, and with protons whose ENDF files are in the database; **“Stop”** no longer kills PENHAN while it writes its results; the **results window** follows a run with several processes, says when it was asked to end early and when a process failed, and takes the `.in` that was run | done, with 33 new tests (3 with the real PENHAN 2026.5 of Linux) |
+| PENHAN 2026.6, with the dose in CTs corrected (ADR-039, 0.23.3): Rafael asked for the fault that 0.23.2 left open to be solved “everywhere”. Corrected in PENHAN itself: inside a CT, the **energy lost by charged particles** is taken with the density of each voxel (CTTRACK used that of the `.mat`: 187 MeV deposited by each 150-MeV proton in water of 1.3 g/cm³, 76 MeV in water of 0.5), also with electric and magnetic fields; the **times of flight** (`IDAGEF`) are no longer twice the real ones; the **impact detectors** count what leaves the CT. ARGUS ships PENHAN 2026.6, takes from its version whether the warnings are needed (the user's own penhmain and earlier PENHANs still have them), warns about the other two faults, and does not split the tissues of a CT by density when PENHAN 2026.6 is going to run it | done, with 12 new tests (3 with the real PENHAN 2026.6); the checks of PENHAN are in the ADR and in its guide |
 
 ## Quick guide
 
@@ -691,8 +695,9 @@ Version 0.23.1:
   next to penhmain. Without it, in that folder, double-click `launch.bat`
   (Windows; with a Linux penhmain it uses WSL) or run `sh launch.sh` (Linux,
   macOS or WSL), which launches them N at a time (those already launched are
-  not launched again). “Follow them in Results” shows each run and all of them
-  combined. `combine.sh` or `combine.ps1` combine them with penhmain-sum, in
+  not launched again). Without a penhmain of your own, each folder gets a copy
+  of that of PENHAN of ARGUS (0.23.2). “Follow them in Results” shows each run
+  and all of them combined. `combine.sh` or `combine.ps1` combine them with penhmain-sum, in
   the folder `sum`, if you want it (it is not needed to see them in ARGUS). A folder with subfolders of
   results that does not have the ARGUS index (`argus-parallel.json`) is
   combined only if they are the same case with different seeds; if they are
@@ -758,12 +763,12 @@ uv pip install pyinstaller==6.22.3 pyinstaller-hooks-contrib==2026.8
 uv run --no-sync python packaging/construir.py --penhan PENHAN-PACKAGE   # leaves the package in dist/paquetes
 ```
 
-`--penhan` (0.23.0, ADR-036) is the PENHAN 2026.5 package of that system, the one in
-`packaging/penhan.lock`: `penhan-2026.5-windows-x64-portable.zip` or `penhan-2026.5-linux-x86_64.run` (or a folder
+`--penhan` (0.23.0, ADR-036) is the PENHAN 2026.6 package of that system, the one in
+`packaging/penhan.lock`: `penhan-2026.6-windows-x64-portable.zip` or `penhan-2026.6-linux-x86_64.run` (or a folder
 where one of them was extracted, to try things out); `--sin-penhan` builds a package without it. On GitHub the
 workflow downloads it from the release of a private repository (variable `REPO_PENHAN`, secret `TOKEN_PENHAN`,
-optional `PENHAN_ETIQUETA`, default `v2026.5`) or, without `REPO_PENHAN` (0.23.1), from the **draft** release
-`penhan-v2026.5` of this same repository with the workflow's own token (a draft is seen only by those who can write
+optional `PENHAN_ETIQUETA`, default `v2026.6`) or, without `REPO_PENHAN` (0.23.1), from the **draft** release
+`penhan-v2026.6` of this same repository with the workflow's own token (a draft is seen only by those who can write
 to the repository; if it is ever published, the workflow stops). Without either, it stops unless the variable
 `ARGUS_SIN_PENHAN` is `si`.
 

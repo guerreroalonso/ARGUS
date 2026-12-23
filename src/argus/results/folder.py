@@ -37,6 +37,8 @@ from .formats import read_head
 
 MANIFEST_NAMES = ("argus-parallel.json", "argus-campaign.json",
                   "argus-paralelo.json", "argus-campana.json")  # the last two: their names before 0.18.0
+_PARALLEL_JOB = re.compile(r"parallel job with\s+(\d+)\s+processes", re.I)
+_LOST_WORKERS = re.compile(r"only\s+(\d+)\s+of\s+(\d+)\s+workers ended normally", re.I)  # (PENHAN 2026.5, -j N)
 STALE_MARGIN = 120.0  # s: margen sobre DUMPP para dar por parada una simulación
 PENHMAIN_DUMPP = 2.0e9  # DUMPP de penhmain si el .in no lo dice
 NO_DUMPS = 1.0e10  # con DUMPP de 1e10 o más, penhmain solo escribe los resultados al acabar
@@ -584,13 +586,34 @@ class ResultsFolder:
         res = self.find("res")
         if res is not None:
             title = _title_of_res(res.path)
-            for p in self.inputs:
+            # 0.23.2: with two .in files with the same TITLE (a copy of the case with other values), the first one in
+            # alphabetical order was taken: «30 primary particles of 2e9». The run launched from ARGUS says which one.
+            ran = self._launched_input(res.mtime)
+            for p in ([ran] if ran is not None else []) + self.inputs:
                 info = read_input_info(p)
                 if info is not None and info.title.strip() == title.strip() and title:
                     return info
         if len(self.inputs) == 1:
             return read_input_info(self.inputs[0])
-        return None
+        ran = self._launched_input(math.inf) if res is None else None  # (it has not written any results yet)
+        return read_input_info(ran) if ran is not None else None
+
+    def _launched_input(self, since: float) -> Path | None:
+        """The .in of the run launched from ARGUS that wrote the results of ``since`` (``argus-run.json``)."""
+        from ..penhan.execution import read_record
+
+        rec = read_record(self.path)
+        if rec is None or rec.kind != "run" or not rec.input or rec.launched > since + 2.0:
+            return None
+        return next((p for p in self.inputs if p.name == rec.input), None)
+
+    def _asked_to_end(self, since: float) -> bool:
+        """Was the run that wrote the results of ``since`` stopped from ARGUS in an orderly way (``penhmain.stop``)?"""
+        from ..penhan.execution import read_record
+
+        rec = read_record(self.path)
+        return (rec is not None and rec.kind == "run" and rec.bundled and rec.stopped is not None
+                and rec.launched <= since + 2.0)
 
     # -- consultas -----------------------------------------------------------------
     def find(self, key: str) -> OutputFile | None:
@@ -650,6 +673,30 @@ class ResultsFolder:
             len(self.runs) >= 2 and self.combines)
 
     # -- estado de la simulación ---------------------------------------------------------
+    def _parallel_state(self, run_log: OutputFile, log_text: str, res: OutputFile | None, target: float,
+                        info: InputInfo | None, now: float) -> RunState | None:
+        """0.23.2: a run of PENHAN 2026.5 with several processes («-j N») that goes on. It writes its results only when
+        it ends, but every minute at most it says on the screen how many showers it has. With RESUME (the results of
+        before stay in the folder), ARGUS said «No changes for 2 h. Has penhmain stopped?» while it was simulating."""
+        from ..penhan.execution import parse_output
+
+        if now - run_log.mtime > STALE_MARGIN or (res is not None and res.mtime > run_log.mtime):
+            return None
+        out = parse_output(log_text)
+        m = _PARALLEL_JOB.search(log_text)
+        workers = out.workers or (int(m.group(1)) if m else 0)  # (it says how many are running a little later)
+        if not workers or out.finished or out.phase not in ("waiting", "initializing", "simulating"):
+            return None
+        n = out.reports[-1][0] if out.reports else 0.0
+        decays = info is not None and info.kparp == 0
+        what = f"with {plural(workers, 'process', 'processes')}"
+        text = (f"Simulating {what}: {count_text(n, decays)} of {fmt_count(target)}" if n else
+                f"penhmain is initializing {what}")
+        text += "; the results are written when it ends"
+        text += " (the ones here are from before)." if res is not None else "."
+        return RunState("simulando" if n else "empezando", text, showers=n, target=target,
+                        progress=min(n / target, 1.0) if target else None, updated=run_log.mtime, decays=decays)
+
     def state(self, now: float | None = None) -> RunState:
         from .summary import read_summary
 
@@ -692,6 +739,10 @@ class ResultsFolder:
             except OSError:
                 pass
         res = self.find("res")
+        if run_log is not None and not (killed or err):  # (penhmain.dat may be that of the run of before: ``ended``)
+            st = self._parallel_state(run_log, log_text, res, target, info, now)
+            if st is not None:
+                return st
         if res is None:
             if killed:
                 return RunState("parada", "penhmain was stopped from ARGUS before it wrote any results.",
@@ -740,7 +791,11 @@ class ResultsFolder:
         final = period is None or s.time_total <= period or s.time_cpu >= tlimit
         by_time = math.isfinite(tlimit) and n < target and (s.time_cpu >= tlimit or (final and s.time_total >= tlimit))
         if self.is_sum:
-            return RunState("terminada", f"Results combined with penhmain-sum: {count}.",
+            # 0.23.2: a process of a parallel run that fails leaves its showers out, and only the Terminal said it.
+            m = _LOST_WORKERS.search(log_text)
+            lost = f" Only {m.group(1)} of its {m.group(2)} processes ended normally (see the Terminal)." if m else ""
+            early = " (it was asked to end early)" if n < target and self._asked_to_end(res.mtime) else ""
+            return RunState("terminada", f"Results combined with penhmain-sum: {count}{early}.{lost}",
                             **{**base, "progress": None, "eta": None, "target": None})
         if not known and not ended:
             fresh = now - res.mtime <= STALE_MARGIN or not s.complete
@@ -749,7 +804,11 @@ class ResultsFolder:
             return RunState("simulando" if fresh else "resultados", text,
                             **{**base, "progress": None, "eta": None, "target": None})
         if n >= target or by_time or ended:
-            why = "" if n >= target else (" (the allotted time, TIME, ran out)"
+            # 0.23.2: PENHAN 2026.5 ended with penhmain.stop (the «Stop» button of ARGUS): it said «Finished» as if
+            # the .in had asked for no more.
+            asked = "stop file found" in log_text.lower() or self._asked_to_end(res.mtime)
+            why = "" if n >= target else (" (it was asked to end early)" if asked else
+                                          " (the allotted time, TIME, ran out)"
                                           if by_time or (math.isfinite(tlimit) and s.time_total >= tlimit) else "")
             return RunState("terminada", f"Finished: {count}{why}.", **{**base, "progress": 1.0, "eta": None})
         if killed:

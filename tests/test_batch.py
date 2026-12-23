@@ -219,7 +219,7 @@ def test_launch_scripts_for_windows(case, tmp_path):
     b.exe_system, b.exe_name = "linux", "penhmain"
     ps = bt.launch_ps1(b, 2)
     assert ("Start-Process -FilePath 'wsl.exe' -ArgumentList '-e sh -c \"GFORTRAN_UNBUFFERED_PRECONNECTED=y "
-            "./''penhmain'' < ''caja.in'' > penhmain.out 2>&1\"' -WorkingDirectory $dir") in ps
+            "PENHAN_JOBS=1 ./''penhmain'' < ''caja.in'' > penhmain.out 2>&1\"' -WorkingDirectory $dir") in ps
     assert "wsl.exe --cd $PSScriptRoot -e sh combine.sh $Sum" in bt.combine_scripts(b)["combine.ps1"]
     # penhmain de Windows: cmd.
     b.exe_system, b.exe_name = "windows", "penhmain.exe"

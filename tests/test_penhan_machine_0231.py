@@ -173,7 +173,7 @@ def test_the_test_of_penhan_on_the_processors_and_on_the_card(tmp_path):
     r = mc.run_test(b, bd.ENGINE_CPU, runner=run)
     assert r.ok and not r.on_gpu and r.speed == 12345.0 and r.text().startswith("tested on the processors: it works")
     argv, folder, env, kw = run.calls[0]
-    assert argv == [str(b.penhmain), "--data", str(b.database), "prueba.in"] and env["PENHAN_NOPAUSE"] == "1"
+    assert argv == [str(b.penhmain), "-j", "1", "--data", str(b.database), "prueba.in"] and env["PENHAN_NOPAUSE"] == "1"
     assert kw["timeout"] == mc.CPU_TEST_TIMEOUT and kw["stdin"] == subprocess.DEVNULL
     assert not folder.exists()  # (a temporary folder, removed)
     r = mc.run_test(b, bd.ENGINE_GPU, runner=run)
@@ -439,12 +439,12 @@ def test_the_check_of_the_installation_says_which_cards_penhan_has_code_for(tmp_
 
 def test_the_workflow_reads_penhan_from_a_draft_release():
     """0.23.1 (ADR-037 §4): sin REPO_PENHAN ni TOKEN_PENHAN, el flujo coge los paquetes de PENHAN de la publicación en
-    borrador «penhan-v2026.5» del propio repositorio, con su propio permiso, y se para si ya no es un borrador."""
+    borrador «penhan-v2026.6» del propio repositorio, con su propio permiso, y se para si ya no es un borrador."""
     root = Path(__file__).resolve().parents[1]
     text = (root / "packaging" / "github" / "ejecutables.yml").read_text(encoding="utf-8")
     assert text == (root / ".github" / "workflows" / "ejecutables.yml").read_text(encoding="utf-8")
     assert "secrets.TOKEN_PENHAN || github.token" in text
-    step = text.split("- name: PENHAN 2026.5 (paquete privado)")[1].split("- name: Construir")[0]
+    step = text.split("- name: PENHAN 2026.6 (paquete privado)")[1].split("- name: Construir")[0]
     assert "penhan-v$version" in step and "$GITHUB_REPOSITORY/releases" in step
     assert ".draft" in step and 'if [ "$borrador" != "true" ]' in step  # publicada: se para
     assert "application/octet-stream" in step and "curl -fsSL" in step  # (gh api no saca binarios)
@@ -452,4 +452,4 @@ def test_the_workflow_reads_penhan_from_a_draft_release():
     assert 'gh release download "${ETIQUETA:-v$version}" --repo "$REPO"' in step  # REPO_PENHAN sigue valiendo
     assert "ARGUS_SIN_PENHAN" in step
     lock = json.loads((root / "packaging" / "penhan.lock").read_text(encoding="utf-8"))
-    assert lock["version"] == "2026.5"
+    assert lock["version"] == "2026.6"

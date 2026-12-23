@@ -107,7 +107,7 @@ def test_the_bundle_is_found_and_says_what_it_is(tmp_path, monkeypatch):
 
 def test_penhmain_options_for_each_program(bundle):
     db = str(bundle.database)
-    assert bundle.penhmain_args(bd.ENGINE_CPU, 1) == ["--data", db]
+    assert bundle.penhmain_args(bd.ENGINE_CPU, 1) == ["-j", "1", "--data", db]  # (0.23.2: not PENHAN_JOBS)
     assert bundle.penhmain_args(bd.ENGINE_CPU, 3) == ["-j", "3", "--data", db]
     assert bundle.penhmain_args(bd.ENGINE_GPU, 3) == ["--gpu", "--data", db]  # (one process feeds the card)
     assert bundle.penhmain_args(bd.ENGINE_GPU, 1, bd.GPU_EXACT) == ["--gpu-exact", "--data", db]
@@ -293,20 +293,21 @@ def test_endf_and_nuc_files_of_its_database_are_not_copied(tmp_path):
 
 @POSIX
 def test_resume_of_a_parallel_run_continues_with_the_same_processes(tmp_path, bundle):
-    in_path, _doc = _case(tmp_path)
-    in_path.write_text(in_path.read_text(encoding="latin-1").replace("DUMPTO dump.dmp", "RESUME dump.dmp\n"
-                                                                     "DUMPTO dump.dmp", 1), encoding="latin-1")
-    doc = parse_in_file(in_path)
-    for w in ("w001", "w002"):
+    from test_review12_dumps import case, dump
+
+    in_path, doc = case(tmp_path)
+    for w in ("w001", "w002"):  # (0.23.2: dump files that penhmain can read)
         d = in_path.parent / bd.PARALLEL_DIR / w
         d.mkdir(parents=True)
-        (d / "dump.dmp").write_bytes(b"dump")
+        (d / "dump.dmp").write_text(dump(showers=100.0))
     assert bd.parallel_dumps(in_path.parent, "dump.dmp") == 2
     plan = rn.plan_run(in_path, doc, engine=bd.ENGINE_CPU, bundle=bundle, jobs=2)
     assert plan.parallel_resume == 2 and plan.resume == "penhmain-par/w001…w002/dump.dmp"
     assert plan.previous == [] and plan.resume_missing is None
     other = rn.plan_run(in_path, doc, engine=bd.ENGINE_CPU, bundle=bundle, jobs=3)
-    assert other.resume is None and any("only with 2 processes" in n for n in other.notes)
+    # 0.23.2: the two that have a dump file continue (checked with PENHAN 2026.5; ARGUS said that none did).
+    assert other.resume == "penhmain-par/w001…w002/dump.dmp"
+    assert any("only 2 processes have a simulation to continue" in n for n in other.notes)
     own = rn.plan_run(in_path, doc, penhmain=None)
     assert own.parallel_resume == 0
 
@@ -484,7 +485,7 @@ def test_the_dialog_runs_penhan_of_argus_on_the_processors(qtbot, tmp_path, monk
     assert "of PENHAN 2026.5 of ARGUS" in dlg.exe_state.text() and "not copied" in dlg.exe_state.text()
     dlg.jobs.setValue(1)
     dlg.refresh()
-    assert dlg.plan.args == ["--data", str(bundle.database)] and "one process" in dlg.exe_state.text()
+    assert dlg.plan.args == ["-j", "1", "--data", str(bundle.database)] and "one process" in dlg.exe_state.text()
     assert dlg.go.isEnabled(), dlg.status.text()
     dlg.go.click()
     assert dlg.handle is not None
@@ -492,7 +493,8 @@ def test_the_dialog_runs_penhan_of_argus_on_the_processors(qtbot, tmp_path, monk
     dlg.handle.observe()
     folder = in_path.parent
     assert dlg.handle.info().phase == "finished"
-    assert (folder / "argus-test-args.txt").read_text().split() == ["--data", str(bundle.database), "caja.in"]
+    assert (folder / "argus-test-args.txt").read_text().split() == ["-j", "1", "--data",
+                                                                             str(bundle.database), "caja.in"]
     assert not (folder / "penhmain").exists() and dlg.cascade_exe == bundle.penhmain
     assert str(no_own_penhmain.value("run/engine")) == "cpu" and int(no_own_penhmain.value("run/jobs")) == 1
 
@@ -657,9 +659,9 @@ def construir():
 
 def test_the_lock_names_the_package_of_each_system(construir):
     lock = construir.penhan_lock()
-    assert lock["version"] == "2026.5"
-    assert lock["packages"]["windows"]["file"] == "penhan-2026.5-windows-x64-portable.zip"
-    assert lock["packages"]["linux"]["file"] == "penhan-2026.5-linux-x86_64.run"
+    assert lock["version"] == "2026.6"  # (0.23.3)
+    assert lock["packages"]["windows"]["file"] == "penhan-2026.6-windows-x64-portable.zip"
+    assert lock["packages"]["linux"]["file"] == "penhan-2026.6-linux-x86_64.run"
     for p in lock["packages"].values():
         assert re.fullmatch(r"[0-9a-f]{64}", p["sha256"])
 
@@ -775,9 +777,14 @@ def test_the_programs_of_penhan_are_executable_in_the_linux_package(construir):
 
 
 def test_the_windows_installer_has_penhan_as_a_checked_component():
-    text = (PACKAGING / "windows" / "argus.iss").read_bytes().decode("utf-8-sig")
+    raw = (PACKAGING / "windows" / "argus.iss").read_bytes()
+    text = raw.decode("utf-8-sig")
+    assert raw.count(b"\r\n") == raw.count(b"\n")  # (0.23.3: the script of Inno Setup keeps its Windows line ends)
     assert '#if DirExists(SourceDir + "\\penhan")' in text
-    assert re.search(r'Name: "penhan"; Description: "PENHAN 2026\.5[^"]*"; Types: full custom', text)
+    # (0.23.3: the version that the installer names is the one of the packages it carries)
+    version = re.escape(json.loads((PACKAGING / "penhan.lock").read_text(encoding="utf-8"))["version"])
+    assert re.search(rf'Name: "penhan"; Description: "PENHAN {version}: [^"]*"; Types: full custom', text)
+    assert re.search(rf'Name: "full"; Description: "ARGUS with PENHAN {version} \(recommended\)"', text)
     assert 'Excludes: "\\penhan"; Components: main' in text
     assert 'Source: "{#SourceDir}\\penhan\\*"; DestDir: "{app}\\penhan"; Components: penhan' in text
     assert 'Type: filesandordirs; Name: "{app}\\penhan\\cache"' in text  # (uninstalling: what PENHAN wrote)
@@ -824,7 +831,7 @@ def test_real_package_of_linux_goes_into_argus(tmp_path, construir):
     run_file = Path(os.environ["ARGUS_TEST_PENHAN_RUN"])
     dest = tmp_path / "ARGUS" / "penhan"
     m = construir.add_penhan(run_file, dest=dest, system="linux")
-    assert "2026.5" in m["penhmain_version"] and m["sha256"] == construir.penhan_lock()["packages"]["linux"]["sha256"]
+    assert "2026.6" in m["penhmain_version"] and m["sha256"] == construir.penhan_lock()["packages"]["linux"]["sha256"]
     b = bd.bundle_at(dest)
     assert b.ok and not b.gpu_problem() and os.access(b.penhmain, os.X_OK)
 
@@ -858,10 +865,11 @@ def test_more_than_30_isotopes_do_not_stop_penhan_of_argus(qtbot, tmp_path, monk
     from argus.penhan import validate
     from test_run_ui import _headers
 
-    def validate_case(*_a, **_k):
+    def validate_case(*_a, penhan=None, **_k):  # (0.23.2: it knows the limits of PENHAN of ARGUS)
         d = DiagnosticList()
-        d.error("All the materials together have 36 different isotopes with ENDF data and penhan allows at most 30 "
-                "(MNIS).", code=40029)
+        if penhan is None:
+            d.error("All the materials together have 36 different isotopes with ENDF data and penhan allows at most 30 "
+                    "(MNIS).", code=40029)
         return d
 
     monkeypatch.setattr(validate, "validate_case", validate_case)

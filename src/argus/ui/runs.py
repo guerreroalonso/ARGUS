@@ -234,7 +234,10 @@ class RunManager(QObject):
             threads.append(t)
         for t in threads:
             t.join(ex.STOP_WAIT + ex.PID_WAIT + ex.GRACE_WAIT + 10.0)  # 0.23.0: + the orderly end of PENHAN
-        return [item for i, item in enumerate(items) if not results.get(i)]
+        # 0.23.2: one that is still writing or adding up its results ends by itself (it has found penhmain.stop).
+        return [item for i, item in enumerate(items) if not results.get(i)
+                and not (threads[i].is_alive() and isinstance(item, ex.Execution) and item.record.bundled
+                         and item.ending())]
 
     def on_close(self) -> tuple[list, list]:
         """What is going on: (what is stopped when ARGUS is closed, what keeps running)."""

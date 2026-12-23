@@ -295,13 +295,18 @@ def make_campaign(doc: InDocument, in_path: str | os.PathLike, dest: str | os.Pa
     return BatchPlan("campana", Path(dest), in_path, in_path.name, variants, per, dumpp, params=params, notes=notes)
 
 
-def check_variants(batch: BatchPlan, limit: int = 60) -> list[str]:
+def check_variants(batch: BatchPlan, limit: int = 60, *, penhan: str | os.PathLike | None = None,
+                   cttrack_fixed: bool = False) -> list[str]:
     """Lo que penhmain no aceptaría de cada variante (como al abrir su .in): errores de lectura (PMRDR0) y de las
     comprobaciones con su geometría (con sus PARINP). Una ejecución de cada variante (las demás solo cambian las
-    semillas)."""
+    semillas).
+
+    0.23.2: after :func:`plan_files`, what it copies to the folder of each run is not missing: with protons, the ENDF
+    files that are only in the database of penhan (the usual thing) made ARGUS refuse to prepare the runs, although
+    it was going to copy them. ``penhan``: the database of PENHAN of ARGUS, if it is its penhmain (its limits)."""
     from ..pengeom.compiler import compile_geometry
     from ..pengeom.parser import load_geometry
-    from .validate import validate_case
+    from .validate import solved_by_copy, validate_case
 
     out: list[str] = []
     folder = batch.in_path.parent
@@ -328,7 +333,11 @@ def check_variants(batch: BatchPlan, limit: int = 60) -> list[str]:
             elif not geo.ok:
                 errs += [f"geometry file: {x.message}" for x in geo.diagnostics.errors][:3]
         if d.model.ok:
-            errs += [x.message for x in validate_case(d, geo, folder).errors]
+            files = v.runs[0].files
+            copied = {Path(it.name).name.lower() for it in files.items if it.status == "copy"} if files else set()
+            nucs = {n for n in copied if n.endswith(".nuc")}
+            errs += [x.message for x in validate_case(d, geo, folder, cttrack_fixed=cttrack_fixed, penhan=penhan).errors
+                     if not solved_by_copy(x.message, x.code, copied, nucs)]
         out += [f"{who}: {e}" for e in errs[:4]]
     return out
 
@@ -388,6 +397,7 @@ def launch_sh(batch: BatchPlan, jobs: int) -> str:
 cd "$(dirname "$0")" || exit 1
 J=${{1:-{jobs}}}
 export GFORTRAN_UNBUFFERED_PRECONNECTED=y
+export PENHAN_JOBS=1  # (PENHAN 2026.5: each simulation is a single process)
 for d in {folders}; do printf '%s\\n' "$d"; done | xargs -P "$J" -I{{}} sh -c {_sh_quote(inner)} _ {{}}
 """
 
@@ -398,8 +408,8 @@ def launch_ps1(batch: BatchPlan, jobs: int) -> str:
     # Start-Process une los argumentos con espacios sin comillas: se le pasa una sola cadena ya entrecomillada, y la
     # carpeta de cada ejecución como carpeta de trabajo (WSL empieza en la misma carpeta, vista desde Linux).
     if batch.with_wsl:
-        sh_cmd = (f"GFORTRAN_UNBUFFERED_PRECONNECTED=y ./{_sh_single(batch.exe_name)} < {_sh_single(batch.in_name)} "
-                  f"> {OUTPUT_NAME} 2>&1")
+        sh_cmd = (f"GFORTRAN_UNBUFFERED_PRECONNECTED=y PENHAN_JOBS=1 ./{_sh_single(batch.exe_name)} "
+                  f"< {_sh_single(batch.in_name)} > {OUTPUT_NAME} 2>&1")
         args = f'-e sh -c "{sh_cmd}"'.replace("'", "''")
         start = (f"Start-Process -FilePath 'wsl.exe' -ArgumentList '{args}' -WorkingDirectory $dir "
                  "-WindowStyle Hidden -PassThru")
@@ -418,6 +428,8 @@ def launch_ps1(batch: BatchPlan, jobs: int) -> str:
 # Those already launched (they have {OUTPUT_NAME} or penhmain-res.dat) are not launched again.
 param([int]$Jobs = {jobs})
 $env:GFORTRAN_UNBUFFERED_PRECONNECTED = 'y'
+$env:PENHAN_JOBS = '1'  # (PENHAN 2026.5: each simulation is a single process)
+$env:PENHAN_NOPAUSE = '1'
 Set-Location -LiteralPath $PSScriptRoot
 if ($PSScriptRoot.StartsWith('\\\\')) {{
     Write-Host 'This folder is on the network (\\\\server\\...): cmd.exe and WSL cannot work in it.'

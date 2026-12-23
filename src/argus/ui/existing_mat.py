@@ -169,7 +169,7 @@ def use_existing(host, numbers: list[int] | None = None) -> bool:
     if numbers:
         targets = [r for r in rows if r.number in set(numbers)]
     else:
-        targets = [r for r in rows if not r.exists] or rows
+        targets = [r for r in rows if r.missing] or rows
     if not targets:
         return False
     if len(targets) == 1:

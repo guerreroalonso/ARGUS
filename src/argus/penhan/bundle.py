@@ -1,12 +1,12 @@
-"""PENHAN of ARGUS: the improved penhan (PENHAN 2026.5, CPU and NVIDIA GPU) shipped with ARGUS (0.23.0, ADR-036).
+"""PENHAN of ARGUS: the improved penhan (PENHAN 2026, CPU and NVIDIA GPU) shipped with ARGUS (0.23.0, ADR-036).
 
 Rafael asked (14-12-2026) for his improved penhan to come with ARGUS, already compiled and installed, while each user
 can still point to their own penhan; when simulating, the user chooses their own penhmain, PENHAN of ARGUS on the
 processors (CPU) or PENHAN of ARGUS on an NVIDIA graphics card (GPU).
 
-The packages of ARGUS (Windows and Linux) carry the programs of PENHAN 2026.5 as they were validated (static
-executables for any x86-64 processor; the GPU programs for every NVIDIA card from the GTX 10xx on) and its database, in
-a folder ``penhan`` next to the executable of ARGUS::
+The packages of ARGUS (Windows and Linux) carry the programs of PENHAN (2026.6 since 0.23.3) as they were validated
+(static executables for any x86-64 processor; the GPU programs for every NVIDIA card from the GTX 10xx on) and its
+database, in a folder ``penhan`` next to the executable of ARGUS::
 
     penhan/bin/       penhmain, penhmat, penhmain-sum, penhan-gpu-rapido, penhan-gpu-exacto (.exe on Windows)
     penhan/database/  the PENELOPE/PENHAN database (pdfiles, pdhan, ENDF_data, nucleide-files...)
@@ -35,7 +35,7 @@ import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .programs import DATABASE_PARTS, HOST, NO_WINDOW, decode_output
+from .programs import CHILD_ENV, DATABASE_PARTS, HOST, NO_WINDOW, decode_output
 
 BUNDLE_ENV = "ARGUS_PENHAN_HOME"
 BUNDLE_DIR = "penhan"
@@ -45,6 +45,10 @@ ENGINE_OWN, ENGINE_CPU, ENGINE_GPU = "own", "cpu", "gpu"
 ENGINES = (ENGINE_OWN, ENGINE_CPU, ENGINE_GPU)
 GPU_FAST, GPU_EXACT = "fast", "exact"
 GPU_VARIANTS = (GPU_FAST, GPU_EXACT)
+# 0.23.3 (ADR-039): the first PENHAN that takes, inside a CT, the energy lost by a charged particle with the density of
+# each voxel (CTTRACK), counts the times of flight once (IDAGEF gave twice the real ones) and follows the particles that
+# leave the CT (its impact detectors did not see them). penhmain 2025 and PENHAN up to 2026.5 have the three faults.
+CT_FIXED_VERSION = (2026, 6)
 STOP_FILE = "penhmain.stop"  # PENHAN 2026.5 ends in an orderly way (writing its results) when it finds it
 PARALLEL_DIR = "penhmain-par"  # the processes of «-j N»: penhmain-par/w001...
 GPU_DIR = "penhmain-gpu"  # the working files of «--gpu»
@@ -100,6 +104,11 @@ class PenhanBundle:
         """«PENHAN 2026.5 of ARGUS»."""
         return f"PENHAN {self.version} of ARGUS" if self.version else "PENHAN of ARGUS"
 
+    @property
+    def ct_fixed(self) -> bool:
+        """0.23.3: does it use the density of each voxel in a CT (``CT_FIXED_VERSION``)?"""
+        return ct_fixed(self.version)
+
     def problems(self) -> list[str]:
         """Why it cannot be used ([] if it can)."""
         out = []
@@ -124,9 +133,13 @@ class PenhanBundle:
         penhmain), no «press Enter» at the end (a program without a console would wait for ever) and the output of
         gfortran unbuffered (the Terminal of ARGUS shows it as it is written).
 
+        0.23.2: also the number of processes (``CHILD_ENV``; «-j N» says it when there are more) and the reserve of
+        PENHAN (its PENHAN_RESERVE could give fewer processes than the Run window says).
+
         In the packaged ARGUS of Linux, PyInstaller points LD_LIBRARY_PATH to the libraries of ARGUS: the programs
         of the graphics card (linked to the C library of the system) get the one ARGUS was started with."""
-        env = {"PENHAN_DATA": str(self.database), "PENHAN_NOPAUSE": "1", "GFORTRAN_UNBUFFERED_PRECONNECTED": "y"}
+        env = {"PENHAN_DATA": str(self.database), **CHILD_ENV, "PENHAN_RESERVE": str(RESERVE),
+               "GFORTRAN_UNBUFFERED_PRECONNECTED": "y"}
         if self.host == "linux" and getattr(sys, "frozen", False):
             env["LD_LIBRARY_PATH"] = os.environ.get("LD_LIBRARY_PATH_ORIG", "")
         return env
@@ -145,10 +158,21 @@ class PenhanBundle:
         args: list[str] = []
         if engine == ENGINE_GPU:
             args.append("--gpu-exact" if gpu == GPU_EXACT else "--gpu")
-        elif jobs > 1:
-            args += ["-j", str(int(jobs))]
+        else:  # 0.23.2: also «-j 1» (without it, penhmain takes PENHAN_JOBS)
+            args += ["-j", str(max(int(jobs), 1))]
         args += ["--data", str(self.database)]
         return args
+
+
+def ct_fixed(version: str) -> bool:
+    """0.23.3 (ADR-039): is this version of PENHAN («2026.6») one with the CT corrected? An unknown one is not."""
+    return _version_tuple(version) >= CT_FIXED_VERSION
+
+
+def version_of_database(database: str | os.PathLike | None) -> str:
+    """0.23.3: the version of the PENHAN whose database is ``database`` (its folder ``database``), which is how the
+    checks of a case receive the PENHAN that will run it; '' if it is not known."""
+    return _read_version(Path(database).parent)[0] if database else ""
 
 
 def _read_version(root: Path) -> tuple[str, str]:

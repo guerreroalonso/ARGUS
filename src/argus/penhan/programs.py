@@ -33,6 +33,13 @@ from pathlib import Path, PureWindowsPath
 HOST = "windows" if os.name == "nt" else ("macos" if sys.platform == "darwin" else "linux")
 SYSTEM_NAMES = {"windows": "Windows", "linux": "Linux", "macos": "macOS"}
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # sin ventana de consola en Windows
+# 0.23.2 (17th review): what ARGUS says to any PENHAN 2026.5 it starts, also the user's own one: a single process (ARGUS
+# decides how many there are: «-j N», a batch, a cascade) and no «press Enter» at the end. The Windows installer of
+# PENHAN can leave PENHAN_JOBS=auto-1 in the environment of the user: then «1 process» ran with several, and the copy
+# of the user's penhmain in the folder of the case stopped at once («penhmain-sum was not found next to penhmain»: it
+# is needed in a parallel run). Without PENHAN_NOPAUSE, a PENHAN of Windows started without a window waits 60 s for a
+# key when it ends. The original penhmain does not know these variables.
+CHILD_ENV = {"PENHAN_JOBS": "1", "PENHAN_NOPAUSE": "1"}
 
 _PE_MACHINES = {0x8664: "x86-64", 0x014C: "x86", 0xAA64: "arm64", 0x01C4: "arm"}
 _ELF_MACHINES = {0x3E: "x86-64", 0x03: "x86", 0xB7: "arm64", 0x28: "arm", 0xF3: "riscv", 0x15: "ppc64"}
@@ -306,13 +313,14 @@ def run_program(exe: str | os.PathLike, cwd: str | os.PathLike, stdin: str, laun
 
     ``cancel()`` se consulta cada décima de segundo; si devuelve True (o se pasa de ``timeout`` segundos) se
     termina el programa. ``argv``: la orden (por defecto, :func:`command`). ``env`` (0.23.0): what is added to the
-    environment (PENHAN of ARGUS: its database).
+    environment (PENHAN of ARGUS: its database). 0.23.2: ``CHILD_ENV`` always (the penhmat of the user's own PENHAN
+    2026.5 for Windows waited 60 s for a key at the end of each material).
     """
     argv = argv or command(exe, cwd, launch)
     try:
         proc = subprocess.Popen(argv, cwd=str(cwd), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, creationflags=NO_WINDOW,
-                                env={**os.environ, **env} if env else None)
+                                env={**os.environ, **CHILD_ENV, **(env or {})})
     except OSError as exc:
         return RunResult(None, "", error=f"it could not be run ({exc.strerror or exc})")
     chunks: list[bytes] = []

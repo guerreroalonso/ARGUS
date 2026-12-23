@@ -70,7 +70,7 @@ from ..core.numfmt import fmt_int, plural
 from . import sections as sc
 from .inputfile import InDocument, parse_in_text, write_in_text
 from .materials import hadron_data_needed
-from .programs import HOST, NO_WINDOW, Launch, decode_output, exe_info, launch_for, wsl_executable
+from .programs import CHILD_ENV, HOST, NO_WINDOW, Launch, decode_output, exe_info, launch_for, wsl_executable
 from .simfolder import SimPlan, plan_folder
 
 CASCADE_DIR = "showers"
@@ -1189,6 +1189,15 @@ def _inside_names(in_path: Path, doc: InDocument, database,
     return d, sources, plan
 
 
+def reads_database(exe: str | os.PathLike | None) -> bool:
+    """0.23.2: is it the penhmain of PENHAN of ARGUS? Its runs read the ENDF and .nuc files from its database (they get
+    it from the environment, ``_run_one``) and know «MFNAME @N», so they are neither linked nor missing."""
+    from .bundle import find_bundle
+
+    bundle = find_bundle()
+    return bundle is not None and bundle.owns(exe)
+
+
 def plan_cascade(in_path: str | os.PathLike, doc: InDocument, exe: str | os.PathLike, *, showers: int = DEFAULT_SHOWERS,
                  cap: int | None = NPSHOW_DEFAULT, database: str | os.PathLike | None = None,
                  folder: str | os.PathLike | None = None, signature: str | None = None,
@@ -1237,7 +1246,7 @@ def plan_cascade(in_path: str | os.PathLike, doc: InDocument, exe: str | os.Path
                        chunks=chunks, notes=notes)
     for r, d, chunk in zip(runs, docs, chunks):
         fp = plan_folder(in_path, d, folder / r.folder, database=database, penhmain=exe, sources=sources,
-                         endf_dir=endf_dir, linux=linux)
+                         endf_dir=endf_dir, linux=linux, from_database=reads_database(exe))
         fp.items = [it for it in fp.items if it.kind not in ("in", "txt", "ctjson")
                     and not (chunk is not None and it.kind == "psf")]
         plan.files.append(fp)
@@ -1539,7 +1548,7 @@ class CascadeJob:
             base, sources, _files = _inside_names(self.in_path, self.doc, self.database, self.endf_dir)
             d = cascade_doc(base, self.showers, case_seeds(self.doc), probe=True)
             fp = plan_folder(self.in_path, d, folder, database=self.database, penhmain=self.exe, sources=sources,
-                             endf_dir=self.endf_dir)
+                             endf_dir=self.endf_dir, from_database=reads_database(self.exe))
             for it in fp.items:
                 if it.status == "copy" and it.source is not None and it.kind not in ("in", "txt", "ctjson"):
                     target = folder / it.name.replace("\\", "/")
@@ -1586,11 +1595,14 @@ class CascadeJob:
                 kwargs["start_new_session"] = True
             # 0.23.0 (ADR-036): a copy of the penhmain of PENHAN of ARGUS does not find its database next to it: it
             # gets it (and «no Enter at the end») from the environment.
+            # 0.23.2: and any PENHAN 2026.5 (also the user's own one) runs as a single process: with PENHAN_JOBS in the
+            # environment, every run of the cascade stopped («penhmain-sum was not found next to penhmain»).
             from .bundle import find_bundle
 
             bundle = find_bundle()
+            kwargs["env"] = {**os.environ, **CHILD_ENV}
             if bundle is not None and bundle.owns(self.exe):
-                kwargs["env"] = {**os.environ, **bundle.env()}
+                kwargs["env"].update(bundle.env())
             p = subprocess.Popen(argv, **kwargs)
         except OSError as exc:
             _write_control(run_dir / RC_FILE, f"lanzar: {exc.strerror or exc}")

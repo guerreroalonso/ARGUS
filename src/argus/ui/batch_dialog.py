@@ -327,7 +327,17 @@ class BatchDialog(QDialog):
 
         self.run_now = QCheckBox("Run them in ARGUS when they are prepared (without windows: their output and the "
                                  "time left, in the Terminal of the results window)")
-        has_exe = bool(str(settings.value("sim/penhmain", "") or "").strip())
+        # 0.23.2: without a penhmain of their own, that of PENHAN of ARGUS (each run gets a copy, a single process, and
+        # the files of the database that it reads): the runs in parallel and the campaigns could only be prepared,
+        # not run, although ARGUS comes with a penhmain.
+        from ..penhan.bundle import find_bundle
+
+        own_exe = str(settings.value("sim/penhmain", "") or "").strip()
+        b = find_bundle()
+        self.bundle = b if b is not None and b.ok else None
+        if not own_exe and self.bundle is not None:
+            own_exe = str(self.bundle.penhmain)
+        has_exe = bool(own_exe)
         self.run_now.setChecked(has_exe and str(settings.value(RUN_KEY, "true")) != "false")
         self.run_now.toggled.connect(self._run_now_toggled)
         form.addRow(self.run_now)
@@ -355,8 +365,12 @@ class BatchDialog(QDialog):
         form.addRow(self.close_row)
         self.batch: ex.BatchExecution | None = None
         self.dest = self._path_row(form, "Folder:", str(bt.default_batch_folder(self.in_path, mode)), "dir")
-        self.exe = self._path_row(form, "penhmain:", str(settings.value("sim/penhmain", "") or ""), "file")
-        db = str(settings.value("sim/database", "") or "")
+        self.exe = self._path_row(form, "penhmain:", own_exe, "file")
+        if self.bundle is not None:
+            self.exe.setToolTip(f"Your penhmain, or that of {self.bundle.label}: {self.bundle.penhmain}")
+        db = str(settings.value("sim/database", "") or "").strip()
+        if not db and self.bundle is not None:
+            db = str(self.bundle.database)
         self.database = self._path_row(form, "penhan database:", db, "dir")
         for edit in (self.dest, self.exe, self.database):  # otra carpeta (también tras preparar una), otro penhmain…
             edit.textChanged.connect(self._preview)
@@ -494,25 +508,29 @@ class BatchDialog(QDialog):
             plan = self.build()
             # Lo que penhmain no aceptaría de alguna variante (un PARINP fuera de rango, SPECTR con SENERG…): no se
             # prepara nada.
-            errors = bt.check_variants(plan)
+            exe = self._path(self.exe)
+            from .settings import cttrack_fixed, penhan_setup
+
+            bt.plan_files(plan, database=self._path(self.database), penhmain=exe if exe and exe.is_file() else None,
+                          endf_dir=penhan_setup(self.settings).endf)
+            ours = self.bundle is not None and exe is not None and self.bundle.owns(exe)
+            errors = bt.check_variants(plan, penhan=self.bundle.database if ours else None,
+                                       cttrack_fixed=not ours and cttrack_fixed(self.settings)) \
+                + (self._long_names(plan) if ours else [])
             if errors:
                 self.status.setText("<span style='color:#b42318'>penhmain would not accept these runs:<br>"
                                     + "<br>".join(html.escape(e) for e in errors[:8])
                                     + (" …" if len(errors) > 8 else "") + "</span>")
                 return
-            exe = self._path(self.exe)
-            from .settings import penhan_setup
-
-            bt.plan_files(plan, database=self._path(self.database), penhmain=exe if exe and exe.is_file() else None,
-                          endf_dir=penhan_setup(self.settings).endf)
         except (ValueError, OSError) as exc:
             self.status.setText(f"<span style='color:#b42318'>{html.escape(str(exc))}</span>")
             return
         self.plan = plan
         exe, db = self._path(self.exe), self._path(self.database)
-        if exe is not None and exe.is_file():  # las de «Programas de penhan»: solo si existen
+        # Las de «Programas de penhan»: solo si existen. 0.23.2: those of PENHAN of ARGUS are not the user's.
+        if exe is not None and exe.is_file() and not (self.bundle is not None and self.bundle.owns(exe)):
             self.settings.setValue("sim/penhmain", str(exe))
-        if db is not None and db.is_dir():
+        if db is not None and db.is_dir() and not (self.bundle is not None and db == self.bundle.database):
             self.settings.setValue("sim/database", str(db))
         self.go.setEnabled(False)
         self.progress.setVisible(True)
@@ -525,6 +543,13 @@ class BatchDialog(QDialog):
         w.done.connect(self._done)
         w.failed.connect(self._failed)
         w.start()
+
+    def _long_names(self, plan: bt.BatchPlan) -> list[str]:
+        """0.23.2: PENHAN 2026.5 stops with a file name of more than 20 characters (IRETRN 3199)."""
+        from ..penhan.inputfile import long_names, parse_in_text
+
+        return [f"“{name}” has more than 20 characters and PENHAN 2026 would stop"
+                for r in plan.runs[:1] for _ln, name in long_names(parse_in_text(r.in_text))]
 
     def busy(self) -> bool:
         return self._writer is not None

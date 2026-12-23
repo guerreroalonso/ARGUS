@@ -50,7 +50,7 @@ from PySide6.QtWidgets import (
 from ..core.memory import available_memory
 from ..core.numfmt import AmbiguousNumber, comma_number
 from ..ct import Cancelled
-from ..ct.calibration import MNIS, PRESETS, Calibration, Tissue, preset, read_curve_file
+from ..ct.calibration import PRESETS, Calibration, Tissue, preset, read_curve_file
 from ..ct.dicom import DicomError, HuVolume, Series, read_series, scan_folder
 from ..ct.grid import PLACEMENTS, auto_crop, estimate, import_memory, make_grid, suggest_voxel
 from ..ct.importer import (
@@ -67,6 +67,7 @@ from ..pengeom.ct import NDD, human_size
 from ..penhan.materials import mat_filename_problem
 from ..render.colors import hex_to_rgb, material_color
 from .screen_fit import fit_to_screen
+from .settings import isotope_limit
 from .spinbox import DecimalSpinBox
 
 PRESET_LABELS = {"schneider5": "Schneider 2000 · 5 tissues (H C N O P Ca) — recommended",
@@ -605,8 +606,11 @@ class CtImportDialog(QDialog):
 
     def _split_box(self) -> QGroupBox:
         """Partir los tejidos en materiales por densidad (penhmain 2025, CTTRACK: ADR-010 y ADR-011)."""
-        from .settings import cttrack_fixed
+        from .settings import ct_density_fixed, cttrack_fixed, run_database
 
+        # 0.23.3 (ADR-039): PENHAN 2026.6, chosen (or the one ARGUS will choose) to run the case, uses the density of
+        # each voxel: the tissues are not split unless the user asks for it.
+        self._ours_fixed = run_database() is not None and ct_density_fixed()
         box = QGroupBox("Density of the materials (penhmain, CTTRACK)")
         bl = QVBoxLayout(box)
         row = QHBoxLayout()
@@ -618,13 +622,18 @@ class CtImportDialog(QDialog):
         self.split_combo.setToolTip("Each piece is a material with the composition of the tissue and, as density of "
                                     "its .mat, the mean of its voxels. “Automatic” stops splitting when one more "
                                     "material hardly reduces the estimated range error.")
+        if self._ours_fixed:
+            self.split_combo.setItemText(0, "Automatic")
+            self.split_combo.setItemText(2, "Do not split (recommended)")
+            self.split_combo.setCurrentIndex(2)
         self.split_combo.currentIndexChanged.connect(lambda _i: self._changed())
         row.addWidget(self.split_combo, 1)
         bl.addLayout(row)
         self.cttrack_check = QCheckBox("My penhmain has CTTRACK fixed (DEE = EORIG − E): no need to split")
         self.cttrack_check.setToolTip("Check it only if you have replaced, in penhmain.f (CTTRACK, lines "
                                       "11082–11084), “DEE=MIN(SSOFT*DSEF,EORIG)” and “E=MAX(EORIG-DEE,2.0D-16)” with "
-                                      "“DEE=EORIG-E” and recompiled it. The choice is remembered.")
+                                      "“DEE=EORIG-E” and recompiled it, or if your penhmain is that of PENHAN 2026.6 "
+                                      "or later. The choice is remembered.")
         self.cttrack_check.setChecked(cttrack_fixed())
         self.cttrack_check.toggled.connect(self._on_cttrack)
         bl.addWidget(self.cttrack_check)
@@ -648,12 +657,18 @@ class CtImportDialog(QDialog):
             self.split_note.setText("With CTTRACK fixed, penhmain uses the density of each voxel; each tissue is "
                                     "a single material.")
             return
+        if self._ours_fixed:
+            self.split_note.setText("PENHAN of ARGUS, the program chosen to run the simulations, uses the density of "
+                                    "each voxel: each tissue can be a single material. If you will run this case with "
+                                    "the original penhmain (2025) or with PENHAN before 2026.6, which use the density "
+                                    "of each .mat for the continuous energy loss, choose “Automatic”.")
+            return
         self.split_note.setText(
-            "penhmain (2025) subtracts the continuous energy loss of charged particles inside the CT using the "
-            "density of the .mat of each material, not that of each voxel. To bring them closer, ARGUS splits each "
-            "tissue into several materials by density (same composition; the density of each .mat is the mean of "
-            "its voxels) using the materials still free in the .in (penhmain accepts 10). On import it computes "
-            "the remaining range error. With protons, each extra material lengthens the initialization of "
+            "penhmain (2025) and PENHAN before 2026.6 subtract the continuous energy loss of charged particles inside "
+            "the CT using the density of the .mat of each material, not that of each voxel. To bring them closer, "
+            "ARGUS splits each tissue into several materials by density (same composition; the density of each .mat is "
+            "the mean of its voxels) using the materials still free in the .in (penhmain accepts 10). On import it "
+            "computes the remaining range error. With protons, each extra material lengthens the initialization of "
             "penhmain (about 33 s per element).")
 
     def split_mode(self) -> str:
@@ -1016,7 +1031,9 @@ class CtImportDialog(QDialog):
     def set_curve(self, curve: list[tuple[float, float]], source: str = "") -> None:
         self.calibration.curve = list(curve)
         if source:
-            self.calibration.name += f" · curve from {source}"
+            # 0.23.2: only the last curve loaded is said (the name goes to the CT info file).
+            base = self.calibration.name.split(" · curve from ")[0]
+            self.calibration.name = f"{base} · curve from {source}"
             self.calibration.key = "personal"
         self._set_tissue_table()
         self._changed()
@@ -1195,8 +1212,10 @@ class CtImportDialog(QDialog):
             self.estimate_label.setText(txt)
         plan = self.plan()
         self._refresh_reuse_labels(plan)
-        n, text = isotope_summary(self.calibration, None, self.other_isotopes if self.hadrons is not False else None)
-        color = "#d33" if n > MNIS and self.hadrons is not False else "#2a7"
+        limit = isotope_limit()  # 0.23.2: 30, or 400 with PENHAN of ARGUS
+        n, text = isotope_summary(self.calibration, None, self.other_isotopes if self.hadrons is not False else None,
+                                  limit)
+        color = "#d33" if n > limit and self.hadrons is not False else "#2a7"
         extra = "" if self.hadrons is not False else " (irrelevant: the source is neither protons nor alphas)"
         self.isotope_label.setText(f"<span style='color:{color}'>{text}</span>{extra}<br>"
                                    + self._new_materials_text(plan))

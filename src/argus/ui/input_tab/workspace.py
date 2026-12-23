@@ -253,6 +253,7 @@ class InputWorkspace(QWidget):
         src.spectrumRequested.connect(h.edit_spectrum)
         m = f.materials
         m.database_fn = h._penhan_database
+        m.penhan_fn = h._run_database
         m.newInputRequested.connect(h.new_input)
         m.writeTxtRequested.connect(h.write_materials_now)
         m.colorsChanged.connect(self._on_colors)
@@ -454,7 +455,8 @@ class InputWorkspace(QWidget):
         geo = s.geo if s is not None and s.ok else None
         folder = ctrl.folder
         try:
-            rows = materials_table(ctrl.doc, geo, folder, self.host._penhan_database())
+            rows = materials_table(ctrl.doc, geo, folder, self.host._penhan_database(),
+                                   penhan=self.host._run_database())
         except Exception:  # pragma: no cover - (a damaged .mat: the Materials section says why)
             rows = []
         unknown = list(getattr(self.forms.materials, "unknown", []) or [])

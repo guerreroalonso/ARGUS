@@ -1,5 +1,5 @@
 # Ejecutables de ARGUS para Windows y Linux, publicados en «Releases» del repositorio (0.17.0, ADR-022; desde 0.23.0,
-# ADR-036, sin macOS y con PENHAN 2026.5 dentro).
+# ADR-036, sin macOS y con PENHAN dentro: 0.23.3, PENHAN 2026.6).
 #
 # GitHub solo ejecuta los flujos de .github/workflows: en el repositorio, este fichero va como
 # .github/workflows/ejecutables.yml. Esta es la copia de ARGUS; packaging/revisar_repo.py comprueba que las dos
@@ -17,10 +17,10 @@
 #     contraseña no es válida.
 #   * 0.23.0: variable REPO_PENHAN (un repositorio privado, p. ej. «guerreroalonso/PENHAN») y secreto TOKEN_PENHAN (un
 #     token que pueda leerlo): en su publicación PENHAN_ETIQUETA (por defecto «v» y la versión de
-#     packaging/penhan.lock, «v2026.5») están los paquetes de PENHAN que dice packaging/penhan.lock (el .zip portable
+#     packaging/penhan.lock, «v2026.6») están los paquetes de PENHAN que dice packaging/penhan.lock (el .zip portable
 #     de Windows y el .run de Linux). construir.py los mete en los paquetes de ARGUS si su SHA-256 es el del lock.
 #     PENELOPE no va nunca en el código de este repositorio, que es público.
-#     0.23.1: sin REPO_PENHAN, el flujo coge los paquetes de la publicación EN BORRADOR «penhan-v2026.5» de este mismo
+#     0.23.1: sin REPO_PENHAN, el flujo coge los paquetes de la publicación EN BORRADOR «penhan-v2026.6» de este mismo
 #     repositorio, con su propio permiso (github.token): un borrador solo lo ven quienes pueden escribir en el
 #     repositorio, así que no hace falta otro repositorio ni un token (Rafael pidió que lo preparase Claude, y crear
 #     un repositorio o meter un token en GitHub es algo que tiene que hacer él). Si esa publicación deja de ser un
@@ -175,7 +175,7 @@ jobs:
           uv sync --frozen --no-dev "${extra[@]}" --python "$(python -c 'import sys; print(sys.executable)')"
           read -ra tools <<< "$PYINSTALLER"
           uv pip install "${tools[@]}"
-      - name: PENHAN 2026.5 (paquete privado)
+      - name: PENHAN 2026.6 (paquete privado)
         env:
           # 0.23.1: sin TOKEN_PENHAN, el permiso del propio flujo (basta para leer los borradores de este repositorio)
           GH_TOKEN: ${{ secrets.TOKEN_PENHAN || github.token }}
